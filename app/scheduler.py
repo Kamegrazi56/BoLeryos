@@ -1,6 +1,7 @@
 """Ordonnanceur : lance les fonctionnalités activées quand leur minuteur arrive à échéance.
 
-- Interrupteur général (« Bot ON/OFF ») : à OFF, rien ne tourne ; il repasse toujours à OFF au redémarrage.
+- Interrupteur général (« Bot ON/OFF ») : à OFF, rien ne tourne ; au redémarrage du conteneur, chaque instance reprend
+  l'état (ON ou OFF) de son dernier ordre (`restore`) ; une pause en cours compte comme OFF.
 - Un seul passage à la fois (verrou `bot.work`, partagé avec le scan des planètes) : si plusieurs fonctionnalités sont à
   échéance, la plus haute dans la liste de priorités passe d'abord, les autres attendent leur tour.
 - Un passage commencé va toujours jusqu'au bout (pas d'interruption en plein clic), y compris si le bot passe à OFF.
@@ -17,6 +18,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from .bot_state import BotState
 from .engine import describe_unsupported
 from .features import Feature, FeatureStore
 from .pause import BotPause
@@ -50,7 +52,9 @@ class Scheduler:
         clock: Callable[[], float] = time.monotonic,
         rng: random.Random | None = None,
         recovery_wait: float = RECOVERY_WAIT_SECONDS,
+        state: BotState | None = None,
     ) -> None:
+        self._state = state
         self._recovery_wait = recovery_wait
         self.bot = bot
         self.store = store
@@ -71,8 +75,17 @@ class Scheduler:
     def on(self) -> bool:
         return self._on
 
+    def restore(self) -> bool:
+        """Redémarrage du conteneur : remet le bot sur ON s'il y était au dernier ordre. Vrai si c'est fait."""
+        if self._on or self._state is None or not self._state.was_on():
+            return False
+        self.bot.log("Redémarrage : le bot reprend sur ON, comme avant.", event=True)
+        self.start()
+        return True
+
     def start(self) -> None:
         self.pause.cancel()  # le dernier ordre l'emporte sur une pause en cours
+        self._remember(True)
         if not self._on:
             self._on = True
             self.bot.log("Bot : ON.", event=True)
@@ -86,12 +99,18 @@ class Scheduler:
     def stop(self) -> None:
         """OFF : le passage en cours se termine, puis plus rien ne tourne."""
         self.pause.cancel()
+        self._remember(False)  # même déjà sur OFF : un vieil « ON » du fichier ne doit pas revenir au prochain démarrage
         if self._on:
             self._on = False
             self.waiting = ""
             self.bot.log("Bot : OFF (le passage en cours se termine).", event=True)
 
+    def _remember(self, on: bool) -> None:
+        if self._state is not None:
+            self._state.remember(on)
+
     async def shutdown(self) -> None:
+        """Arrêt de l'application ou de l'instance : n'écrit rien (l'ordre du joueur reste celui du fichier)."""
         self.pause.cancel()  # instance arrêtée : la pause ne doit pas la relancer
         self._on = False
         task, self._task = self._task, None

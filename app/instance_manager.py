@@ -317,6 +317,7 @@ class InstanceManager:
             self._save()
             bot = self._bots.pop(instance_id, None)
         if bot is not None:
+            bot.scheduler.stop()  # arrêt voulu : l'instance ne doit pas repartir sur ON quand on la redémarre
             await bot.shutdown()
 
     async def delete(self, instance_id: str) -> None:
@@ -349,6 +350,7 @@ class InstanceManager:
             if i:
                 await asyncio.sleep(STARTUP_STAGGER_SECONDS)
             self._kick(bot)
+            bot.scheduler.restore()  # le bot reprend son ON/OFF d'avant le redémarrage (GRAZI-74)
 
     async def shutdown(self) -> None:
         """Arrêt de l'application : toutes les sessions se ferment ; les instances gardent leur marque « démarrée »."""

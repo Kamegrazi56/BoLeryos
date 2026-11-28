@@ -443,7 +443,7 @@ def test_api_origin_check_on_every_write(api):
     assert api.post("/api/bot/stop", headers=evil).status_code == 403
 
 
-def test_the_settings_are_kept_after_a_restart_but_the_bot_is_off(settings, tmp_path):
+def test_the_settings_are_kept_after_a_restart_and_the_bot_is_off_without_autostart(settings, tmp_path):
     cfg = replace(settings, data_dir=str(tmp_path))
     with TestClient(create_app(cfg)) as c:
         assert c.put("/api/features/test", json={"enabled": True, "min_minutes": 0.5, "max_minutes": 1}).status_code == 200

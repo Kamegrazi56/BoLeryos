@@ -30,6 +30,7 @@ from .action_log import ActionLog
 from .api_engine import ApiEngine, api_session_from_request
 from .engine import DEFAULT_ENGINE, BrowserEngine, GameEngine, HybridEngine
 from .account import Account
+from .bot_state import BotState
 from .browser_host import BrowserHost
 from .explore import MAX_SNAPSHOTS, SNAPSHOT_JS, Recorder, should_skip_host
 from .preferences import Preferences
@@ -221,7 +222,7 @@ class BotSession:
         self.feature_hours = FeatureHoursStore(settings.data_dir)  # horaires propres au Piratage et à l'Exploration
         self.spying = SpySettings(settings.data_dir)  # espionnage des Errants : planète, minimums, nombre de ressources
         self.spy = SpyCampaign(self, self.spying)  # campagne manuelle : un drone par Errant visible, rapports gardés ou supprimés
-        # Ordonnanceur des fonctionnalités (réglages enregistrés ; l'interrupteur général repasse toujours à OFF au démarrage)
+        # Ordonnanceur des fonctionnalités (réglages enregistrés ; l'interrupteur général reprend son dernier état au redémarrage)
         self.scheduler = Scheduler(
             self,
             FeatureStore(settings.data_dir, FEATURES, settings.feature_min_minutes),
@@ -229,6 +230,7 @@ class BotSession:
             blocker=self._feature_blocker,
             gap=(settings.feature_gap_min, settings.feature_gap_max),
             tick=settings.scheduler_tick,
+            state=BotState(settings.data_dir),
         )
         # Identifiants enregistrés (chiffrés) et cookies du navigateur : gardés par le compte, relus au démarrage SANS se
         # connecter tant que l'utilisateur ne le demande pas (« Relancer la connexion »), cookies rechargés pour rester
