@@ -19,6 +19,8 @@ Interface au style inspiré d'Aleryos (espace profond, panneaux translucides, ac
 
 Les anciennes adresses `/vision` et `/actions` redirigent vers `/ecran` et `/reglages`. Des pastilles **?** expliquent les réglages moins évidents.
 
+L'onglet du navigateur affiche l'icône BoLeryos (hexagone cyan/violet) : fichiers dans `app/static/` (`favicon.ico`, `favicon-32.png`, `favicon.svg`), sources et script de régénération dans `design/favicon/`.
+
 ### Navigateur complet (page Écran)
 
 Dans l'image Docker, le Chromium du bot tourne avec sa **vraie fenêtre** (onglets, barre d'adresse) sur un écran virtuel, affiché dans la page **Écran** par **noVNC** : on navigue et on joue comme dans un vrai navigateur, au clavier et à la souris, comme avec le conteneur « Chromium » de linuxserver. C'est le même navigateur que celui qu'utilise le bot.
