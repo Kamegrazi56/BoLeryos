@@ -105,7 +105,7 @@ def test_the_removed_features_have_no_settings_and_no_routes(ui):
     page, _, _ = ui
     page.goto(page.base + "/reglages")
     tabs = [t.strip().lower() for t in page.locator("[role=tab]").all_inner_texts()]
-    assert tabs == ["compte et univers", "fonctionnalités", "planning", "discord", "constructions", "recherches", "population", "assemblages", "composants", "places de mission", "exploration", "fouilles", "piratage", "forages", "piliers", "flottes", "espionnage", "jetons d'alliance"]
+    assert tabs == ["compte et univers", "fonctionnalités", "planning", "discord", "constructions", "recherches", "population", "assemblages", "composants", "places de mission", "exploration", "fouilles", "piratage", "forages", "piliers", "flottes", "ruines (événement)", "espionnage", "jetons d'alliance"]
     for tab in tabs:  # aucune section supprimée ne réapparaît, quel que soit l'onglet
         page.click(f'[role=tab]:has-text("{tab}")', strict=False)
         # titres seulement : « Expéditions simultanées » (Exploration) est un réglage, pas l'ancienne section Expéditions
