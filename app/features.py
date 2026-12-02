@@ -35,6 +35,8 @@ class Feature:
     next_due: Callable[[object], float | None] | None = None
     # Délai de la vérification de secours choisi par le joueur, en minutes (0 = désactivée) ; None : 30 minutes.
     recheck_minutes: Callable[[object], int | None] | None = None
+    # Urgente (événement à durée limitée) : passe devant toutes les autres dès qu'elle est due, quel que soit l'ordre des priorités.
+    urgent: bool = False
 
 
 async def _run_constructions(bot) -> str:
@@ -85,6 +87,10 @@ async def _run_fleets(bot) -> str:
     return await bot.fleet.run_pass()
 
 
+async def _run_ruins(bot) -> str:
+    return await bot.ruiner.run_pass()
+
+
 async def _run_test(bot) -> str:
     return "passage de test : rien n'a été fait dans le jeu"
 
@@ -112,6 +118,8 @@ FEATURES: tuple[Feature, ...] = (
             self_timed=True, next_due=lambda bot: bot.pillar.next_due()),
     Feature("fleets", "Retours de flottes", "Fait rentrer à l'heure voulue une flotte en vol (onglet Flottes) : le bot lit la durée de retour affichée par le jeu dans « Préparer le retour de la flotte » et confirme le rappel pour que la flotte arrive à l'heure choisie, quelques secondes avant (marge réglable). Jamais les flottes d'exploration, de fouille, de forage, de piratage ni d'espionnage.", _run_fleets,
             self_timed=True, next_due=lambda bot: bot.fleet.next_due()),
+    Feature("ruins", "Recyclage des ruines (événement)", "Pendant l'événement « Ruée de Ruines » : dès que le pop-up « Nouvelle vague détectée » apparaît (ou que vous signalez la vague à la main ou par Discord), cherche les ruines sur la carte et envoie des recycleurs (Recycleur I ou II, nombre au choix ou « Max ») depuis la planète la plus proche de chaque ruine, si la flotte arrive avant l'expiration. Passe devant les autres fonctionnalités.", _run_ruins,
+            self_timed=True, next_due=lambda bot: bot.ruiner.next_due(), recheck_minutes=lambda bot: 60, urgent=True),
     Feature("test", "Test (ne fait rien)", "Écrit une ligne dans le journal à chaque passage. À retirer quand les vraies fonctionnalités arrivent.", _run_test),
 )
 

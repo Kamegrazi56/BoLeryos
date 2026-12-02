@@ -568,12 +568,12 @@ def test_slots_panel_saves_the_places_kept_free_and_the_priority(ui):
     assert errors == []
 
 
-def test_settings_page_has_eighteen_tabs_and_only_one_panel_shows_at_a_time(ui):
+def test_settings_page_has_nineteen_tabs_and_only_one_panel_shows_at_a_time(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages")
     # ordre du menu latéral : Bot, Économie, Opérations, Alliance
-    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "spying", "alliance"]
-    assert page.locator("[role=tab]").count() == 18
+    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "ruins", "spying", "alliance"]
+    assert page.locator("[role=tab]").count() == 19
     for tab in ids:
         page.click(f"#tab-{tab}")
         assert page.get_attribute(f"#tab-{tab}", "aria-selected") == "true"
@@ -769,6 +769,38 @@ def test_hacking_hours_save_inside_the_bot_planning_and_refuse_outside(ui):
     assert bot.feature_hours.get("hackings")["days"]["mon"][1]["end"] == "20:00"  # refusé : rien n'a changé
     assert "on" in page.locator(f"{box} .wg-cell[data-d='0'][data-i='90']").get_attribute("class")  # 22:30 en rouge (allumé + grisé)
     assert page.locator("#panel-explorations [data-feature-hours=explorations]").count() == 1
+    assert errors == []
+
+
+def test_ruins_panel_saves_the_choices_and_the_manual_wave_button_follows_the_switch(ui):
+    page, errors, app = ui
+    bot = app.state.bot
+    page.goto(page.base + "/reglages#ruins")
+    page.wait_for_selector("#ruin-unit")
+    page.select_option("#ruin-unit", "II")
+    page.select_option("#ruin-mode", "max")
+    assert page.locator("#ruin-count").is_disabled()  # « Max » : le nombre n'a plus de sens
+    page.select_option("#ruin-mode", "count")
+    page.fill("#ruin-count", "7")
+    page.fill("#ruin-margin", "90")
+    page.uncheck("#ruin-cadence-auto")
+    page.fill("#ruin-cadence-min", "240")
+    page.fill("#ruin-cadence-max", "300")
+    page.click("#ruin-save")
+    page.wait_for_function("document.querySelector('#ruin-msg').textContent === 'Enregistré.'", timeout=5000)
+    assert bot.ruins.get() == {"unit": "II", "mode": "count", "count": 7, "margin_s": 90,
+                               "cadence_auto": False, "cadence_min": 240, "cadence_max": 300}
+    page.click("#ruin-trigger")  # fonctionnalité éteinte : refusé, rien n'est signalé
+    page.wait_for_function("document.querySelector('#ruin-msg').textContent.includes('désactivé')", timeout=5000)
+    assert bot.ruins.state()["pending"] is None
+    bot.scheduler.update("ruins", {"enabled": True})
+    page.click("#ruin-trigger")
+    page.wait_for_function("document.querySelector('#ruin-msg').textContent.includes('Vague signalée')", timeout=5000)
+    assert bot.ruins.state()["pending"]["source"] == "bouton"
+    assert "Vague signalée à" in page.text_content("#ruin-status")
+    page.fill("#ruin-count", "0")
+    page.click("#ruin-save")
+    page.wait_for_function("document.querySelector('#ruin-msg').className.includes('error')", timeout=5000)  # refusé par le bot
     assert errors == []
 
 

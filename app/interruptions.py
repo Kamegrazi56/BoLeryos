@@ -65,6 +65,11 @@ _ANY_GONE_JS = """([close, label]) => ![...document.querySelectorAll('[role="dia
   (el) => el.getClientRects().length && (el.getAttribute('aria-label') || '') === label && el.querySelector(close)
 )"""
 _IS_GONE_JS = "(dialog) => { const el = document.querySelector(dialog); return !el || !el.getClientRects().length; }"
+# Texte affiché par la fenêtre (null si elle n'est pas visible) : lu avant la fermeture quand quelqu'un en a besoin.
+_READ_TEXT_JS = """(dialog) => {
+  const el = document.querySelector(dialog);
+  return el && el.getClientRects().length ? (el.innerText || el.textContent || '').trim() : null;
+}"""
 
 
 @dataclass(frozen=True)
@@ -72,6 +77,8 @@ class Interruption:
     name: str
     dialog: str  # sélecteur CSS de la fenêtre (précis : le jeu a d'autres `role=dialog`, dont un panneau caché)
     close: str  # sélecteur CSS du bouton de fermeture, cherché à l'intérieur de la fenêtre
+    read: bool = False  # vrai : le texte est donné au lecteur de la page (`install(on_read=…)`) AVANT la fermeture ; la fenêtre
+    # n'est fermée que si le lecteur répond « oui » (sinon elle reste, comme avant)
 
 
 DEVLOG = Interruption(
@@ -93,10 +100,20 @@ PACKS_EXPIRED = Interruption(
     dialog='[role="dialog"][aria-label*="packs sont arrivés" i]',
     close='button[aria-label="Fermer la transmission"]',
 )
-INTERRUPTIONS: tuple[Interruption, ...] = (DEVLOG, STEAM, PACKS_EXPIRED)
+# Pop-up « Nouvelle vague détectée » de l'événement Ruée de Ruines (relevé sur le vrai jeu le 2026-12-02) : la croix a pour
+# libellé « Fermer l’alerte ». Le bot la lit puis la ferme seulement si le recyclage des ruines est activé.
+WAVE = Interruption(
+    name="Annonce de vague de ruines",
+    dialog='[aria-label*="Nouvelle vague" i]',
+    close='button[aria-label^="Fermer l"]',
+    read=True,
+)
+INTERRUPTIONS: tuple[Interruption, ...] = (DEVLOG, STEAM, PACKS_EXPIRED, WAVE)
 
 # Rappel (journal du bot) enregistré par page ; la page disparaît, l'entrée aussi.
 _callbacks: weakref.WeakKeyDictionary[Page, Callable[[str], None]] = weakref.WeakKeyDictionary()
+# Lecteur de texte par page : reçoit le texte d'une fenêtre à lire ; répond True pour qu'elle soit fermée.
+_readers: weakref.WeakKeyDictionary[Page, Callable[[str, str], bool]] = weakref.WeakKeyDictionary()
 
 
 _locks: weakref.WeakKeyDictionary[Page, asyncio.Lock] = weakref.WeakKeyDictionary()
@@ -116,12 +133,28 @@ def _notify(page: Page, name: str) -> None:
         callback(name)
 
 
+async def _read_allows_close(page: Page, item: Interruption) -> bool:
+    """Donne le texte de la fenêtre au lecteur de la page ; sans lecteur ou s'il refuse, la fenêtre reste ouverte."""
+    reader = _readers.get(page)
+    if reader is None:
+        return False
+    text = await page.evaluate(_READ_TEXT_JS, item.dialog)
+    if text is None:
+        return False
+    try:
+        return bool(reader(item.name, text))
+    except Exception:  # noqa: BLE001 - un lecteur en panne ne doit jamais bloquer les actions du bot
+        return False
+
+
 async def _close(page: Page, item: Interruption) -> bool:
     """Clique sur « Fermer » et attend que la fenêtre disparaisse. Retourne True si c'est cette fonction qui l'a fermée."""
     try:
         async with _lock(page):  # position relue sous verrou : si un autre appel a déjà fermé la fenêtre, pas de clic
             point = await page.evaluate(_FIND_CLOSE_JS, [item.dialog, item.close])
             if point is None:
+                return False
+            if item.read and not await _read_allows_close(page, item):
                 return False
             await page.mouse.click(point["x"], point["y"])
             await page.wait_for_function(_IS_GONE_JS, arg=item.dialog, timeout=GONE_TIMEOUT_MS)
@@ -167,16 +200,21 @@ async def _watch(page: Page) -> None:
         await dismiss(page)  # ne lève jamais d'erreur
 
 
-async def install(page: Page, on_closed: Callable[[str], None] | None = None) -> None:
-    """Enregistre les gestionnaires sur la page ; `on_closed(nom)` est appelé à chaque fermeture."""
+async def install(page: Page, on_closed: Callable[[str], None] | None = None,
+                  on_read: Callable[[str, str], bool] | None = None) -> None:
+    """Enregistre les gestionnaires sur la page ; `on_closed(nom)` est appelé à chaque fermeture. `on_read(nom, texte)` lit
+    le texte des fenêtres à lire (`Interruption.read`) avant leur fermeture et répond True pour qu'elles soient fermées."""
     if on_closed is not None:
         _callbacks[page] = on_closed
+    if on_read is not None:
+        _readers[page] = on_read
     for item in INTERRUPTIONS:
 
         async def handler(_dialog: Locator, item: Interruption = item) -> None:
             await _close(page, item)
 
-        await page.add_locator_handler(page.locator(item.dialog), handler)
+        # Fenêtre à lire : si le lecteur la laisse ouverte (fonctionnalité éteinte), Playwright ne doit pas attendre qu'elle disparaisse.
+        await page.add_locator_handler(page.locator(item.dialog), handler, no_wait_after=item.read)
 
     async def any_handler(_dialog: Locator) -> None:
         await _close_any_transmission(page)

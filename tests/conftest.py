@@ -106,6 +106,10 @@ class GameHandle:
     def set_bonus(self, available: bool) -> None:
         httpx.post(self.url + "/api/_bonus", json={"available": available}, timeout=5).raise_for_status()
 
+    def set_ruins(self, **values) -> None:
+        """Active l'événement du faux jeu : ruins, recyclers, recycle_travel, recycle_blocked, wave_popup, ruins_rules."""
+        httpx.post(self.url + "/api/_ruins", json=values, timeout=5).raise_for_status()
+
     def set_hack(self, **values) -> None:
         httpx.post(self.url + "/api/_hack", json=values, timeout=5).raise_for_status()
 

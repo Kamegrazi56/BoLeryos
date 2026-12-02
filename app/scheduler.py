@@ -158,7 +158,8 @@ class Scheduler:
 
     def _due(self) -> Feature | None:
         now = self._clock()
-        for fid in self.store.order:  # l'ordre de la liste est l'ordre de priorité
+        urgent = [fid for fid in self.store.order if self._features[fid].urgent]
+        for fid in urgent + [fid for fid in self.store.order if fid not in urgent]:  # les urgentes d'abord, puis l'ordre de la liste
             rt = self._runtime[fid]
             if self.store.get(fid)["enabled"] and rt.next_at is not None and rt.next_at <= now and not self._paused(fid):
                 return self._features[fid]  # hors de ses horaires : reste due, et passe dès le début de sa plage

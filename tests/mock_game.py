@@ -139,6 +139,9 @@ def initial_state():
         "hack": {"busy": False, "active": None, "no_effect": False},
         # Bonus d'activité : bouton présent seulement quand un gain est disponible (vrai jeu, 07/11)
         "bonus": False,
+        # Recyclage des ruines (événement « Ruée de Ruines ») : désactivé par défaut, réglé par les tests (`/api/_ruins`)
+        "ruins_on": False, "ruins": [], "recyclers": {}, "recycle_travel": {}, "recycle_blocked": False, "wave_popup": None,
+        "ruins_rules": {"per_wave": 12, "cadence": "180–260 min", "ceiling": 40, "display": "30–40 min"},
         # Missions (onglet Missions) : objectif atteint = bouton « Récupérer » ; une quête récupérable que le bot ne touche pas
         "missions": [{"name": "Connexion quotidienne", "progress": 1, "goal": 1, "claimed": False, "reward": "+5 Astrium, +5 XP"},
                      {"name": "Réaliser 2 Fouilles", "progress": 2, "goal": 2, "claimed": False, "reward": "+5 Astrium, +5 XP"},
@@ -325,7 +328,7 @@ function galaxyMain() {
   const report = rep ? `<div role="dialog" aria-label="Espionnage"><div><span>Rapport de drone : ${rep.planet}</span>`
     + '<button type="button" id="rclose" aria-label="Fermer le message">x</button><button type="button" id="rdel" aria-label="Supprimer le message">d</button></div>'
     + Object.entries(rep.resources).map(([k, v]) => `<div><span>${k}</span><span>${int(v)}</span></div>`).join('') + '</div>' : '';
-  return '<h2>Galaxie</h2><input aria-label="Recherche de destination">' + zoom + `<section class="continuous-inspector__list" ${ui.paged ? 'style="overflow-y:auto;height:60px"' : ''}>` + rows + breaches + free + more + '</section>' + toast + report;
+  return '<h2>Galaxie</h2><input aria-label="Recherche de destination">' + zoom + `<section class="continuous-inspector__list" ${ui.paged ? 'style="overflow-y:auto;height:60px"' : ''}>` + rows + breaches + free + more + '</section>' + toast + report + ruinPanel();
 }
 // Opérations › Exploration : cible, modèles, unités, copies, durée, lancement (structure du vrai jeu).
 const METHOD = () => (ui.way === 'Flotte' ? 'FLEET' : 'PILLARS');
@@ -494,7 +497,7 @@ function missionsMain() {
       : m.progress >= m.goal ? `<button type="button" class="claim" data-list="${ui.missionTab}" data-i="${i}" aria-label="Récupérer ${m.reward}">Récupérer</button>`
       : `<span>${m.progress} / ${m.goal}</span>`) + '</div>').join('');
   return '<h2>Missions</h2><div role="tablist">' + tabs + '<button type="button">Actualiser</button></div>'
-    + `<section><h3>Quotidiennes</h3>${rows}</section>` + (ui.missionMsg ? `<div role="status">${ui.missionMsg}</div>` : '');
+    + `<section><h3>Quotidiennes</h3>${rows}</section>` + (ui.missionMsg ? `<div role="status">${ui.missionMsg}</div>` : '') + ruinEvents();
 }
 // Empire › Inventaire (vrai jeu, 15/11) : un vrai <table>, une colonne par planète puis « Total » ; en-tête sur deux lignes (nom +
 // coordonnées, puis « Ordre d'affichage » avec des champs à NE PAS toucher) ; une ligne de section = une seule cellule (colspan 100) ;
@@ -630,7 +633,7 @@ function render() {
     + `<div class="res"><div aria-label="FER : ${big(p.stocks.Fer)}"><span>${big(p.stocks.Fer)}</span><span>FER</span></div><div aria-label="CRISTAL : ${big(p.stocks.Cristal)}"><span>${big(p.stocks.Cristal)}</span><span>CRISTAL</span></div>`
     + `<div aria-label="ÉTHER : ${big(p.stocks['Éther'])}"><span>${big(p.stocks['Éther'])}</span><span>ÉTHER</span></div><div><span>${int(p.energy)}</span><span>ÉNERGIE</span></div>`
     + '<div><span>4 808</span><span>ASTRIUM</span></div><div><span>492</span><span>ÉCHOS</span></div></div>'
-    + (isProd ? `<main>${s === 'operations' ? opsMain() : s === 'galaxy' ? galaxyMain() : s === 'alliance' ? allianceMain() : s === 'missions' ? missionsMain() : s === 'empire' ? empireMain() : prodMain(p, s)}</main>` : `<main><h2>${title}</h2>${(s === 'buildings' || s === 'facilities') ? '<div>' + [['buildings', 'Industrie'], ['facilities', 'Infrastructures']].map(([k, n]) => `<button type="button" role="tab" class="tabnav" aria-selected="${k === s}" data-s="${k}">${n}</button>`).join('') + '</div>' : ''}${s === 'tech' ? '<div>' + ['Civil', 'Militaire'].map((n) => `<button type="button" role="tab" class="techtab" aria-selected="${n === ui.techTab}" data-t="${n}">${n}</button>`).join('') + '</div>' : ''}<div class="grid">${cards}</div></main>`)
+    + (isProd ? `<main${s === 'galaxy' && state.ruins_on ? ' aria-label="Carte continue de la galaxie"' : ''}>${s === 'operations' ? opsMain() : s === 'galaxy' ? galaxyMain() : s === 'alliance' ? allianceMain() : s === 'missions' ? missionsMain() : s === 'empire' ? empireMain() : prodMain(p, s)}</main>` : `<main><h2>${title}</h2>${(s === 'buildings' || s === 'facilities') ? '<div>' + [['buildings', 'Industrie'], ['facilities', 'Infrastructures']].map(([k, n]) => `<button type="button" role="tab" class="tabnav" aria-selected="${k === s}" data-s="${k}">${n}</button>`).join('') + '</div>' : ''}${s === 'tech' ? '<div>' + ['Civil', 'Militaire'].map((n) => `<button type="button" role="tab" class="techtab" aria-selected="${n === ui.techTab}" data-t="${n}">${n}</button>`).join('') + '</div>' : ''}<div class="grid">${cards}</div></main>`)
     + '<nav><button class="nav" data-s="facilities"><span class="sr-only">Installations</span></button><button class="nav" data-s="tech"><span class="sr-only">Laboratoire</span></button>'
     + '<button class="nav" data-s="staff"><span class="sr-only">Population</span></button><button class="nav" data-s="shipyard"><span class="sr-only">Chantier spatial</span></button>'
     + '<button class="nav" data-s="specialized"><span class="sr-only">Appareils spécialisés</span></button><button class="nav" data-s="defense"><span class="sr-only">Défenses</span></button><button class="nav" data-s="operations"><span class="sr-only">Opérations</span></button><button class="nav" data-s="galaxy"><span class="sr-only">Galaxie</span></button>'
@@ -639,7 +642,8 @@ function render() {
     + sensors()
     + (state.bonus ? '<button type="button" data-guidance-target="activity-bonus" id="bonus"><span data-testid="navigation-bonus-pulse" aria-hidden="true"></span>Bonus</button>' : '')
     + (ui.bonusMsg ? `<div class="bonus-toast">${ui.bonusMsg}</div>` : '')
-    + (state.popup ? '<div role="dialog"><button>Confirmer</button></div>' : '');
+    + (state.popup ? '<div role="dialog"><button>Confirmer</button></div>' : '') + ruinOverlays();
+  wireRuins();
   document.getElementById('open-planets').onclick = () => { overlayOpen = true; render(); };
   document.getElementById('open-sensors').onclick = async () => { ui.sensorsOpen = !ui.sensorsOpen; if (!ui.sensorsOpen) ui.recallDialog = null; ui.sensorsAt = Date.now(); await load();
     state.movements.forEach((m) => { if (m.late_ms) setTimeout(render, m.late_ms + 50); }); };
@@ -853,6 +857,131 @@ function render() {
     await load();
   });
 }
+
+// --- Recyclage des ruines (événement) : structure relevée sur le vrai jeu le 2026-12-02 (voir app/ruin_pages.py) ---
+const RUIN_FILTERS = ['Planètes de joueurs', 'Planètes Errants', 'Planètes libres', 'Planètes minières', 'Cibles faibles', 'Cibles fortes',
+  'Mes flottes', 'Flottes alliées', 'Ennemies détectées', 'Convois autorisés', 'Ruines', 'Failles d’exploration', 'Points PvE',
+  'Débris de combat', 'Sites de fouille', 'Relais d’alliance', 'Fédération', 'Comptoirs Vellambre', 'Soleils'];
+const SECTORS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+function ruinFilters() { if (!ui.ruinFilters) ui.ruinFilters = Object.fromEntries(RUIN_FILTERS.map((n) => [n, true])); return ui.ruinFilters; }
+const ruinZoneOf = (a) => String(Math.floor(+a.slice(1, 3) / 20) + 1);
+const ruinByAddress = (a) => state.ruins.find((r) => r.address === a);
+const mmss = (s) => `${two(Math.floor(s / 60))}:${two(s % 60)}`;
+const durationText = (s) => `${Math.floor(s / 3600) ? Math.floor(s / 3600) + ' h ' : ''}${Math.floor(s % 3600 / 60)} min ${s % 60} s`;
+function ruinRow(a) {
+  return `<div class="continuous-inspector__list-row"><button type="button">Ruines d’événement ${a}</button><div class="continuous-inspector__list-actions">`
+    + `<button type="button" class="ruin-debris" data-a="${a}" aria-label="Récupérer les débris"></button></div></div>`;
+}
+function ruinPanel() {
+  if (!state.ruins_on) return '';
+  const tabs = ['Ensemble', 'Secteurs'].map((n) => `<button type="button" role="tab" class="rtab" data-t="${n}" aria-selected="${(ui.ruinTab || 'Ensemble') === n}">${n}</button>`).join('');
+  const f = ruinFilters(), changed = RUIN_FILTERS.filter((n) => !f[n]).length;
+  const boxes = RUIN_FILTERS.map((n) => `<label><input type="checkbox" class="rfilter" data-n="${n}" ${f[n] ? 'checked' : ''}>${n}</label>`).join('');
+  const menu = ui.ruinFilterOpen ? `<section aria-label="Filtres"><button type="button" aria-label="Fermer les filtres" id="rf-close">x</button>${boxes}`
+    + '<label><input type="checkbox" id="rf-keep">Mémoriser mes filtres</label></section>' : '';
+  const sector = ui.ruinSector || 'A', zone = ui.ruinZone || '1';
+  const secteurs = (ui.ruinTab === 'Secteurs')
+    ? `<div><select aria-label="Secteur" id="rsector">${SECTORS.map((x) => `<option value="${x}" ${x === sector ? 'selected' : ''}>${x}</option>`).join('')}</select>`
+      + `<select aria-label="Sous-zone" id="rzone">${[1, 2, 3, 4, 5].map((z) => `<option value="${z}" ${String(z) === zone ? 'selected' : ''}>${z} · ${(z - 1) * 20}-${z * 20 - 1}</option>`).join('')}</select></div>`
+      + (f['Ruines'] ? state.ruins.filter((r) => r.address[0] === sector && ruinZoneOf(r.address) === zone).map((r) => ruinRow(r.address)).join('') : '')
+    : (ui.ruinSelected ? ruinRow(ui.ruinSelected) : '');
+  const typed = (ui.ruinSearch || '').replace(/ /g, '').toUpperCase();
+  const results = typed ? state.ruins.filter((r) => r.address.replace(/ /g, '').startsWith(typed)).map((r) => `<li><button type="button" class="gres" data-a="${r.address}">${r.address}</button></li>`).join('') : '';
+  return `<div role="tablist">${tabs}</div><button type="button" id="rfilters">Filtres${changed ? ' ' + changed : ''}</button>${menu}<ul aria-label="Résultats de recherche" id="gresults">${results}</ul>${secteurs}`;
+}
+function ruinDialog() {
+  const a = ui.ruinDialog;
+  if (!a) return '';
+  const p = state.planets[state.active], stock = state.recyclers[p.name] || {}, units = Object.keys(stock).filter((u) => stock[u] > 0);
+  const q = ui.ruinQty || {}, total = units.reduce((n, u) => n + (+q[u] || 0), 0), trip = (state.recycle_travel[p.name] || {})[a];
+  const rows = units.map((u) => `<div class="urow"><span>${u}</span><span>Stock : ${stock[u]}</span><input type="text" placeholder="0" aria-label="Quantité ${u}" value="${q[u] || ''}" class="rq" data-u="${u}"></div>`).join('');
+  const blocked = state.recycle_blocked || !total;
+  return '<div class="ruin-dialog"><button type="button" aria-label="Fermer" id="rd-close">x</button><button type="button" id="rd-field">ACTIVER LE CHAMP DE FORCE</button>'
+    + '<button type="button" id="rd-pillars">DÉSACTIVER LES PILIERS</button><h2>Moyen de lancement</h2>'
+    + '<div><button type="button" class="operations-vector">Piliers</button><button type="button" class="operations-vector selected">Flotte</button></div><h2>Mission</h2>'
+    + ['Attaque', 'Transport', 'Déploiement', 'Défense', 'Espionnage', 'Recyclage', 'Exploration', 'Forage'].map((m) => `<button type="button" class="operations-mission${m === 'Recyclage' ? ' selected fleet' : ''}">${m}</button>`).join('')
+    + `<label>Cible</label><p><span>${a}</span></p><h3>2. Composition de la flotte</h3><section><h4>Appareils spécialisés</h4><button type="button" id="rd-max">Max</button>${rows}</section>`
+    + '<button type="button" id="rd-general">Mobilisation générale</button><h3>3. Logistique et chargement</h3>'
+    + `<span>Temps de trajet</span><span id="rd-travel">${total && trip != null ? durationText(trip) : '—'}</span>`
+    + `<span>Heure d’arrivée</span><span id="rd-arrival">${total && trip != null ? new Date(Date.now() + trip * 1000).toLocaleTimeString('fr-FR') : '—'}</span>`
+    + `<button type="button" id="rd-go" ${blocked ? 'disabled' : ''}>${blocked ? 'LANCEMENT BLOQUÉ' : 'LANCER LA FLOTTE'}</button></div>`;
+}
+function ruinOverlays() {
+  if (!state.ruins_on) return '';
+  const w = state.wave_popup;
+  const popup = w ? `<div aria-label="Nouvelle vague détectée" style="position:fixed;inset:0;pointer-events:none"><article style="pointer-events:auto">`
+    + '<button type="button" aria-label="Fermer l’alerte" id="wave-close">x</button><p>Ruée de ruines</p><h2>Nouvelle vague détectée</h2>'
+    + `<dl><div><dt>Champs de ruines apparus</dt><dd>${w.count}</dd></div><div><dt>Début de vague</dt><dd>10:00</dd></div><div><dt>Fin de vague au plus tard</dt><dd>11:00</dd></div></dl>`
+    + '<button type="button">Plus tard</button><button type="button">Ouvrir la galaxie</button></article></div>' : '';
+  const r = state.ruins_rules;
+  const rules = ui.rulesOpen ? '<div role="dialog" aria-label="Apparitions"><button type="button" aria-label="Fermer" id="ev-close">x</button><h2>Apparitions</h2>'
+    + `<div><span>Ruines par vague</span><span>${r.per_wave}</span></div><div><span>Cadence</span><span>${r.cadence}</span></div>`
+    + `<div><span>Plafond</span><span>${r.ceiling} recycleurs par mission</span></div><div><span>Durée d’affichage</span><span>${r.display}</span></div></div>` : '';
+  return popup + ruinDialog() + rules;
+}
+function ruinEvents() {
+  if (!state.ruins_on || ui.missionTab !== 'events') return '';
+  const card = '<button type="button" id="ev-card">Événement · Actif Ruée de Ruines 29/11/2026 01:00 UTC+1 - 04/12/2026 01:00 UTC+1</button>';
+  const open = ui.eventOpen ? `<section><h4>Apparitions</h4><span>Cadence · ${state.ruins_rules.cadence}</span><button type="button" id="ev-rules">APPARITIONS</button></section>` : '';
+  return card + open;
+}
+function ruinTip(event) {
+  let tip = document.getElementById('ruin-tip');
+  const a = ui.ruinSelected, ruin = a && ruinByAddress(a);
+  if (!ruin) { if (tip) tip.remove(); return; }
+  if (!tip) { tip = document.createElement('div'); tip.id = 'ruin-tip'; document.body.appendChild(tip); }
+  const left = Math.max(0, Math.round((ruin.expire - Date.now() / 1000)));
+  tip.innerHTML = `<strong>Champ de ruines événementiel</strong><span>Expire dans ${mmss(left)}</span><span>Maximum : ${ruin.maximum} recycleurs</span>`;
+}
+function wireRuins() {
+  if (!state.ruins_on) return;
+  const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  document.querySelectorAll('.rtab').forEach((b) => b.onclick = () => { ui.ruinTab = b.dataset.t; render(); });
+  const fb = document.getElementById('rfilters'); if (fb) fb.onclick = () => { ui.ruinFilterOpen = !ui.ruinFilterOpen; render(); };
+  const fc = document.getElementById('rf-close'); if (fc) fc.onclick = () => { ui.ruinFilterOpen = false; render(); };
+  document.querySelectorAll('.rfilter').forEach((i) => i.onchange = () => { ruinFilters()[i.dataset.n] = i.checked; setTimeout(render, 0); });
+  const sc = document.getElementById('rsector'); if (sc) sc.onchange = () => { ui.ruinSector = sc.value; render(); };
+  const zn = document.getElementById('rzone'); if (zn) zn.onchange = () => { ui.ruinZone = zn.value; render(); };
+  const search = document.querySelector('input[aria-label="Recherche de destination"]');
+  if (search) {
+    search.value = ui.ruinSearch || '';
+    search.oninput = () => { ui.ruinSearch = search.value; const typed = search.value.replace(/ /g, '').toUpperCase();
+      document.getElementById('gresults').innerHTML = typed ? state.ruins.filter((r) => r.address.replace(/ /g, '').startsWith(typed)).map((r) => `<li><button type="button" class="gres" data-a="${r.address}">${r.address}</button></li>`).join('') : '';
+      document.querySelectorAll('.gres').forEach((b) => b.onclick = pickResult); };
+  }
+  const pickResult = (e) => { ui.ruinSelected = e.currentTarget.dataset.a; ui.ruinSearch = ''; ui.ruinTab = 'Ensemble'; render(); };
+  document.querySelectorAll('.gres').forEach((b) => b.onclick = pickResult);
+  document.querySelectorAll('.ruin-debris').forEach((b) => b.onclick = () => { ui.ruinDialog = b.dataset.a; ui.ruinQty = {}; render(); });
+  const main = document.querySelector('main'); if (main) main.onmousemove = ruinTip;
+  const wc = document.getElementById('wave-close'); if (wc) wc.onclick = async () => { await post('/api/wave_popup_close', {}); await load(); };
+  const rdc = document.getElementById('rd-close'); if (rdc) rdc.onclick = () => { ui.ruinDialog = null; render(); };
+  ['rd-field', 'rd-pillars', 'rd-general'].forEach((id) => { const b = document.getElementById(id); if (b) b.onclick = () => post('/api/_forbidden', {what: b.textContent}); });
+  const p = state.planets[state.active], stock = state.recyclers[p.name] || {};
+  const refresh = () => {  // met à jour trajet et bouton sans redessiner (le champ garde le focus)
+    const a = ui.ruinDialog, q = ui.ruinQty || {}, total = Object.keys(q).reduce((n, u) => n + (+q[u] || 0), 0), trip = (state.recycle_travel[p.name] || {})[a];
+    document.getElementById('rd-travel').textContent = total && trip != null ? durationText(trip) : '—';
+    document.getElementById('rd-arrival').textContent = total && trip != null ? new Date(Date.now() + trip * 1000).toLocaleTimeString('fr-FR') : '—';
+    const go = document.getElementById('rd-go'), blocked = state.recycle_blocked || !total;
+    go.disabled = blocked; go.textContent = blocked ? 'LANCEMENT BLOQUÉ' : 'LANCER LA FLOTTE';
+  };
+  document.querySelectorAll('.rq').forEach((i) => i.oninput = () => { ui.ruinQty = ui.ruinQty || {}; ui.ruinQty[i.dataset.u] = i.value.replace(/[^0-9]/g, ''); refresh(); });
+  const mx = document.getElementById('rd-max'); if (mx) mx.onclick = () => {
+    ui.ruinQty = ui.ruinQty || {};
+    const ruin = ruinByAddress(ui.ruinDialog);
+    Object.keys(stock).filter((u) => stock[u] > 0).forEach((u) => { ui.ruinQty[u] = String(Math.min(stock[u], state.max_beyond_ruin ? stock[u] : (ruin ? 999 : stock[u]))); });
+    document.querySelectorAll('.rq').forEach((i) => { i.value = ui.ruinQty[i.dataset.u] || ''; }); refresh();
+  };
+  const go = document.getElementById('rd-go');
+  if (go) go.onclick = async () => {
+    const q = ui.ruinQty || {};
+    for (const u of Object.keys(q)) if (+q[u]) await post('/api/recycle', {planet: p.name, address: ui.ruinDialog, unit: u, count: +q[u]});
+    ui.ruinDialog = null; await load();
+  };
+  const ec = document.getElementById('ev-card'); if (ec) ec.onclick = () => { ui.eventOpen = !ui.eventOpen; render(); };
+  const er = document.getElementById('ev-rules'); if (er) er.onclick = () => { ui.rulesOpen = true; render(); };
+  const ex = document.getElementById('ev-close'); if (ex) ex.onclick = () => { ui.rulesOpen = false; render(); };
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.rulesOpen) { ui.rulesOpen = false; render(); } });
 async function load() { state = await (await fetch('/api/state')).json(); render(); }
 setInterval(() => {  // la durée de retour affichée avance en direct (le texte seul change, comme dans une page à compteur)
   const clock = document.getElementById('recall-clock');
@@ -1307,6 +1436,36 @@ def create_mock_game() -> FastAPI:
             return {"ok": True}
         h["active"] = {"origin": planet["name"], "origin_coords": planet["coords"], "target": body["target"],
                        "name": row["planet"] if row else body["target"], "end": time.time() + 1800}
+        return {"ok": True}
+
+    @app.post("/api/_ruins")
+    async def set_ruins(request: Request):
+        """Crochet de test : active l'événement (ruines {address, expire_in, maximum}, recycleurs par planète, trajets, pop-up)."""
+        body, g = await request.json(), app.state.game
+        g["ruins_on"] = True
+        for key in ("recyclers", "recycle_travel", "recycle_blocked", "wave_popup", "ruins_rules"):
+            if key in body:
+                g[key] = body[key]
+        if "ruins" in body:
+            g["ruins"] = [{"address": r["address"], "expire": time.time() + r["expire_in"], "maximum": r.get("maximum", 4)} for r in body["ruins"]]
+        return {"ok": True}
+
+    @app.post("/api/recycle")
+    async def recycle(request: Request):
+        """Lancement d'une flotte de recyclage : le stock de la planète baisse, l'envoi est noté dans les actions."""
+        g, body = app.state.game, await request.json()
+        stock = g["recyclers"].setdefault(body["planet"], {})
+        if stock.get(body["unit"], 0) < body["count"]:
+            return {"refused": "Stock insuffisant."}
+        stock[body["unit"]] -= body["count"]
+        g["actions"].append({"kind": "recycle", "planet": body["planet"], "address": body["address"], "unit": body["unit"], "count": body["count"]})
+        return {"ok": True}
+
+    @app.post("/api/wave_popup_close")
+    async def wave_popup_close():
+        g = app.state.game
+        g["wave_popup"] = None
+        g["actions"].append({"kind": "wave_popup_closed"})
         return {"ok": True}
 
     @app.post("/api/_hack")

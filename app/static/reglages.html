@@ -48,6 +48,7 @@
         <button role="tab" id="tab-minings" data-tab="minings" aria-controls="panel-minings">Forages<span class="dot" data-dot="minings" aria-hidden="true"></span></button>
         <button role="tab" id="tab-pillars" data-tab="pillars" aria-controls="panel-pillars">Piliers<span class="dot" data-dot="pillars" aria-hidden="true"></span></button>
         <button role="tab" id="tab-fleets" data-tab="fleets" aria-controls="panel-fleets">Flottes<span class="dot" data-dot="fleets" aria-hidden="true"></span></button>
+        <button role="tab" id="tab-ruins" data-tab="ruins" aria-controls="panel-ruins">Ruines (événement)<span class="dot" data-dot="ruins" aria-hidden="true"></span></button>
         <button role="tab" id="tab-spying" data-tab="spying" aria-controls="panel-spying">Espionnage</button>
         <p class="side-group" aria-hidden="true">Alliance</p>
         <button role="tab" id="tab-alliance" data-tab="alliance" aria-controls="panel-alliance">Jetons d'alliance<span class="dot" data-dot="alliance" aria-hidden="true"></span></button>
@@ -360,6 +361,32 @@
       <div class="feature-hours" data-feature-hours="hackings"></div>
     </section>
 
+    <section class="tabpanel card" id="panel-ruins" role="tabpanel" aria-labelledby="tab-ruins" hidden>
+      <header class="panel-head">
+        <div><p class="eyebrow">Opérations · Événement</p><h2 id="ruin-title">Recyclage des ruines</h2><p class="lede">Envoie des recycleurs sur les champs de ruines de l'événement « Ruée de Ruines ».</p></div>
+        <div class="fhead-slot" data-feature-head="ruins"></div>
+      </header>
+      <details class="help-box">
+        <summary>Comment ça marche ?</summary>
+        <p>Les ruines n'apparaissent que par <strong>vagues</strong>, à intervalle variable, et ne durent que 30 à 60 minutes. Quand le jeu affiche le pop-up « Nouvelle vague détectée », le bot le <strong>lit avant de le fermer</strong> (seulement si cette fonctionnalité est activée), passe <strong>devant les autres fonctionnalités</strong>, cherche toutes les ruines sur la carte, puis envoie des recycleurs depuis la <strong>planète la plus proche</strong> de chaque ruine, si la flotte arrive avant l'expiration. Le nombre est limité par le maximum de la ruine et le plafond de l'événement. Si le pop-up est manqué, le bouton « La vague est apparue » (ou la commande Discord <code>/vague</code>) fait la même chose.</p>
+      </details>
+      <div class="row">
+        <label>Vaisseau <select id="ruin-unit" aria-label="Vaisseau de recyclage"><option value="I">Recycleur I</option><option value="II">Recycleur II</option></select></label>
+        <label>Quantité <select id="ruin-mode" aria-label="Façon de choisir la quantité"><option value="count">Un nombre</option><option value="max">Max (bouton du jeu)</option></select></label>
+        <label>Nombre <input id="ruin-count" type="number" min="1" step="1" aria-label="Nombre de recycleurs par ruine"></label>
+        <label>Marge avant l'expiration <input id="ruin-margin" type="number" min="0" step="10" aria-label="Marge avant l'expiration de la ruine (secondes)"> secondes</label>
+      </div>
+      <div class="row">
+        <label><input id="ruin-cadence-auto" type="checkbox" aria-label="Lire l'intervalle entre deux vagues dans le jeu"> Lire l'intervalle entre deux vagues dans le jeu</label>
+        <label>Intervalle à la main : de <input id="ruin-cadence-min" type="number" min="1" step="1" aria-label="Intervalle minimum entre deux vagues (minutes)"></label>
+        <label>à <input id="ruin-cadence-max" type="number" min="1" step="1" aria-label="Intervalle maximum entre deux vagues (minutes)"> minutes</label>
+      </div>
+      <div class="row actions"><button id="ruin-save" type="button">Enregistrer</button><button id="ruin-trigger" type="button" class="secondary">La vague est apparue</button><button id="ruin-rules" type="button" class="secondary">Relire les règles du jeu</button><p id="ruin-msg" class="msg" role="status" aria-live="polite"></p></div>
+      <h3>État</h3>
+      <p id="ruin-status" class="status-line" role="status" aria-live="polite">Aucune vague pour l'instant.</p>
+      <ul id="ruin-rules-list" class="tracked"></ul>
+    </section>
+
     <section class="tabpanel card" id="panel-minings" role="tabpanel" aria-labelledby="tab-minings" hidden>
       <header class="panel-head">
         <div><p class="eyebrow">Opérations</p><h2 id="mine-title">Forages</h2><p class="lede">Envoyer des forages vers les planètes minières de la ressource voulue.</p></div>
@@ -551,6 +578,7 @@
   <script src="/static/exploration.js"></script>
   <script src="/static/excavation.js"></script>
   <script src="/static/hacking.js"></script>
+  <script src="/static/ruins.js"></script>
   <script src="/static/spying.js"></script>
   <script src="/static/week-grid.js"></script>
   <script src="/static/planning.js"></script>

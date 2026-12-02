@@ -62,6 +62,8 @@ from .excavations import ExcavationStore
 from .excavator import ExcavationPass
 from .hacker import HackingPass
 from .hackings import HackingStore
+from .ruiner import RuinPass
+from .ruins import RuinStore
 from .fleet_pass import FleetPass
 from .fleets import FleetStore
 from .pillar_pass import PillarPass
@@ -205,6 +207,8 @@ class BotSession:
         self.excavator = ExcavationPass(self, self.excavations)  # Fouilles vers le site libre le plus proche
         self.hackings = HackingStore(settings.data_dir)  # Piratage : planète de départ, délai, Errants les plus proches, suivi
         self.hacker = HackingPass(self, self.hackings)  # Naël Soryn pirate en boucle l'Errant le plus proche
+        self.ruins = RuinStore(settings.data_dir)  # recyclage des ruines (événement) : réglages, vague en cours, règles lues
+        self.ruiner = RuinPass(self, self.ruins)  # recycleurs envoyés sur les ruines dès qu'une vague apparaît
         self.minings = MiningStore(settings.data_dir)  # forages : planètes, ressources, Mineurs, places, délai, suivi
         self.miner = MiningPass(self, self.minings)  # forages de planètes minières
         self.alliance = AllianceSettings(settings.data_dir)  # jetons d'alliance à donner à chaque passage (tous, 1 ou 2)
@@ -252,7 +256,7 @@ class BotSession:
     def reset_failures(self, feature_id: str) -> None:
         """Remet à zéro les lancements non confirmés d'une fonctionnalité (appelé quand l'utilisateur la réactive)."""
         passes = {"constructions": self.builder, "researches": self.researcher, "populations": self.recruiter,
-                  "ships": self.shipper, "components": self.producer, "explorations": self.explorer, "excavations": self.excavator, "hackings": self.hacker, "minings": self.miner}
+                  "ships": self.shipper, "components": self.producer, "explorations": self.explorer, "excavations": self.excavator, "hackings": self.hacker, "minings": self.miner, "ruins": self.ruiner}
         if feature_id in passes:
             passes[feature_id]._unconfirmed = 0
 
@@ -603,7 +607,8 @@ class BotSession:
         self._page = await self._context.new_page()
         # Fenêtres du jeu qui masquent la page (ex. « Journal de développement ») : fermées dès qu'elles gênent une action
         await interruptions.install(
-            self._page, lambda name: self.log(f"Fenêtre « {name} » fermée automatiquement.", event=True)
+            self._page, lambda name: self.log(f"Fenêtre « {name} » fermée automatiquement.", event=True),
+            self.ruiner.on_popup,  # pop-up « Nouvelle vague détectée » : lu avant d'être fermé
         )
         self._context.on("response", self._on_response)
         self._context.on("request", self._on_request)

@@ -59,6 +59,7 @@ COMMAND_DEFINITIONS: list[dict] = [
     {"name": "pause", "description": "Bot sur OFF pendant une durée, puis de nouveau sur ON", "options": [_MINUTES, _INSTANCE_OPT]},
     {"name": "connexion", "description": "Relancer la connexion au jeu", "options": [_INSTANCE_OPT]},
     {"name": "scan", "description": "Relire dans le jeu ce dont les fonctionnalités ont besoin", "options": [_INSTANCE_OPT]},
+    {"name": "vague", "description": "Signaler qu'une vague de ruines est apparue (recyclage des ruines)", "options": [_INSTANCE_OPT]},
 ]
 
 
@@ -91,6 +92,7 @@ class CommandRunner:
             ("pause", ""): self._pause,
             ("connexion", ""): self._reconnect,
             ("scan", ""): self._scan,
+            ("vague", ""): self._wave,
         }
 
     async def execute(self, path: tuple[str, str], options: dict, confirmed: bool = False) -> Reply:
@@ -341,6 +343,13 @@ class CommandRunner:
             bot.supervisor.ensure_keeper()
             bot.log("Connexion relancée par une commande Discord.", event=True)
             lines.append(f"**{info['name']}** : connexion relancée (« /instance statut » montre où elle en est).")
+        return Reply("\n".join(lines))
+
+    async def _wave(self, options: dict, confirmed: bool) -> Reply:
+        """Même effet que le pop-up « Nouvelle vague détectée » : le recyclage des ruines (s'il est activé) se met au travail."""
+        lines = []
+        for info in self._targets(options):
+            lines.append(f"**{info['name']}** : {self._manager.resolve(info['id']).ruiner.trigger('Discord')}")
         return Reply("\n".join(lines))
 
     async def _scan(self, options: dict, confirmed: bool) -> Reply:

@@ -53,6 +53,7 @@ from .minings import MAX_MINERS as MINING_MAX_MINERS
 from .minings import RESOURCES as MINING_RESOURCES
 from .minings import MiningError
 from .hackings import HackingError
+from .ruin_routes import install_ruins
 from .feature_hours import FEATURES as FEATURE_HOURS
 from .feature_hours import FeatureHoursError
 from .planning import DAY_LABELS as PLANNING_DAY_LABELS
@@ -422,6 +423,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(403, "Origine refusée.")
 
     install_discord(app, discord_store, discord, _check_origin)
+    install_ruins(app, bot, _check_origin)
 
     @app.post("/api/explore/recording")
     async def api_explore_recording(body: RecordingRequest, request: Request):
