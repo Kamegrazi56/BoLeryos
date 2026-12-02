@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import BrowserContext, Page
 
-from . import human, interruptions
+from . import human, interruptions, log_context
 from .config import Settings
 from .action_log import ActionLog
 from .api_engine import ApiEngine, api_session_from_request
@@ -369,9 +369,10 @@ class BotSession:
         """Clique sur « Réessayer » de l'écran « Récupération interrompue », s'il est affiché."""
         return await recovery.press_retry(self._page)
 
-    def log(self, message: str, level: str = "info", event: bool = False, kind: str = "info") -> None:
+    def log(self, message: str, level: str = "info", event: bool = False, kind: str = "info", feature: str | None = None) -> None:
         """`event` : fait marquant, affiché dans « Derniers événements » et le journal lisible.
-        `kind` : « attention » signale une intervention nécessaire (c'est aussi un fait marquant)."""
+        `kind` : « attention » signale une intervention nécessaire (c'est aussi un fait marquant).
+        `feature` : fonctionnalité concernée (filtre de l'onglet Suivi) ; par défaut celle dont le passage est en cours."""
         self._logs.append(
             {
                 "ts": datetime.now(planning.TIMEZONE).strftime("%H:%M:%S"),  # heure française, pas UTC
@@ -380,6 +381,7 @@ class BotSession:
                 "msg": message,
                 "event": event or kind != "info",
                 "kind": kind,
+                "feature": log_context.current() if feature is None else feature,
             }
         )
 

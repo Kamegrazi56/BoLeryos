@@ -258,7 +258,7 @@ class CommandRunner:
         if item["running"]:
             return f"« {feature.label} » est déjà en cours."
         bot.scheduler.wake(feature.id)
-        bot.log(f"Fonctionnalité « {feature.label} » lancée par une commande Discord.", event=True)
+        bot.log(f"Fonctionnalité « {feature.label} » lancée par une commande Discord.", event=True, feature=feature.id)
         if not bot.scheduler.on:
             return f"« {feature.label} » passera dès que le bot sera sur ON."
         reason = bot.feature_pause(feature.id)

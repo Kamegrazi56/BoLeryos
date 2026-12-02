@@ -230,6 +230,23 @@ def test_follow_up_page_is_only_the_journal(ui):
     assert "Journal vide" in page.inner_text("#log") or page.locator("#log div.error").count() == page.locator("#log div").count()
 
 
+def test_follow_up_journal_can_be_filtered_by_feature(ui):
+    page, errors, app = ui
+    app.state.bot.log("Fouilles : ligne d'essai fouilles.", event=True, feature="excavations")
+    app.state.bot.log("Piratage : ligne d'essai piratage.", event=True, feature="hackings")
+    app.state.bot.log("Ligne d'essai générale.", event=True)
+    page.goto(page.base + "/suivi")
+    page.wait_for_function("document.querySelector('#log').textContent.includes('ligne d\\'essai piratage')", timeout=10000)
+    page.wait_for_function("document.querySelectorAll('#log-feature option').length > 2", timeout=5000)
+    assert page.locator("#log-feature option").first.inner_text() == "Toutes"
+    page.select_option("#log-feature", "excavations")
+    text = page.inner_text("#log")
+    assert "ligne d'essai fouilles" in text and "piratage" not in text and "générale" not in text
+    page.select_option("#log-feature", "")
+    assert "générale" in page.inner_text("#log")
+    assert errors == []
+
+
 def test_account_has_a_planet_scan_section_with_a_button_and_the_scanned_list(ui):
     page, _, _app = ui
     assert "Scan des planètes" in page.text_content("#scan-title")

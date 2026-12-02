@@ -6,16 +6,17 @@ const $ = (id) => document.getElementById(id);
 // ------------------------------------------------------------------------------------ journal
 let logs = [];
 function renderLog() {
-  const details = $("log-details").checked, level = $("log-level").value;
+  const details = $("log-details").checked, level = $("log-level").value, feature = $("log-feature").value;
   const rank = { info: 0, warn: 1, error: 2 };
-  const shown = logs.filter((e) => (details || e.event) && (!level || (rank[e.level] ?? 0) >= rank[level])).reverse();
+  const shown = logs.filter((e) => (details || e.event) && (!level || (rank[e.level] ?? 0) >= rank[level]) && (!feature || e.feature === feature)).reverse();
   const box = $("log");
   // En haut : on y reste pour voir arriver les nouvelles lignes. Plus bas (lecture de lignes anciennes) : les nouvelles
   // lignes s'ajoutent au-dessus sans faire bouger ce qu'on lit.
   const atTop = box.scrollTop <= 8;
   const before = box.scrollHeight;
   if (!shown.length) {
-    box.replaceChildren(el("div", { className: "empty-state", textContent: details ? "Journal vide." : "Aucun événement important pour l'instant. Cochez « détails techniques » pour tout voir." }));
+    const empty = feature ? "Aucune ligne pour cette fonctionnalité." : details ? "Journal vide." : "Aucun événement important pour l'instant. Cochez « détails techniques » pour tout voir.";
+    box.replaceChildren(el("div", { className: "empty-state", textContent: empty }));
     return;
   }
   box.replaceChildren(...shown.map((e) => el("div", { className: e.level }, el("span", { className: "ts", textContent: e.ts }), e.msg)));
@@ -24,6 +25,21 @@ function renderLog() {
 }
 $("log-details").addEventListener("change", renderLog);
 $("log-level").addEventListener("change", renderLog);
+$("log-feature").addEventListener("change", renderLog);
+
+// Liste des fonctionnalités du bot (la fonctionnalité de test n'y figure que si elle est affichée dans Réglages).
+async function loadFeatures() {
+  try {
+    const { features } = await (await fetch("/api/features")).json();
+    const showTest = localStorage.getItem("boleryos.showTest") === "1";
+    const select = $("log-feature");
+    for (const f of features) {
+      if (f.id === "test" && !showTest) continue;
+      select.append(el("option", { value: f.id, textContent: f.label }));
+    }
+  } catch { /* liste indisponible : le filtre reste sur « Toutes » */ }
+}
+loadFeatures();
 
 async function refresh() {
   try {

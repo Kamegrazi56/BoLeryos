@@ -8,6 +8,7 @@ from dataclasses import replace
 import pytest
 from fastapi.testclient import TestClient
 
+from app import log_context
 from app.features import Feature, FeaturesError, FeatureStore, validate_entry
 from app.main import create_app
 from app.scheduler import Scheduler
@@ -18,9 +19,11 @@ class FakeBot:
     def __init__(self):
         self.work = asyncio.Lock()
         self.messages = []
+        self.tags = []
 
-    def log(self, message, level="info", event=False, kind="info"):
+    def log(self, message, level="info", event=False, kind="info", feature=None):
         self.messages.append((level, message))
+        self.tags.append((message, feature if feature is not None else log_context.current()))
 
 
 class Clock:
@@ -57,6 +60,24 @@ def make(tmp_path=None, blocker=lambda: None, ids=("a", "b", "c"), rng=None):
 
     sched, bot, clock = build(tuple(feature(i) for i in ids), tmp_path, blocker, rng)
     return sched, bot, clock, runs
+
+
+def test_lines_written_during_a_pass_carry_the_feature_id():
+    async def run(bot):
+        bot.log("ligne du passage")
+        return "fait"
+
+    sched, bot, _ = build((Feature("a", "A", "test", run),))
+    enable(sched, "a")
+
+    async def scenario():
+        manual(sched)
+        await sched.step()
+
+    asyncio.run(scenario())
+    tags = dict(bot.tags)
+    assert tags["ligne du passage"] == "a"
+    assert tags["Fonctionnalité « A » : fait."] == "a"
 
 
 def enable(sched, fid, low=10, high=20):

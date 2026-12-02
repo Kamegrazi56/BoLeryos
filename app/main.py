@@ -951,7 +951,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             change = bot.pillars.add(body.planet, body.action, body.at, _known_planets())
         except PillarError as exc:
             raise HTTPException(422, detail=exc.errors) from exc
-        bot.log(f"Piliers : {PILLAR_ACTIONS[change['action']].lower()} {change['planet']} programmé, effectif le {pillar_when(change['at'])}.", event=True)
+        bot.log(f"Piliers : {PILLAR_ACTIONS[change['action']].lower()} {change['planet']} programmé, effectif le {pillar_when(change['at'])}.", event=True, feature="pillars")
         return JSONResponse(_pillars_payload(), headers=NO_STORE)
 
     @app.delete("/api/pillars/changes/{change_id}")
@@ -994,7 +994,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             recall = bot.fleets.add(body.fleet_id, body.at)
         except FleetError as exc:
             raise HTTPException(422, detail=exc.errors) from exc
-        bot.log(f"Flottes : retour de {recall['fleet']['label']} programmé pour le {fleet_when(recall['at'])}.", event=True)
+        bot.log(f"Flottes : retour de {recall['fleet']['label']} programmé pour le {fleet_when(recall['at'])}.", event=True, feature="fleets")
         bot.scheduler.wake("fleets")  # sans attendre le prochain passage (jusqu'à 30 min) : le retour est pris en compte tout de suite
         return JSONResponse(_fleets_payload(), headers=NO_STORE)
 
@@ -1063,7 +1063,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             bot.feature_hours.replace(fid, body.model_dump(), general)
         except FeatureHoursError as exc:
             raise HTTPException(422, detail=exc.errors) from exc
-        bot.log(f"Horaires du {FEATURE_HOURS[fid]} enregistrés.", event=True)
+        bot.log(f"Horaires du {FEATURE_HOURS[fid]} enregistrés.", event=True, feature=fid)
         return JSONResponse(_feature_hours_payload(fid), headers=NO_STORE)
 
     # --- Forages de planètes minières : réglages et forages suivis -----------

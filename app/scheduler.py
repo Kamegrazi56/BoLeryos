@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from . import log_context
 from .bot_state import BotState
 from .engine import describe_unsupported
 from .features import Feature, FeatureStore
@@ -195,7 +196,8 @@ class Scheduler:
             claim = getattr(self.bot, "claim_bonus", None)
             if claim is not None:  # bonus d'activité récupéré au début de chaque action, quelle que soit la planète
                 await claim()
-            return await feature.run(self.bot), True
+            with log_context.for_feature(feature.id):  # les lignes écrites pendant le passage portent la fonctionnalité
+                return await feature.run(self.bot), True
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - une fonctionnalité en échec ne doit pas arrêter les autres
@@ -218,10 +220,10 @@ class Scheduler:
                 if attempt == RECOVERY_ATTEMPTS:
                     result, ok = f"abandonné : écran « Récupération interrompue » {RECOVERY_ATTEMPTS} fois de suite", False
                     self.bot.log(f"« {feature.label} » : écran « Récupération interrompue » au {attempt}e essai ; "
-                                 "passage à la fonctionnalité suivante.", "error", event=True, kind="attention")
+                                 "passage à la fonctionnalité suivante.", "error", event=True, kind="attention", feature=feature.id)
                     break
                 self.bot.log(f"« {feature.label} » : écran « Récupération interrompue » du jeu (essai {attempt}/{RECOVERY_ATTEMPTS}) ; "
-                             f"nouvel essai dans {int(self._recovery_wait // 60)} min.", "warn", event=True)
+                             f"nouvel essai dans {int(self._recovery_wait // 60)} min.", "warn", event=True, feature=feature.id)
                 await asyncio.sleep(self._recovery_wait)
                 if not self._on:  # bot passé sur OFF pendant l'attente : on s'arrête là
                     result, ok = "arrêté : écran « Récupération interrompue », bot passé sur OFF", False
@@ -232,7 +234,7 @@ class Scheduler:
         finally:
             rt.running = False
         rt.last_at, rt.last_result, rt.last_ok = time.time(), result, ok
-        self.bot.log(f"Fonctionnalité « {feature.label} » : {result}.", "info" if ok else "error", event=True)
+        self.bot.log(f"Fonctionnalité « {feature.label} » : {result}.", "info" if ok else "error", event=True, feature=feature.id)
         report = getattr(self.bot, "day_report", None)
         if report is not None:
             report.record(feature.label, ok, result)  # bilan de fin de journée
