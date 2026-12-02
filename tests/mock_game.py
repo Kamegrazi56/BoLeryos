@@ -141,7 +141,7 @@ def initial_state():
         # Bonus d'activité : bouton présent seulement quand un gain est disponible (vrai jeu, 07/11)
         "bonus": False,
         # Recyclage des ruines (événement « Ruée de Ruines ») : désactivé par défaut, réglé par les tests (`/api/_ruins`)
-        "ruins_on": False, "ruins": [], "recyclers": {}, "recycle_travel": {}, "recycle_blocked": False, "wave_popup": None,
+        "ruins_on": False, "errant_rows": [], "errant_expire": False, "ruins": [], "recyclers": {}, "recycle_travel": {}, "recycle_blocked": False, "wave_popup": None,
         "ruins_rules": {"per_wave": 12, "cadence": "180–260 min", "ceiling": 40, "display": "30–40 min"},
         # Missions (onglet Missions) : objectif atteint = bouton « Récupérer » ; une quête récupérable que le bot ne touche pas
         "missions": [{"name": "Connexion quotidienne", "progress": 1, "goal": 1, "claimed": False, "reward": "+5 Astrium, +5 XP"},
@@ -874,9 +874,35 @@ function ruinRow(a) {
   return `<div class="continuous-inspector__list-row"><button type="button">Ruines d’événement ${a}</button><div class="continuous-inspector__list-actions">`
     + `<button type="button" class="ruin-debris" data-a="${a}" aria-label="Récupérer les débris"></button></div></div>`;
 }
+// --- Scan des Errants : structure relevée sur le vrai jeu le 2026-12-02 (voir app/errant_scan.py) ---
+const errZoneRows = (sector, zone) => (state.errant_rows || []).filter((r) => r.address[0] === sector && ruinZoneOf(r.address) === zone);
+function errRow(r) {
+  const avatar = r.faction ? `<img src="/assets/thumbs/${r.faction}-01-executeur-48.webp?v=1" alt="Avatar de ${r.owner}">` : '';
+  return `<div class="continuous-inspector__list-row"><button type="button" class="continuous-inspector__list-avatar">${avatar}</button>`
+    + `<button type="button" class="err-name">${r.owner} [AI]</button><button type="button" class="err-line" data-a="${r.address}">${r.planet} · ${r.address}</button></div>`;
+}
+function errList(sector, zone, f) {
+  if (!(state.errant_rows || []).length) return '';
+  const all = f['Planètes Errants'] ? errZoneRows(sector, zone) : [];
+  ui.errFresh = ui.errFresh || {};
+  const head = `<div class="continuous-inspector__title"><h1>${all.length} éléments visibles</h1></div>`;
+  if (state.errant_expire && !ui.errFresh[sector + zone]) {
+    return head + '<p>La consultation de ce secteur a expiré. Rechargez-la manuellement.</p><button type="button" id="errreload">Recharger</button>';
+  }
+  const shown = all.slice(0, ui.errShown || 25);
+  const more = all.length > shown.length ? '<button type="button" id="errmore">Afficher la suite</button>' : '';
+  return head + `<section class="continuous-inspector__list">${shown.map(errRow).join('')}${more}</section>`;
+}
+function errDetail() {
+  const r = (state.errant_rows || []).find((x) => x.address === ui.errSel);
+  if (!r) return '';
+  return `<section class="continuous-inspector__detail"><p class="continuous-inspector__address">${r.address}</p>`
+    + `<button type="button" class="continuous-inspector__profile-name"><strong>${r.owner} [AI]</strong></button>`
+    + `<div class="continuous-inspector__rankings"><button type="button" class="continuous-inspector__points"><span><small>Points du joueur</small><strong>${r.points_text}</strong></span></button></div></section>`;
+}
 function ruinPanel() {
   if (!state.ruins_on) return '';
-  const tabs = ['Ensemble', 'Secteurs'].map((n) => `<button type="button" role="tab" class="rtab" data-t="${n}" aria-selected="${(ui.ruinTab || 'Ensemble') === n}">${n}</button>`).join('');
+  const tabs = ((state.errant_rows || []).length ? ['Ensemble', 'Planète sélectionnée', 'Secteurs'] : ['Ensemble', 'Secteurs']).map((n) => `<button type="button" role="tab" class="rtab" data-t="${n}" aria-selected="${(ui.ruinTab || 'Ensemble') === n}">${n}</button>`).join('');
   const f = ruinFilters(), changed = RUIN_FILTERS.filter((n) => !f[n]).length;
   const boxes = RUIN_FILTERS.map((n) => `<label><input type="checkbox" class="rfilter" data-n="${n}" ${f[n] ? 'checked' : ''}>${n}</label>`).join('');
   const menu = ui.ruinFilterOpen ? `<section aria-label="Filtres"><button type="button" aria-label="Fermer les filtres" id="rf-close">x</button>${boxes}`
@@ -885,7 +911,8 @@ function ruinPanel() {
   const secteurs = (ui.ruinTab === 'Secteurs')
     ? `<div><select aria-label="Secteur" id="rsector">${SECTORS.map((x) => `<option value="${x}" ${x === sector ? 'selected' : ''}>${x}</option>`).join('')}</select>`
       + `<select aria-label="Sous-zone" id="rzone">${[1, 2, 3, 4, 5].map((z) => `<option value="${z}" ${String(z) === zone ? 'selected' : ''}>${z} · ${(z - 1) * 20}-${z * 20 - 1}</option>`).join('')}</select></div>`
-      + (f['Ruines'] ? state.ruins.filter((r) => r.address[0] === sector && ruinZoneOf(r.address) === zone).map((r) => ruinRow(r.address)).join('') : '')
+      + (f['Ruines'] ? state.ruins.filter((r) => r.address[0] === sector && ruinZoneOf(r.address) === zone).map((r) => ruinRow(r.address)).join('') : '') + errList(sector, zone, f)
+    : ui.ruinTab === 'Planète sélectionnée' ? errDetail()
     : (ui.ruinSelected ? ruinRow(ui.ruinSelected) : '');
   const typed = (ui.ruinSearch || '').replace(/ /g, '').toUpperCase();
   const results = typed ? state.ruins.filter((r) => r.address.replace(/ /g, '').startsWith(typed)).map((r) => `<li><button type="button" class="gres" data-a="${r.address}">${r.address}</button></li>`).join('') : '';
@@ -938,12 +965,16 @@ function ruinTip(event) {
 function wireRuins() {
   if (!state.ruins_on) return;
   const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-  document.querySelectorAll('.rtab').forEach((b) => b.onclick = () => { ui.ruinTab = b.dataset.t; render(); });
+  document.querySelectorAll('.rtab').forEach((b) => b.onclick = () => { ui.ruinTab = b.dataset.t; ui.errShown = 25; render(); });
+  document.querySelectorAll('.err-line').forEach((b) => b.onclick = () => { ui.errSel = b.dataset.a; ui.ruinTab = 'Planète sélectionnée'; render(); });
+  document.querySelectorAll('.err-name').forEach((b) => b.onclick = () => post('/api/_forbidden', {what: 'fiche du joueur : ' + b.textContent}));
+  const errMore = document.getElementById('errmore'); if (errMore) errMore.onclick = () => { ui.errShown = (ui.errShown || 25) + 25; render(); };
+  const errReload = document.getElementById('errreload'); if (errReload) errReload.onclick = () => { ui.errFresh[(ui.ruinSector || 'A') + (ui.ruinZone || '1')] = true; render(); };
   const fb = document.getElementById('rfilters'); if (fb) fb.onclick = () => { ui.ruinFilterOpen = !ui.ruinFilterOpen; render(); };
   const fc = document.getElementById('rf-close'); if (fc) fc.onclick = () => { ui.ruinFilterOpen = false; render(); };
   document.querySelectorAll('.rfilter').forEach((i) => i.onchange = () => { ruinFilters()[i.dataset.n] = i.checked; setTimeout(render, 0); });
-  const sc = document.getElementById('rsector'); if (sc) sc.onchange = () => { ui.ruinSector = sc.value; render(); };
-  const zn = document.getElementById('rzone'); if (zn) zn.onchange = () => { ui.ruinZone = zn.value; render(); };
+  const sc = document.getElementById('rsector'); if (sc) sc.onchange = () => { ui.ruinSector = sc.value; ui.errShown = 25; render(); };
+  const zn = document.getElementById('rzone'); if (zn) zn.onchange = () => { ui.ruinZone = zn.value; ui.errShown = 25; render(); };
   const search = document.querySelector('input[aria-label="Recherche de destination"]');
   if (search) {
     search.value = ui.ruinSearch || '';
@@ -1438,6 +1469,16 @@ def create_mock_game() -> FastAPI:
             return {"ok": True}
         h["active"] = {"origin": planet["name"], "origin_coords": planet["coords"], "target": body["target"],
                        "name": row["planet"] if row else body["target"], "end": time.time() + 1800}
+        return {"ok": True}
+
+    @app.post("/api/_errants")
+    async def set_errants(request: Request):
+        """Crochet de test : Errants de la carte {owner, faction, planet, address, points}, consultation expirée au premier affichage."""
+        body, g = await request.json(), app.state.game
+        g["ruins_on"] = True  # le panneau Galaxie (onglets, filtres, secteurs) est celui de l'événement
+        g["errant_expire"] = bool(body.get("expire", False))
+        g["galaxy"] = []  # la liste de base n'est pas affichée en même temps que celle des secteurs (vrai jeu : une seule liste)
+        g["errant_rows"] = [{**r, "points_text": f"{r['points']:,}".replace(",", "\u202f")} for r in body.get("rows", [])]
         return {"ok": True}
 
     @app.post("/api/_ruins")

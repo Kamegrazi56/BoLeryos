@@ -71,6 +71,8 @@ from .pillars import PillarStore
 from .slots import SlotSettings
 from .feature_hours import FeatureHoursStore
 from .scheduler import Scheduler
+from .errant_scan import ErrantScan
+from .errants import ErrantStore
 from .spy import SpyCampaign
 from .spying import SpySettings
 from .supervisor import ConnectionSupervisor
@@ -226,6 +228,8 @@ class BotSession:
         self.feature_hours = FeatureHoursStore(settings.data_dir)  # horaires propres au Piratage et à l'Exploration
         self.spying = SpySettings(settings.data_dir)  # espionnage des Errants : planète, minimums, nombre de ressources
         self.spy = SpyCampaign(self, self.spying)  # campagne manuelle : un drone par Errant visible, rapports gardés ou supprimés
+        self.errants = ErrantStore(settings.data_dir)  # scan des Errants : heure du jour, dernier relevé (classement, positions)
+        self.errant_scan = ErrantScan(self, self.errants)  # lecture de la carte à la demande ou une fois par jour, jamais en boucle
         # Ordonnanceur des fonctionnalités (réglages enregistrés ; l'interrupteur général reprend son dernier état au redémarrage)
         self.scheduler = Scheduler(
             self,
@@ -556,6 +560,7 @@ class BotSession:
             # fermeture de l'application), il va quand même au bout ou se nettoie, au lieu de laisser un Chromium à moitié lancé.
             self._boot = asyncio.ensure_future(self._boot_browser())
             await asyncio.shield(self._boot)
+        self.errant_scan.ensure_timer()  # le minuteur du scan quotidien tourne tant que l'instance est démarrée
 
     async def _boot_browser(self) -> None:
         try:
@@ -1228,6 +1233,7 @@ class BotSession:
     async def _shutdown(self) -> None:
         await self.scheduler.shutdown()
         await self.spy.shutdown()
+        await self.errant_scan.shutdown()
         await self.supervisor.stop_keeper()
         boot = self._boot
         if boot is not None and not boot.done():  # un démarrage de navigateur est en cours : on l'attend avant de tout fermer

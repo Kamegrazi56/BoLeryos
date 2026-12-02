@@ -585,12 +585,12 @@ def test_slots_panel_saves_the_places_kept_free_and_the_priority(ui):
     assert errors == []
 
 
-def test_settings_page_has_nineteen_tabs_and_only_one_panel_shows_at_a_time(ui):
+def test_settings_page_has_twenty_tabs_and_only_one_panel_shows_at_a_time(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages")
     # ordre du menu latéral : Bot, Économie, Opérations, Alliance
-    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "ruins", "spying", "alliance"]
-    assert page.locator("[role=tab]").count() == 19
+    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "ruins", "spying", "errants", "alliance"]
+    assert page.locator("[role=tab]").count() == 20
     for tab in ids:
         page.click(f"#tab-{tab}")
         assert page.get_attribute(f"#tab-{tab}", "aria-selected") == "true"
@@ -819,6 +819,38 @@ def test_ruins_panel_saves_the_choices_and_the_manual_wave_button_follows_the_sw
     page.fill("#ruin-count", "0")
     page.click("#ruin-save")
     page.wait_for_function("document.querySelector('#ruin-msg').className.includes('error')", timeout=5000)  # refusé par le bot
+    assert errors == []
+
+
+def test_errants_panel_saves_the_time_and_shows_the_ranking_with_positions(ui):
+    page, errors, app = ui
+    store = app.state.bot.errants
+    store.save_result([{"name": "Ann", "faction": "haldens", "points": 5000, "planets": [{"planet": "Ann 1", "address": "A01 02 03"}]},
+                       {"name": "Kairo", "faction": "noctes", "points": 981686996,
+                        "planets": [{"planet": "Kairo 7", "address": "M69 34 68"}, {"planet": "Kairo 2", "address": "B05 10 20"}]}], "manuel", True)
+    page.goto(page.base + "/reglages#errants")
+    page.wait_for_selector("#err-body tr.errant-row")
+    rows = page.locator("#err-body tr.errant-row")
+    assert [rows.nth(i).locator("td").all_text_contents()[:3] for i in range(2)] == [["1", "Kairo", "Noctes"], ["2", "Ann", "Haldens"]]
+    assert "981" in rows.nth(0).locator("td").nth(3).text_content() and rows.nth(0).locator("td").nth(4).text_content() == "2"
+    assert page.locator(".errant-places").count() == 0
+    rows.nth(0).click()  # un clic sur l'Errant déplie toutes ses positions (triées)
+    assert page.locator(".errant-places li").all_text_contents() == ["Kairo 2 — B05 10 20", "Kairo 7 — M69 34 68"]
+    assert page.get_attribute("#err-body tr.errant-row button", "aria-expanded") == "true"
+    rows.nth(0).click()
+    assert page.locator(".errant-places").count() == 0
+    assert "2 Errant(s), 3 planète(s)" in page.text_content("#err-summary")
+    page.fill("#err-time", "03:45")
+    page.click("#err-save")
+    page.wait_for_function("document.getElementById('err-msg').textContent === 'Enregistré.'")
+    assert store.settings() == {"time": "03:45"} and "03:45" in page.text_content("#err-next")
+    page.click("#err-clear")
+    page.wait_for_function("document.getElementById('err-msg').textContent.includes('Plus de scan')")
+    assert store.settings() == {"time": ""} and "Aucun scan automatique" in page.text_content("#err-next")
+    app.state.bot.errant_scan.start = lambda source="manuel": "le bot n'est pas dans une partie"  # refus simulé : pas de vrai scan ici
+    page.click("#err-start")  # refusé avec le message du bot, en français
+    page.wait_for_function("document.getElementById('err-msg').textContent.includes('partie')")
+    assert "error" in page.get_attribute("#err-msg", "class") and page.text_content("#err-status") == "Aucun scan lancé."
     assert errors == []
 
 

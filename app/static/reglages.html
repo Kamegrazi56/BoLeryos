@@ -50,6 +50,7 @@
         <button role="tab" id="tab-fleets" data-tab="fleets" aria-controls="panel-fleets">Flottes<span class="dot" data-dot="fleets" aria-hidden="true"></span></button>
         <button role="tab" id="tab-ruins" data-tab="ruins" aria-controls="panel-ruins">Ruines (événement)<span class="dot" data-dot="ruins" aria-hidden="true"></span></button>
         <button role="tab" id="tab-spying" data-tab="spying" aria-controls="panel-spying">Espionnage</button>
+        <button role="tab" id="tab-errants" data-tab="errants" aria-controls="panel-errants">Errants</button>
         <p class="side-group" aria-hidden="true">Alliance</p>
         <button role="tab" id="tab-alliance" data-tab="alliance" aria-controls="panel-alliance">Jetons d'alliance<span class="dot" data-dot="alliance" aria-hidden="true"></span></button>
       </div>
@@ -503,6 +504,36 @@
       </div>
     </section>
 
+    <section class="tabpanel card" id="panel-errants" role="tabpanel" aria-labelledby="tab-errants" hidden>
+      <header class="panel-head">
+        <div><p class="eyebrow">Carte · manuel ou une fois par jour</p><h2 id="err-title">Scan des Errants</h2><p class="lede">Classement des Errants de la carte par points, avec la faction et toutes leurs positions.</p></div>
+      </header>
+      <details class="help-box">
+        <summary>Comment ça marche ?</summary>
+        <p>Le bot ouvre la Galaxie, onglet <strong>Secteurs</strong>, avec le seul filtre « Planètes Errants », puis parcourt <strong>chaque secteur (A à Z) et chaque sous-zone</strong>. Pour chaque planète d'Errant, il relève le <strong>nom</strong> de l'Errant, la <strong>position</strong> et la <strong>faction</strong> ; pour chaque Errant, il ouvre une fois la fiche d'une de ses planètes et lit ses <strong>points</strong> (« Points du joueur »). Un Errant peut avoir plusieurs planètes : elles sont toutes listées quand vous cliquez sur son nom. Le bot ne fait que lire : aucune flotte, aucun drone, aucune sonde. Vos filtres de carte sont remis à la fin.</p>
+        <p>Le scan <strong>ne tourne jamais en boucle</strong> : lancez-le avec le bouton, ou choisissez une <strong>heure et une minute</strong> (heure française) : il part alors une fois par jour. Il prend la place d'un passage (le bot n'est pas mis sur OFF) et dure plusieurs minutes. Si le jeu n'est pas disponible à l'heure choisie, il attend jusqu'à une heure puis renonce pour la journée. Un scan interrompu ne remplace pas le dernier relevé complet.</p>
+      </details>
+      <div class="row">
+        <label>Scan automatique chaque jour à <input id="err-time" type="time" aria-label="Heure et minute du scan quotidien"></label>
+        <button id="err-save" type="button" class="secondary">Enregistrer</button>
+        <button id="err-clear" type="button" class="secondary">Pas de scan automatique</button>
+        <p id="err-msg" class="msg" role="status" aria-live="polite"></p>
+      </div>
+      <p id="err-next" class="hint"></p>
+      <div class="launch-box">
+        <div class="row">
+          <button id="err-start" type="button">Lancer le scan maintenant</button>
+          <button id="err-stop" type="button" class="danger" hidden>Arrêter</button>
+        </div>
+        <p id="err-status" class="status-line" role="status" aria-live="polite">Aucun scan lancé.</p>
+      </div>
+      <h3 id="err-summary">Dernier relevé</h3>
+      <div class="inv-wrap"><table class="inv errants" id="err-table" aria-label="Classement des Errants par points">
+        <thead><tr><th>Rang</th><th>Errant</th><th>Faction</th><th>Points</th><th>Planètes</th></tr></thead>
+        <tbody id="err-body"></tbody>
+      </table></div>
+    </section>
+
     <section class="tabpanel card" id="panel-planning" role="tabpanel" aria-labelledby="tab-planning" hidden>
       <header class="panel-head">
         <div><p class="eyebrow">Bot</p><h2 id="plan-title">Planning</h2><p class="lede">Les heures pendant lesquelles le bot a le droit d'agir.</p></div>
@@ -583,6 +614,7 @@
   <script src="/static/hacking.js"></script>
   <script src="/static/ruins.js"></script>
   <script src="/static/spying.js"></script>
+  <script src="/static/errants.js"></script>
   <script src="/static/week-grid.js"></script>
   <script src="/static/planning.js"></script>
   <script src="/static/alliance.js"></script>

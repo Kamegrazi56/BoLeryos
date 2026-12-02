@@ -64,6 +64,7 @@ from .planning import state as planning_state
 from .spying import FACTIONS as SPY_FACTIONS
 from .spying import RESOURCES as SPY_RESOURCES
 from .spying import SpyingError
+from .errants import ErrantError
 
 STATIC_DIR = Path(__file__).parent / "static"
 NO_STORE = {"Cache-Control": "no-store"}
@@ -267,6 +268,10 @@ class SpyingRequest(BaseModel):
     minimums: dict[str, int] = Field(default_factory=dict, max_length=3)
     required: int = Field(default=1, ge=0, le=10)
     factions: list[str] = Field(default_factory=lambda: list(SPY_FACTIONS), max_length=10)
+
+
+class ErrantsRequest(BaseModel):
+    time: str = Field(default="", max_length=5)
 
 
 class OrderRequest(BaseModel):
@@ -1130,6 +1135,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _check_origin(request)
         bot.spy.stop()
         return JSONResponse(_spying_payload(), headers=NO_STORE)
+
+    # --- Scan des Errants : classement par points et positions, à la demande ou une fois par jour -----------
+    def _errants_payload() -> dict:
+        return {"settings": bot.errants.settings(), "status": bot.errant_scan.status(), "result": bot.errants.result(),
+                "next_auto": bot.errants.next_auto(), "factions": SPY_FACTIONS, "persistent": bot.errants.persistent}
+
+    @app.get("/api/errants")
+    async def api_errants():
+        return JSONResponse(_errants_payload(), headers=NO_STORE)
+
+    @app.put("/api/errants")
+    async def api_errants_put(body: ErrantsRequest, request: Request):
+        _check_origin(request)
+        try:
+            bot.errants.replace_settings(body.model_dump())
+        except ErrantError as exc:
+            raise HTTPException(422, detail=exc.errors) from exc
+        return JSONResponse(_errants_payload(), headers=NO_STORE)
+
+    @app.post("/api/errants/start")
+    async def api_errants_start(request: Request):
+        """Lance le scan maintenant (il prend la place d'un passage ; le bot n'est pas mis sur OFF)."""
+        _check_origin(request)
+        refused = bot.errant_scan.start()
+        if refused:
+            raise HTTPException(409, detail=refused)
+        return JSONResponse(_errants_payload(), headers=NO_STORE)
+
+    @app.post("/api/errants/stop")
+    async def api_errants_stop(request: Request):
+        _check_origin(request)
+        bot.errant_scan.stop()
+        return JSONResponse(_errants_payload(), headers=NO_STORE)
 
     @app.get("/api/status")
     async def api_status(limit: int = 50):

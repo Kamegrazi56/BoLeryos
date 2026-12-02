@@ -110,6 +110,14 @@ table.inv td.inv-group { position: static; text-align: left; color: var(--accent
 table.inv td.short { color: var(--warn); background: rgba(251, 191, 36, 0.08); }
 table.inv td.reached { color: var(--ok); background: rgba(52, 211, 153, 0.07); }
 table.inv td.none { color: var(--muted); }
+/* Scan des Errants : ligne cliquable (positions dépliées dessous) */
+table.errants td, table.errants th { text-align: left; }
+table.errants td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.errants tr.errant-row { cursor: pointer; }
+table.errants button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--accent); font: inherit; text-align: left; cursor: pointer; }
+table.errants tr.errant-row:hover td { background: rgba(255, 255, 255, 0.04); }
+table.errants td.errant-places { white-space: normal; background: rgba(255, 255, 255, 0.03); color: var(--muted); }
+table.errants td.errant-places ul { margin: 0; padding-left: 18px; }
 /* Constructions : tableau bâtiments × planètes affiché en entier (ni hauteur maximale ; défilement horizontal seulement si l'écran est trop étroit) */
 .cons-wrap { border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }
 table.cons-levels th, table.cons-levels td { padding: 4px 3px; text-align: center; white-space: normal; vertical-align: middle; }

@@ -1,0 +1,306 @@
+"""Scan des Errants : lecture des textes, classement, heure du jour, puis scan complet dans le faux jeu (secteurs, pagination,
+consultation expirée, arrêt, scan planifié)."""
+
+import time
+from datetime import datetime
+
+import pytest
+
+from app import errant_scan, errants, ruin_pages
+from app.errants import ErrantError, ErrantStore, add_row, parse_name, parse_planet_line, parse_points, parse_row, ranked, validate
+from app.planning import TIMEZONE
+
+SCAN_SECONDS = 120
+
+
+# ------------------------------------------------------------------ lecture des textes
+def test_the_name_is_read_without_the_errant_tag():
+    assert parse_name("Dorn-Forge-152 [AI]") == "Dorn-Forge-152"
+    assert parse_name("  Harngar   [AI] ") == "Harngar"
+    assert parse_name("Samzzz [P]") == "" and parse_name("Bpython") == "" and parse_name("") == ""
+
+
+def test_the_planet_line_gives_the_planet_and_its_position():
+    assert parse_planet_line("Dorn-Forge-152 7 · I27 62 39") == ("Dorn-Forge-152 7", "I27 62 39")
+    assert parse_planet_line("Aeryn-Vortex Prime · I30 87 46") == ("Aeryn-Vortex Prime", "I30 87 46")
+    assert parse_planet_line("Planete miniere I27 40 68") is None and parse_planet_line("") is None
+
+
+@pytest.mark.parametrize("raw,value", [("981 686 996", 981686996), ("981 686 996", 981686996), ("981 686 996", 981686996),
+                                       ("770674908", 770674908), ("?", None), ("", None), (None, None)])
+def test_points_are_read_whatever_the_thousands_separator(raw, value):
+    assert parse_points(raw) == value
+
+
+def test_a_row_needs_an_errant_name_and_a_position_and_keeps_only_known_factions():
+    row = parse_row("Dorn-Forge-152 [AI]", "Dorn-Forge-152 7 · I27 62 39", "haldens")
+    assert row == {"name": "Dorn-Forge-152", "planet": "Dorn-Forge-152 7", "address": "I27 62 39", "faction": "haldens"}
+    assert parse_row("Dorn-Forge-152 [AI]", "Dorn-Forge-152 7 · I27 62 39", "pirates")["faction"] == ""
+    assert parse_row("Samzzz [P]", "Colonie 10 · I24 91 53", "") is None and parse_row("X [AI]", "sans adresse", "") is None
+
+
+# ------------------------------------------------------------------ classement
+def _entry(name, points, *addresses, faction="noctes"):
+    return {"name": name, "faction": faction, "points": points,
+            "planets": [{"planet": f"{name} {i}", "address": a} for i, a in enumerate(addresses, start=1)]}
+
+
+def test_the_ranking_goes_by_points_then_name_with_unknown_points_last():
+    out = ranked([_entry("Zed", 100, "A01 01 01"), _entry("Bob", None, "A01 01 02"), _entry("Ann", 100, "A01 01 03"), _entry("Top", 900, "A01 01 04")])
+    assert [(e["rank"], e["name"]) for e in out] == [(1, "Top"), (2, "Ann"), (3, "Zed"), (4, "Bob")]
+
+
+def test_an_errant_with_several_planets_lists_all_its_positions_once_each():
+    found: dict = {}
+    for planet, address in (("Kairo 7", "M69 34 68"), ("Kairo 2", "B05 10 20"), ("Kairo 7", "M69 34 68")):
+        add_row(found, {"name": "Kairo", "planet": planet, "address": address, "faction": ""})
+    add_row(found, {"name": "Kairo", "planet": "Kairo 3", "address": "C01 01 01", "faction": "veyrs"})
+    assert list(found) == ["Kairo"] and found["Kairo"]["faction"] == "veyrs"  # la faction manquante est complétée
+    assert [p["address"] for p in ranked(list(found.values()))[0]["planets"]] == ["B05 10 20", "C01 01 01", "M69 34 68"]
+
+
+# ------------------------------------------------------------------ heure du jour et enregistrement
+@pytest.mark.parametrize("value", ["", "00:00", "07:05", "23:59", " 14:30 "])
+def test_a_valid_time_or_no_time_is_accepted(value):
+    assert validate({"time": value}) == {"time": value.strip()}
+
+
+@pytest.mark.parametrize("value", ["24:00", "7:05", "12:60", "midi", "12h30", 1230, ["12:00"]])
+def test_a_wrong_time_is_refused(value):
+    with pytest.raises(ErrantError, match="HH:MM"):
+        validate({"time": value})
+
+
+def _clock(monkeypatch, hour: int, minute: int, day: str = "2026-12-03"):
+    fake = datetime(2026, 12, 3, hour, minute, tzinfo=TIMEZONE)
+    monkeypatch.setattr(errants, "_now", lambda: fake)
+    monkeypatch.setattr(errants, "local_date", lambda: day)
+
+
+def test_the_daily_scan_is_due_from_the_chosen_minute_for_one_hour_only(tmp_path, monkeypatch):
+    store = ErrantStore(str(tmp_path))
+    _clock(monkeypatch, 13, 0)
+    store.replace_settings({"time": "14:00"})
+    due = []
+    for hour, minute in ((13, 59), (14, 0), (14, 59), (15, 0)):
+        _clock(monkeypatch, hour, minute)
+        due.append(store.auto_due())
+    assert due == [False, True, True, False]
+
+
+def test_the_daily_scan_never_repeats_on_the_same_day_but_comes_back_tomorrow(tmp_path, monkeypatch):
+    store = ErrantStore(str(tmp_path))
+    _clock(monkeypatch, 13, 0)
+    store.replace_settings({"time": "14:00"})
+    _clock(monkeypatch, 14, 5)
+    assert store.auto_due() is True
+    store.mark_auto_done()
+    assert store.auto_due() is False and store.next_auto() == "demain à 14:00"
+    _clock(monkeypatch, 14, 5, day="2026-12-04")
+    assert store.auto_due() is True
+
+
+def test_a_time_already_passed_today_waits_for_tomorrow(tmp_path, monkeypatch):
+    store = ErrantStore(str(tmp_path))
+    _clock(monkeypatch, 14, 10)
+    store.replace_settings({"time": "14:00"})  # enregistré 10 minutes après : pas de scan sur-le-champ
+    assert store.auto_due() is False and store.next_auto() == "demain à 14:00"
+    _clock(monkeypatch, 9, 0)
+    store.replace_settings({"time": "14:00"})
+    assert store.next_auto() == "aujourd'hui à 14:00"
+    store.replace_settings({"time": ""})
+    assert store.auto_due() is False and store.next_auto() == ""
+
+
+def test_settings_and_the_last_survey_survive_a_restart(tmp_path):
+    store = ErrantStore(str(tmp_path))
+    store.replace_settings({"time": "03:30"})
+    store.save_result([_entry("Ann", 5, "A01 01 01", "B02 02 02"), _entry("Bob", 9, "C03 03 03", faction="veyrs")], "manuel", True)
+    again = ErrantStore(str(tmp_path))
+    assert again.settings() == {"time": "03:30"}
+    result = again.result()
+    assert [(e["rank"], e["name"], e["points"]) for e in result["errants"]] == [(1, "Bob", 9), (2, "Ann", 5)]
+    assert (result["planet_count"], result["complete"], result["source"]) == (3, True, "manuel")
+    assert result["factions"] == {"noctes": 1, "veyrs": 1, "haldens": 0}
+
+
+# ------------------------------------------------------------------ API sans jeu
+def test_the_api_starts_empty_and_saves_the_time(client):
+    body = client.get("/api/errants").json()
+    assert body["settings"] == {"time": ""} and body["status"]["running"] is False and body["result"]["errants"] == []
+    saved = client.put("/api/errants", json={"time": "02:15"}).json()
+    assert saved["settings"] == {"time": "02:15"} and saved["next_auto"]
+
+
+def test_the_api_refuses_a_wrong_time_and_a_scan_without_game(client):
+    res = client.put("/api/errants", json={"time": "25:99"})
+    assert res.status_code == 422 and "HH:MM" in res.json()["detail"][0]
+    res = client.post("/api/errants/start")
+    assert res.status_code == 409 and "partie" in res.json()["detail"]
+
+
+# ------------------------------------------------------------------ scan dans le faux jeu
+@pytest.fixture(autouse=True)
+def fast_lists(monkeypatch):
+    monkeypatch.setattr(ruin_pages, "LIST_POLL_SECONDS", 0.03)
+
+
+def _row(owner, planet_no, address, points, faction="noctes"):
+    return {"owner": owner, "faction": faction, "planet": f"{owner} {planet_no}", "address": address, "points": points}
+
+
+def _map(many: int = 0) -> list[dict]:
+    rows = [_row("Kairo-Vigie-378", 7, "M69 34 68", 981_686_996), _row("Kairo-Vigie-378", 2, "B05 10 20", 981_686_996),
+            _row("Bryn-Socle-176", 3, "M69 37 24", 921_978_128, "haldens"), _row("Lyra-Voile-12", 1, "A05 10 20", 12_345, None),
+            _row("Torek", 1, "M97 50 19", 770_674_908, "veyrs")]
+    # beaucoup d'Errants dans une seule sous-zone (secteur C, 40 à 59) : la liste du jeu se charge 25 par 25
+    return rows + [_row(f"Pop-{n:02d}", 1, f"C45 {n:02d} 10", 1_000 * (n + 1)) for n in range(many)]
+
+
+def _short_map(monkeypatch) -> None:
+    """Scan limité aux secteurs où le faux jeu a des Errants (A, B, C, M) : le scan complet A–Z n'est lancé qu'une fois (premier test)."""
+    original = errant_scan.ErrantScan._options
+
+    async def options(self, label):
+        values = await original(self, label)
+        return [v for v in values if v in "ABCM"] if label == errant_scan.SECTOR_SELECT else values
+
+    monkeypatch.setattr(errant_scan.ErrantScan, "_options", options)
+
+
+def _bot(client):
+    return client.app.state.bot
+
+
+def _start(client) -> dict:
+    res = client.post("/api/errants/start")
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _wait_end(client) -> dict:
+    end = time.monotonic() + SCAN_SECONDS
+    while time.monotonic() < end:
+        body = client.get("/api/errants").json()
+        if not body["status"]["running"]:
+            return body
+        time.sleep(0.2)
+    raise AssertionError("le scan des Errants ne se termine pas")
+
+
+def _checked(client) -> list[str]:
+    filters = client.portal.call(_bot(client)._page.evaluate, "() => ruinFilters()")
+    return [name for name, on in filters.items() if on]
+
+
+def _forbidden(game) -> list[dict]:
+    return [a for a in game.actions() if a["kind"] == "forbidden"]
+
+
+def test_a_scan_lists_every_errant_ranked_by_points_with_all_its_positions(game_client, game):
+    game.set_errants(_map(many=30))  # 30 Errants dans une sous-zone : la liste du jeu se charge 25 par 25
+    scan = _bot(game_client).errant_scan
+    game_client.portal.call(scan._open_sectors)  # première visite : ouvre la Galaxie
+    wanted = ["Planètes de joueurs", "Ruines"]
+    game_client.portal.call(scan._filters, wanted)  # le joueur ne voulait que ces deux-là
+    assert _start(game_client)["status"]["running"] is True
+    body = _wait_end(game_client)
+    status, result = body["status"], body["result"]
+    assert status["message"] == "terminé" and status["complete"] is True and status["errors"] == 0, status
+    top = [(e["rank"], e["name"], e["points"], e["faction"]) for e in result["errants"][:4]]
+    assert top == [(1, "Kairo-Vigie-378", 981_686_996, "noctes"), (2, "Bryn-Socle-176", 921_978_128, "haldens"),
+                   (3, "Torek", 770_674_908, "veyrs"), (4, "Pop-29", 30_000, "noctes")]
+    lyra = next(e for e in result["errants"] if e["name"] == "Lyra-Voile-12")  # faction illisible (pas d'avatar) : classé quand même
+    assert (lyra["faction"], lyra["rank"], len(result["errants"])) == ("", 22, 4 + 30)  # 3 grands + 18 « Pop » plus riches
+    kairo = result["errants"][0]
+    assert [(p["planet"], p["address"]) for p in kairo["planets"]] == [("Kairo-Vigie-378 2", "B05 10 20"), ("Kairo-Vigie-378 7", "M69 34 68")]
+    assert (result["planet_count"], result["source"], result["complete"]) == (35, "manuel", True)
+    assert result["factions"] == {"noctes": 31, "veyrs": 1, "haldens": 1}
+    assert (status["errants"], status["planets"], status["points_read"]) == (34, 35, 34)  # une lecture de points par Errant, pas par planète
+    assert status["zone_done"] == status["zone_total"] == 26 * 5
+    assert _forbidden(game) == []  # jamais de clic sur le nom (fiche du joueur)
+    assert _checked(game_client) == wanted  # filtres du joueur remis
+
+
+def test_an_expired_sector_view_is_reloaded_and_the_scan_goes_on(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+    game.set_errants(_map(), expire=True)
+    _start(game_client)
+    body = _wait_end(game_client)
+    assert body["status"]["message"] == "terminé" and body["status"]["errors"] == 0, body["status"]
+    assert [e["name"] for e in body["result"]["errants"]] == ["Kairo-Vigie-378", "Bryn-Socle-176", "Torek", "Lyra-Voile-12"]
+
+
+def test_a_second_scan_is_refused_while_one_is_running(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+    game.set_errants(_map(many=30))
+    _start(game_client)
+    res = game_client.post("/api/errants/start")
+    assert res.status_code == 409 and "déjà en cours" in res.json()["detail"]
+    assert _wait_end(game_client)["status"]["complete"] is True
+
+
+def test_a_stopped_scan_keeps_the_previous_complete_survey(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+    game.set_errants(_map())
+    _start(game_client)
+    first = _wait_end(game_client)["result"]
+    game.set_errants([_row("Nouveau", 1, "A01 01 01", 5)])
+    _start(game_client)
+    end = time.monotonic() + 30
+    while game_client.get("/api/errants").json()["status"]["zone_done"] < 1 and time.monotonic() < end:
+        time.sleep(0.05)
+    game_client.post("/api/errants/stop")
+    body = _wait_end(game_client)
+    assert body["status"]["message"].startswith("interrompu") and body["status"]["complete"] is False
+    assert body["result"]["scanned_at"] == first["scanned_at"] and len(body["result"]["errants"]) == 4  # ancien classement gardé
+
+
+def test_a_first_scan_stopped_midway_still_shows_what_was_found(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+    game.set_errants(_map())
+    _start(game_client)
+    end = time.monotonic() + 30
+    while game_client.get("/api/errants").json()["status"]["errants"] < 1 and time.monotonic() < end:
+        time.sleep(0.05)
+    game_client.post("/api/errants/stop")
+    body = _wait_end(game_client)
+    assert body["result"]["errants"] and body["result"]["complete"] is False
+
+
+def test_a_scan_with_an_unreadable_sector_view_is_stopped_after_repeated_failures(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+    game.set_errants(_map(many=3))
+    monkeypatch.setattr(errant_scan.ErrantScan, "_wait_panel", lambda self, row: _none())  # la fiche ne s'affiche jamais
+    _start(game_client)
+    body = _wait_end(game_client)
+    assert "5 lectures de points ratées" in body["status"]["message"] and body["status"]["errors"] >= 5, body["status"]
+
+
+async def _none():
+    return None
+
+
+# ------------------------------------------------------------------ scan planifié
+def test_the_chosen_time_starts_one_scan_and_marks_the_day(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+    game.set_errants(_map())
+    bot = _bot(game_client)
+    monkeypatch.setattr(bot.errants, "auto_due", lambda: True)
+
+    async def tick():
+        bot.errant_scan.tick()
+
+    game_client.portal.call(tick)
+    body = _wait_end(game_client)
+    assert body["status"]["source"] == "planifié" and body["status"]["complete"] is True and body["result"]["source"] == "planifié"
+    assert bot.errants._state["last_auto_day"] == errants.local_date()  # entrepris : pas de seconde fois aujourd'hui
+
+
+def test_the_chosen_time_waits_when_the_game_is_not_available(client, monkeypatch):
+    bot = _bot(client)
+    monkeypatch.setattr(bot.errants, "auto_due", lambda: True)
+    bot.errant_scan.tick()
+    bot.errant_scan.tick()
+    assert bot.errant_scan.running is False and bot.errants._state["last_auto_day"] == ""  # pas marqué : il reste en attente
+    assert sum("le scan attend" in m["msg"] for m in bot.logs()) == 1  # une seule ligne dans le journal par jour
