@@ -119,7 +119,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature("fleets", "Retours de flottes", "Fait rentrer à l'heure voulue une flotte en vol (onglet Flottes) : le bot lit la durée de retour affichée par le jeu dans « Préparer le retour de la flotte » et confirme le rappel pour que la flotte arrive à l'heure choisie, quelques secondes avant (marge réglable). Jamais les flottes d'exploration, de fouille, de forage, de piratage ni d'espionnage.", _run_fleets,
             self_timed=True, next_due=lambda bot: bot.fleet.next_due()),
     Feature("ruins", "Recyclage des ruines (événement)", "Pendant l'événement « Ruée de Ruines » : dès que le pop-up « Nouvelle vague détectée » apparaît (ou que vous signalez la vague à la main ou par Discord), cherche les ruines sur la carte et envoie des recycleurs (Recycleur I ou II, nombre au choix ou « Max ») depuis la planète la plus proche de chaque ruine, si la flotte arrive avant l'expiration. Passe devant les autres fonctionnalités.", _run_ruins,
-            self_timed=True, next_due=lambda bot: bot.ruiner.next_due(), recheck_minutes=lambda bot: 60, urgent=True),
+            self_timed=True, next_due=lambda bot: bot.ruiner.next_due(), recheck_minutes=lambda bot: 0, urgent=True),
     Feature("test", "Test (ne fait rien)", "Écrit une ligne dans le journal à chaque passage. À retirer quand les vraies fonctionnalités arrivent.", _run_test),
 )
 

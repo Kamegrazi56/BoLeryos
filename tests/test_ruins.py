@@ -2,8 +2,8 @@
 
 import pytest
 
-from app.ruins import (RuinError, RuinStore, arrives_in_time, assign_planets, cap_quantity, expected_window, is_wave_popup,
-                       parse_address, parse_expire, parse_maximum, parse_popup, parse_rules, parse_travel, validate)
+from app.ruins import (HANDLED_TTL, RuinError, RuinStore, arrives_in_time, assign_planets, cap_quantity, check_allowed, expected_window,
+                       is_wave_popup, next_check_at, parse_address, parse_expire, parse_maximum, parse_popup, parse_rules, parse_travel, validate)
 
 POPUP = "Ruée de ruines\nNouvelle vague détectée\nChamps de ruines apparus\n12\nDébut de vague\n10:00\nFin de vague au plus tard\n11:00"
 RULES = "Ruines par vague\n12\nCadence\n180–260 min\nPlafond\n40 recycleurs par mission\nDurée d’affichage\n30–40 min"
@@ -30,7 +30,7 @@ def test_the_event_rules_window_is_read():
 def test_settings_are_validated_and_completed():
     assert validate({})["unit"] == "I" and validate({"unit": "II", "mode": "max"})["mode"] == "max"
     for bad in ({"unit": "III"}, {"mode": "tous"}, {"count": 0}, {"count": True}, {"margin_s": -1},
-                {"cadence_min": 300, "cadence_max": 200}, {"cadence_auto": "oui"}):
+                {"cadence_min": 300, "cadence_max": 200}, {"cadence_auto": "oui"}, {"check_every": 0}, {"check_every": 241}):
         with pytest.raises(RuinError):
             validate(bad)
     with pytest.raises(RuinError):
@@ -82,3 +82,33 @@ def test_the_store_keeps_settings_and_the_wave_after_a_restart(tmp_path):
     assert again.get()["unit"] == "II" and again.get()["mode"] == "max" and again.get()["count"] == 7
     assert again.state()["pending"] == {"at": 1234.0, "source": "pop-up", "count": 12} and again.persistent
     assert RuinStore(None).persistent is False
+
+
+CADENCE = {"cadence_min": 180, "cadence_max": 260}
+
+
+def test_the_bot_only_checks_inside_the_window_of_the_next_wave():
+    settings = validate({"check_every": 15})
+    start = 10_000.0
+    assert check_allowed(settings, CADENCE, start, start + 179 * 60) is False  # trop tôt : le bot dort
+    assert check_allowed(settings, CADENCE, start, start + 180 * 60) is True and check_allowed(settings, CADENCE, start, start + 300 * 60) is True
+    assert next_check_at(settings, CADENCE, start, start + 10 * 60) == start + 180 * 60  # il se réveille au début de la fenêtre
+    assert next_check_at(settings, CADENCE, start, start + 190 * 60) == start + 205 * 60  # puis toutes les 15 minutes
+
+
+def test_an_unknown_last_wave_or_cadence_means_checking_at_the_chosen_rhythm_until_a_wave_appears():
+    settings = validate({"check_every": 7})
+    assert check_allowed(settings, CADENCE, None, 5.0) is True and next_check_at(settings, CADENCE, None, 100.0) == 100.0 + 7 * 60
+    assert check_allowed(settings, None, 1000.0, 1001.0) is True  # cadence inconnue : pas de fenêtre à respecter
+    assert validate({"cadence_auto": False, "cadence_min": 100, "cadence_max": 120})["check_every"] == 10  # valeur par défaut
+
+
+def test_signalling_a_wave_remembers_its_time_and_handled_ruins_are_not_taken_for_a_new_wave(tmp_path):
+    store = RuinStore(str(tmp_path))
+    assert store.state()["last_wave_at"] is None
+    store.signal_wave("pop-up", 3, now=5000.0)
+    store.mark_handled(["A05 10 20"], now=5000.0)
+    assert store.fresh(["A05 10 20", "B07 11 11"], now=5100.0) == ["B07 11 11"]
+    assert store.fresh(["A05 10 20"], now=5000.0 + HANDLED_TTL + 1) == ["A05 10 20"]  # assez ancienne : une ruine qui revient est neuve
+    again = RuinStore(str(tmp_path))
+    assert again.state()["last_wave_at"] == 5000.0 and "A05 10 20" in again.state()["handled"]

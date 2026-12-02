@@ -22,6 +22,7 @@ class RuinRequest(BaseModel):
     mode: str | None = Field(default=None, max_length=10)
     count: int | None = Field(default=None, ge=0, le=1_000_000)
     margin_s: int | None = Field(default=None, ge=0, le=100_000)
+    check_every: int | None = Field(default=None, ge=0, le=100_000)
     cadence_auto: bool | None = None
     cadence_min: int | None = Field(default=None, ge=0, le=100_000)
     cadence_max: int | None = Field(default=None, ge=0, le=100_000)
@@ -33,9 +34,10 @@ def ruins_payload(bot) -> dict:
     wave = state["wave"] or {}
     done = wave.get("done", {})
     last = state["last_wave"]
-    window = expected_window(settings, state["rules"], (last or {}).get("at"))
+    window = expected_window(settings, state["rules"], state["last_wave_at"])
     return {"settings": settings, "enabled": bot.ruiner.enabled(), "persistent": bot.ruins.persistent,
             "pending": state["pending"], "rules": state["rules"], "last_wave": last, "expected": window,
+            "next_check": None if state["pending"] or not bot.ruiner.enabled() else bot.ruiner.next_due(),
             "wave": {"found": len(wave.get("found", [])), "launched": sum(1 for d in done.values() if d["status"] == "launched"),
                      "skipped": sum(1 for d in done.values() if d["status"] != "launched")} if wave else None,
             "scanning": bool(getattr(bot.ruiner, "reading", False))}

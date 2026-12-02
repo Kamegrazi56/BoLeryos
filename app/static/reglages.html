@@ -368,13 +368,16 @@
       </header>
       <details class="help-box">
         <summary>Comment ça marche ?</summary>
-        <p>Les ruines n'apparaissent que par <strong>vagues</strong>, à intervalle variable, et ne durent que 30 à 60 minutes. Quand le jeu affiche le pop-up « Nouvelle vague détectée », le bot le <strong>lit avant de le fermer</strong> (seulement si cette fonctionnalité est activée), passe <strong>devant les autres fonctionnalités</strong>, cherche toutes les ruines sur la carte, puis envoie des recycleurs depuis la <strong>planète la plus proche</strong> de chaque ruine, si la flotte arrive avant l'expiration. Le nombre est limité par le maximum de la ruine et le plafond de l'événement. Si le pop-up est manqué, le bouton « La vague est apparue » (ou la commande Discord <code>/vague</code>) fait la même chose.</p>
+        <p>Les ruines n'apparaissent que par <strong>vagues</strong>, à intervalle variable, et ne durent que 30 à 60 minutes. Quand le jeu affiche le pop-up « Nouvelle vague détectée », le bot le <strong>lit avant de le fermer</strong> (seulement si cette fonctionnalité est activée), passe <strong>devant les autres fonctionnalités</strong>, cherche toutes les ruines sur la carte, puis envoie des recycleurs depuis la <strong>planète la plus proche</strong> de chaque ruine, si la flotte arrive avant l'expiration. Le nombre est limité par le maximum de la ruine et le plafond de l'événement. Le bot cherche aussi les ruines tout seul, toutes les N minutes, dans la fenêtre où la prochaine vague est attendue (dernière vague + intervalle) : il n'est donc pas gêné par un pop-up manqué. Sinon, le bouton « La vague est apparue » (ou la commande Discord <code>/vague</code>) fait la même chose.</p>
       </details>
       <div class="row">
         <label>Vaisseau <select id="ruin-unit" aria-label="Vaisseau de recyclage"><option value="I">Recycleur I</option><option value="II">Recycleur II</option></select></label>
         <label>Quantité <select id="ruin-mode" aria-label="Façon de choisir la quantité"><option value="count">Un nombre</option><option value="max">Max (bouton du jeu)</option></select></label>
         <label>Nombre <input id="ruin-count" type="number" min="1" step="1" aria-label="Nombre de recycleurs par ruine"></label>
         <label>Marge avant l'expiration <input id="ruin-margin" type="number" min="0" step="10" aria-label="Marge avant l'expiration de la ruine (secondes)"> secondes</label>
+      </div>
+      <div class="row">
+        <label>Vérifier les ruines toutes les <input id="ruin-check" type="number" min="1" max="240" step="1" aria-label="Fréquence de vérification des ruines (minutes)"> minutes, <strong>seulement dans la fenêtre de la prochaine vague</strong> (ou tout le temps tant que la dernière vague est inconnue)</label>
       </div>
       <div class="row">
         <label><input id="ruin-cadence-auto" type="checkbox" aria-label="Lire l'intervalle entre deux vagues dans le jeu"> Lire l'intervalle entre deux vagues dans le jeu</label>

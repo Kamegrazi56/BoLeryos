@@ -11,7 +11,7 @@
   const errorText = (body) => (Array.isArray(body.detail) ? body.detail.join(" · ") : body.detail || "Refusé.");
   const clock = (ts) => new Date(ts * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
   const number = (id) => ($(id).value === "" ? null : Number($(id).value));
-  const IDS = ["ruin-unit", "ruin-mode", "ruin-count", "ruin-margin", "ruin-cadence-auto", "ruin-cadence-min", "ruin-cadence-max"];
+  const IDS = ["ruin-unit", "ruin-mode", "ruin-count", "ruin-margin", "ruin-check", "ruin-cadence-auto", "ruin-cadence-min", "ruin-cadence-max"];
 
   function statusSentence() {
     const d = data;
@@ -24,6 +24,8 @@
     if (d.last_wave) parts.push(`Dernière vague à ${clock(d.last_wave.at)} : ${d.last_wave.launched} ruine(s) recyclée(s) sur ${d.last_wave.ruins} (${d.last_wave.recyclers} recycleur(s)).`);
     else parts.push("Aucune vague traitée pour l'instant.");
     if (d.expected) parts.push(` Prochaine vague attendue entre ${clock(d.expected[0])} et ${clock(d.expected[1])}.`);
+    else parts.push(" Dernière vague inconnue : le bot cherche les ruines à chaque vérification, jusqu'à ce qu'une vague apparaisse.");
+    if (d.enabled && d.next_check) parts.push(` Prochaine vérification à ${clock(d.next_check)}.`);
     if (!d.enabled) parts.push(" La fonctionnalité est désactivée : le pop-up n'est pas lu et le bouton est refusé.");
     return parts.join("");
   }
@@ -46,6 +48,7 @@
     $("ruin-count").value = s.count;
     $("ruin-count").disabled = s.mode === "max";
     $("ruin-margin").value = s.margin_s;
+    $("ruin-check").value = s.check_every;
     $("ruin-cadence-auto").checked = s.cadence_auto;
     $("ruin-cadence-min").value = s.cadence_min ?? "";
     $("ruin-cadence-max").value = s.cadence_max ?? "";
@@ -60,7 +63,7 @@
   }
 
   const formValue = () => ({
-    unit: $("ruin-unit").value, mode: $("ruin-mode").value, count: number("ruin-count") ?? 1, margin_s: number("ruin-margin") ?? 0,
+    unit: $("ruin-unit").value, mode: $("ruin-mode").value, count: number("ruin-count") ?? 1, margin_s: number("ruin-margin") ?? 0, check_every: number("ruin-check") ?? 10,
     cadence_auto: $("ruin-cadence-auto").checked, cadence_min: number("ruin-cadence-min"), cadence_max: number("ruin-cadence-max"),
   });
   IDS.forEach((id) => $(id).addEventListener("input", () => {

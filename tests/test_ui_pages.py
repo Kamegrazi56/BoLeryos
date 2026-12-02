@@ -783,12 +783,13 @@ def test_ruins_panel_saves_the_choices_and_the_manual_wave_button_follows_the_sw
     page.select_option("#ruin-mode", "count")
     page.fill("#ruin-count", "7")
     page.fill("#ruin-margin", "90")
+    page.fill("#ruin-check", "15")
     page.uncheck("#ruin-cadence-auto")
     page.fill("#ruin-cadence-min", "240")
     page.fill("#ruin-cadence-max", "300")
     page.click("#ruin-save")
     page.wait_for_function("document.querySelector('#ruin-msg').textContent === 'Enregistré.'", timeout=5000)
-    assert bot.ruins.get() == {"unit": "II", "mode": "count", "count": 7, "margin_s": 90,
+    assert bot.ruins.get() == {"unit": "II", "mode": "count", "count": 7, "margin_s": 90, "check_every": 15,
                                "cadence_auto": False, "cadence_min": 240, "cadence_max": 300}
     page.click("#ruin-trigger")  # fonctionnalité éteinte : refusé, rien n'est signalé
     page.wait_for_function("document.querySelector('#ruin-msg').textContent.includes('désactivé')", timeout=5000)

@@ -120,6 +120,7 @@ def test_the_number_is_capped_by_the_maximum_of_the_ruin_and_the_stock(game_clie
     _wave(game_client, 1)
     assert _sent(game) == [(EGIDE, RUIN_A, "Recycleur I", 4)]  # « Maximum : 4 recycleurs » de la ruine
     game.reset()
+    _bot(game_client).ruins.set_state(handled={})  # une ruine traitée il y a moins de 3 h n'est pas reprise : on repart de zéro
     _event(game, ruins=[{"address": RUIN_A, "expire_in": 3000, "maximum": 99}], recyclers={EGIDE: {"Recycleur I": 3}})
     _wave(game_client, 1)
     assert _sent(game) == [(EGIDE, RUIN_A, "Recycleur I", 3)]  # il n'y en a que 3
@@ -259,3 +260,71 @@ def test_the_settings_api_validates_and_keeps_what_it_is_given(game_client):
     done = game_client.put("/api/ruins", json={"unit": "II", "mode": "max", "cadence_auto": False, "cadence_min": 240, "cadence_max": 300}).json()
     assert done["settings"]["unit"] == "II" and done["settings"]["cadence_min"] == 240
     assert game_client.put("/api/ruins", json={"cadence_min": 0, "cadence_max": 0}).json()["settings"]["cadence_min"] is None
+
+
+# ------------------------------------------------------------------ vérifications dans la fenêtre de la prochaine vague
+def _known_rules(client, last_wave_ago_min=None):
+    """Règles déjà lues aujourd'hui (le passage ne rouvre pas la page Missions) et, si on le veut, une dernière vague connue."""
+    from app.planning import local_date
+
+    values = {"rules": {"cadence_min": 180, "cadence_max": 260}, "rules_day": local_date()}
+    if last_wave_ago_min is not None:
+        values["last_wave_at"] = time.time() - last_wave_ago_min * 60
+    _bot(client).ruins.set_state(**values)
+
+
+def _idle(client):
+    return client.portal.call(_bot(client).ruiner.run_pass)
+
+
+def test_outside_the_window_of_the_next_wave_the_bot_sleeps_and_does_not_touch_the_game(game_client, game):
+    _enable(game_client)
+    _event(game)
+    _known_rules(game_client, last_wave_ago_min=10)
+    assert _idle(game_client).startswith("hors de la fenêtre de la prochaine vague, prochaine vérification à ")
+    due = _bot(game_client).ruiner.next_due()
+    assert 169 * 60 <= due - time.time() <= 171 * 60  # il se réveille au début de la fenêtre, pas toutes les heures
+    assert game.actions() == [] and _bot(game_client).ruins.state()["pending"] is None
+    assert game_client.get("/api/ruins").json()["next_check"] == due
+
+
+def test_with_an_unknown_last_wave_the_bot_checks_at_the_chosen_rhythm_until_a_wave_appears(game_client, game):
+    _enable(game_client)
+    _set(game_client, check_every=12)
+    _event(game, ruins=[])
+    _known_rules(game_client)
+    assert _idle(game_client).startswith("vérification : aucune nouvelle ruine, prochaine à ")
+    assert 11 * 60 <= _bot(game_client).ruiner.next_due() - time.time() <= 12 * 60  # toutes les 12 minutes, selon le réglage
+    assert _bot(game_client).ruins.state()["last_wave_at"] is None
+
+
+def test_inside_the_window_new_ruins_are_a_wave_even_without_the_popup_and_are_recycled_once(game_client, game):
+    _scan_planets(game_client)
+    _enable(game_client)
+    _set(game_client, count=4)
+    _event(game)
+    _known_rules(game_client, last_wave_ago_min=200)  # dans la fenêtre 180–260 min
+    assert _idle(game_client).startswith("1 ruine(s) recyclée(s) (4 recycleur(s))")
+    assert _sent(game) == [(EGIDE, RUIN_A, "Recycleur I", 4)]
+    state = _bot(game_client).ruins.state()
+    assert state["pending"] is None and state["last_wave_at"] > time.time() - 600  # la fenêtre repart de cette vague
+    assert 179 * 60 <= _bot(game_client).ruiner.next_due() - time.time() <= 181 * 60
+    _bot(game_client).ruins.set_state(last_wave_at=time.time() - 200 * 60)  # on se replace dans la fenêtre : la ruine est toujours là
+    assert _idle(game_client).startswith("vérification : aucune nouvelle ruine")  # déjà traitée : pas relancée
+    assert len(_sent(game)) == 1
+
+
+def test_a_window_that_passed_without_a_wave_is_said_and_checking_goes_on(game_client, game):
+    _enable(game_client)
+    _event(game, ruins=[])
+    _known_rules(game_client, last_wave_ago_min=400)
+    assert "vague manquée ?" in _idle(game_client) and _bot(game_client).ruiner.next_due() - time.time() <= 10 * 60
+
+
+def test_a_missing_event_page_pauses_the_searches_and_it_is_read_again_later(game_client, game):
+    _enable(game_client)
+    _known_rules(game_client)  # règles déjà lues aujourd'hui : la page Missions n'est pas rouverte
+    _bot(game_client).ruins.set_state(event_over_until=time.time() + 3600)  # la page de l'événement manquait à la dernière lecture
+    result = _idle(game_client)
+    assert result.startswith("événement introuvable (terminé ?), pas de recherche") and game.actions() == []
+    assert 59 * 60 <= _bot(game_client).ruiner.next_due() - time.time() <= 61 * 60

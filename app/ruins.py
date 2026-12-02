@@ -28,9 +28,12 @@ MAX_COUNT = 100_000
 MAX_MARGIN_SECONDS = 3600
 MAX_CADENCE_MINUTES = 24 * 60
 PENDING_MAX_AGE = 90 * 60  # une ruine s'affiche 30 à 60 min : au-delà, la vague signalée est considérée comme expirée
-DEFAULT_SETTINGS: dict = {"unit": "I", "mode": "count", "count": 4, "margin_s": 120,
+MAX_CHECK_MINUTES = 240
+HANDLED_TTL = 3 * 3600  # une ruine déjà traitée n'est pas reprise pendant ce délai (elles ne durent qu'une heure au plus)
+DEFAULT_SETTINGS: dict = {"unit": "I", "mode": "count", "count": 4, "margin_s": 120, "check_every": 10,
                           "cadence_auto": True, "cadence_min": None, "cadence_max": None}
-EMPTY_STATE: dict = {"pending": None, "wave": None, "last_wave": None, "rules": None, "rules_day": ""}
+EMPTY_STATE: dict = {"pending": None, "wave": None, "last_wave": None, "last_wave_at": None, "handled": {}, "event_over_until": None,
+                     "rules": None, "rules_day": ""}
 
 
 class RuinError(Exception):
@@ -57,6 +60,8 @@ def validate(data) -> dict:
         errors.append(f"Nombre de recycleurs : un entier de 1 à {MAX_COUNT}.")
     if not _int_in(merged["margin_s"], 0, MAX_MARGIN_SECONDS):
         errors.append(f"Marge avant l'expiration : de 0 à {MAX_MARGIN_SECONDS} secondes.")
+    if not _int_in(merged["check_every"], 1, MAX_CHECK_MINUTES):
+        errors.append(f"Vérification : toutes les 1 à {MAX_CHECK_MINUTES} minutes.")
     if not isinstance(merged["cadence_auto"], bool):
         errors.append("Cadence automatique : oui ou non.")
     low, high = merged["cadence_min"], merged["cadence_max"]
@@ -118,8 +123,20 @@ class RuinStore:
     def signal_wave(self, source: str, count: int | None = None, now: float | None = None) -> dict:
         """Une vague vient d'être signalée (pop-up, bouton ou Discord) : elle devient la vague à traiter."""
         pending = {"at": now if now is not None else time.time(), "source": source, "count": count}
-        self.set_state(pending=pending, wave=None)
+        self.set_state(pending=pending, wave=None, last_wave_at=pending["at"])  # la vague sert de repère à la fenêtre suivante
         return pending
+
+    def mark_handled(self, addresses: list[str], now: float | None = None) -> None:
+        """Ruines traitées (ou abandonnées) : une vérification ultérieure ne les prend pas pour une nouvelle vague."""
+        now = now if now is not None else time.time()
+        kept = {a: t for a, t in self._state["handled"].items() if now - t < HANDLED_TTL}
+        self.set_state(handled={**kept, **{a: now for a in addresses}})
+
+    def fresh(self, addresses: list[str], now: float | None = None) -> list[str]:
+        """Les ruines de la liste qui n'ont pas déjà été traitées récemment."""
+        now = now if now is not None else time.time()
+        done = self._state["handled"]
+        return [a for a in addresses if a not in done or now - done[a] >= HANDLED_TTL]
 
     def _save(self) -> None:
         if not self._path:
@@ -253,3 +270,18 @@ def assign_planets(ruins: list[str], stocks: dict[str, int], travel: dict[tuple[
         left[planet] -= quantity
         plan[address] = (planet, quantity)
     return plan, skipped
+
+
+def check_allowed(settings: dict, rules: dict | None, last_wave_at: float | None, now: float) -> bool:
+    """Le bot doit-il chercher des ruines maintenant ? Oui dans la fenêtre de la prochaine vague, et aussi après elle (vague
+    manquée) ; oui tout le temps tant que la dernière vague (ou la cadence) est inconnue ; non avant le début de la fenêtre."""
+    window = expected_window(settings, rules, last_wave_at)
+    return window is None or now >= window[0]
+
+
+def next_check_at(settings: dict, rules: dict | None, last_wave_at: float | None, now: float) -> float:
+    """Heure de la prochaine vérification : le début de la fenêtre si elle n'a pas commencé, sinon dans `check_every` minutes."""
+    window = expected_window(settings, rules, last_wave_at)
+    if window is not None and now < window[0]:
+        return window[0]
+    return now + settings["check_every"] * 60

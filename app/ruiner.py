@@ -12,17 +12,25 @@ L'état de la vague est gardé à chaque ruine traitée : un passage interrompu 
 from __future__ import annotations
 
 import time
+from datetime import datetime
 
 from .planets import GameUiError, Interrupted
-from .planning import local_date
+from .planning import TIMEZONE, local_date
 from .ruin_pages import RuinPages
-from .ruins import (PENDING_MAX_AGE, UNITS, arrives_in_time, assign_planets, is_wave_popup, parse_popup)
+from .ruins import (PENDING_MAX_AGE, UNITS, arrives_in_time, assign_planets, check_allowed, expected_window, is_wave_popup,
+                    next_check_at, parse_popup)
 
+EVENT_RECHECK_SECONDS = 2 * 3600  # carte de l'événement introuvable (terminé ?) : on relit la page de temps en temps, sans chercher de ruines
 RETRY_SECONDS = 120  # vague pas finie (page qui ne répond pas…) : nouvel essai
 DUPLICATE_SECONDS = 10 * 60  # une vague signalée il y a moins de 10 min est la même (pop-up relu, double clic)
 MAX_SCAN_TRIES = 3  # recherches sans aucune ruine avant d'abandonner la vague
 MAX_ROUNDS = 2  # essais par ruine (un échec technique est repris une fois)
 UNLIMITED = 10**9
+
+
+def _hhmm(ts: float) -> str:
+    """Heure française (HH:MM) d'un instant, quel que soit le fuseau du conteneur."""
+    return datetime.fromtimestamp(ts, TIMEZONE).strftime("%H:%M")
 
 
 def want_per_ruin(settings: dict, maximum: int | None, ceiling: int | None) -> int | None:
@@ -43,6 +51,7 @@ class RuinPass(RuinPages):
         self.store = store
         self.reading = False  # relecture des règles de l'événement en cours (bouton de l'interface)
         self._retry_at: float | None = None
+        self._next_check: float | None = None  # prochaine vérification des ruines hors vague signalée (epoch)
 
     # ------------------------------------------------------------------ signal d'une vague
     def enabled(self) -> bool:
@@ -79,10 +88,11 @@ class RuinPass(RuinPages):
         return message
 
     def next_due(self) -> float | None:
-        """Prochain passage voulu : un nouvel essai si la vague n'est pas finie. None : rien d'attendu (veille d'une heure)."""
-        if self.store.state()["pending"] is None:
-            return None
-        return self._retry_at
+        """Prochain passage voulu : un nouvel essai si la vague n'est pas finie ; sinon la prochaine vérification (début de la
+        fenêtre de la prochaine vague, puis toutes les N minutes). Jamais de réveil inutile en dehors."""
+        if self.store.state()["pending"] is not None:
+            return self._retry_at
+        return self._next_check or time.time() + self.store.get()["check_every"] * 60
 
     # ------------------------------------------------------------------ passage
     async def run_pass(self) -> str:
@@ -91,6 +101,7 @@ class RuinPass(RuinPages):
             return await self._idle_pass()
         if time.time() - pending["at"] > PENDING_MAX_AGE:
             self.store.set_state(pending=None, wave=None)
+            self._schedule_check()
             self.bot.log("Recyclage des ruines : la vague signalée est trop ancienne (ruines expirées), abandonnée.", "warn", event=True)
             return "vague trop ancienne (ruines expirées), abandonnée"
         self._retry_at = None
@@ -105,20 +116,61 @@ class RuinPass(RuinPages):
             return f"arrêté ({exc}), nouvel essai dans {RETRY_SECONDS // 60} min"
 
     async def _idle_pass(self) -> str:
-        """Pas de vague : une fois par jour, lit les règles de l'événement (cadence, plafond) pour l'affichage et les calculs."""
-        today = local_date()
-        if self.store.state()["rules_day"] == today:
-            return "aucune vague en attente"
-        self.store.set_state(rules_day=today)  # un essai par jour, même s'il échoue (événement terminé…)
+        """Pas de vague signalée. Les règles de l'événement sont lues une fois par jour. Les ruines ne sont cherchées que dans la
+        fenêtre de la prochaine vague (dernière vague + intervalle), ou tout le temps tant que la dernière vague est inconnue :
+        toutes les `check_every` minutes jusqu'à ce qu'une vague apparaisse, même si le pop-up n'a pas été vu."""
+        note = await self._read_rules_daily()
+        s, st, now = self.store.get(), self.store.state(), time.time()
+        if st["event_over_until"] and now < st["event_over_until"]:
+            self._next_check = st["event_over_until"]
+            return f"événement introuvable (terminé ?), pas de recherche ; page relue à {_hhmm(self._next_check)}{note}"
+        window = expected_window(s, st["rules"], st["last_wave_at"])
+        if not check_allowed(s, st["rules"], st["last_wave_at"], now):
+            self._next_check = next_check_at(s, st["rules"], st["last_wave_at"], now)
+            return f"hors de la fenêtre de la prochaine vague, prochaine vérification à {_hhmm(self._next_check)}{note}"
+        try:
+            found = await self.scan_ruins(None)
+        except GameUiError as exc:
+            self._next_check = now + RETRY_SECONDS
+            self.bot.log(f"Recyclage des ruines : vérification impossible ({exc}).", "warn", event=True)
+            return f"vérification impossible ({exc}), nouvel essai dans {RETRY_SECONDS // 60} min{note}"
+        self._next_check = next_check_at(s, st["rules"], st["last_wave_at"], time.time())
+        fresh = self.store.fresh(found)
+        if not fresh:
+            late = f" ; fenêtre dépassée depuis {int((now - window[1]) // 60)} min, vague manquée ?" if window and now > window[1] else ""
+            return f"vérification : aucune nouvelle ruine, prochaine à {_hhmm(self._next_check)}{late}{note}"
+        return await self._wave_found_by_search(fresh, now)
+
+    async def _wave_found_by_search(self, found: list[str], now: float) -> str:
+        """Des ruines nouvelles sont apparues sans que le pop-up ait été vu : c'est une vague, traitée tout de suite."""
+        pending = self.store.signal_wave("recherche", len(found), now)
+        self.store.set_state(wave={"id": pending["at"], "found": found, "scanned": True, "tries": 1, "done": {}})
+        self.bot.log(f"Recyclage des ruines : vague détectée par la recherche ({len(found)} ruine(s) nouvelle(s)).", event=True, kind="launch")
+        try:
+            return await self._work_wave(pending)
+        except (Interrupted, GameUiError) as exc:
+            self._retry_at = time.time() + RETRY_SECONDS
+            return f"arrêté ({exc}), nouvel essai dans {RETRY_SECONDS // 60} min"
+
+    async def _read_rules_daily(self) -> str:
+        """Une fois par jour, lit les règles de l'événement (cadence, plafond) ; renvoie une note pour le journal ('' sinon).
+        Si la page de l'événement est introuvable (événement terminé ?), on le note et on la relit toutes les 2 h."""
+        st, now = self.store.state(), time.time()
+        over = st["event_over_until"]
+        if st["rules_day"] == local_date() and not (over and now >= over):
+            return ""
+        self.store.set_state(rules_day=local_date())  # un essai par jour, même s'il échoue
         try:
             rules = await self.read_event_rules()
         except GameUiError as exc:
+            if "introuvable" in str(exc):
+                self.store.set_state(event_over_until=now + EVENT_RECHECK_SECONDS)
             self.bot.log(f"Recyclage des ruines : règles de l'événement non lues ({exc}).", event=True)
-            return f"aucune vague en attente ; règles de l'événement non lues ({exc})"
-        self.store.set_state(rules={**rules, "read_at": time.time()})
+            return f" ; règles de l'événement non lues ({exc})"
+        self.store.set_state(rules={**rules, "read_at": time.time()}, event_over_until=None)
         self.bot.log("Recyclage des ruines : règles de l'événement lues (cadence "
                      f"{rules.get('cadence_min', '?')}–{rules.get('cadence_max', '?')} min, plafond {rules.get('ceiling', '?')}).", event=True)
-        return "aucune vague en attente ; règles de l'événement lues"
+        return " ; règles de l'événement lues"
 
     async def refresh_rules(self, source: str) -> str:
         """Relit tout de suite les règles de l'événement (bouton de l'interface). Ne lève jamais : renvoie une phrase."""
@@ -158,7 +210,7 @@ class RuinPass(RuinPages):
             self.bot.log(f"Recyclage des ruines : {len(found)} ruine(s) trouvée(s) sur la carte.", event=True)
             if not found:
                 return self._no_ruin(wave)
-        todo = [a for a in wave["found"] if a not in wave["done"]]
+        todo = [a for a in self.store.fresh(wave["found"]) if a not in wave["done"]]  # déjà traitées récemment : on les laisse
         if todo:
             await self._recycle_all(settings, wave, todo)
         failed = [a for a, d in wave["done"].items() if d["status"] == "failed"]
@@ -171,9 +223,15 @@ class RuinPass(RuinPages):
             return f"{len(failed)} ruine(s) à reprendre dans {RETRY_SECONDS // 60} min"
         return self._finish(wave)
 
+    def _schedule_check(self) -> None:
+        """Prochaine vérification des ruines : début de la fenêtre de la prochaine vague, ou dans N minutes."""
+        st = self.store.state()
+        self._next_check = next_check_at(self.store.get(), st["rules"], st["last_wave_at"], time.time())
+
     def _no_ruin(self, wave: dict) -> str:
         if wave["tries"] >= MAX_SCAN_TRIES:
             self.store.set_state(pending=None, wave=None)
+            self._schedule_check()
             self.bot.log("Recyclage des ruines : aucune ruine trouvée après plusieurs recherches, vague abandonnée.", "warn", event=True)
             return "aucune ruine trouvée, vague abandonnée"
         self._retry_at = time.time() + RETRY_SECONDS
@@ -186,6 +244,8 @@ class RuinPass(RuinPages):
         sentence = f"{len(launched)} ruine(s) recyclée(s) ({total} recycleur(s)), {len(done) - len(launched)} non traitée(s)"
         self.store.set_state(pending=None, wave=None, last_wave={"at": wave["id"], "ruins": len(wave["found"]),
                                                                     "launched": len(launched), "recyclers": total})
+        self.store.mark_handled(list(wave["found"]))
+        self._schedule_check()  # la fenêtre de la prochaine vague repart de celle-ci
         for address, item in done.items():
             if item["status"] != "launched":
                 self.bot.log(f"Recyclage des ruines : {address} non traitée ({item['why']}).", "warn", event=True)
