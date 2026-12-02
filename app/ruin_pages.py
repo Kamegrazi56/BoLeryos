@@ -141,12 +141,17 @@ FILTERS_JS = r"""(wanted) => {
 
 # Texte de la fenêtre « Apparitions » (ruines par vague, cadence, plafond, durée d'affichage).
 RULES_JS = r"""() => {
-  const text = (e) => (e.textContent || '').replace(/\s+/g, ' ').trim();
-  const leaf = [...document.querySelectorAll('body *')].find((e) => !e.children.length && e.getClientRects().length && text(e) === 'Ruines par vague');
-  let box = leaf;
-  while (box && !(/Plafond/.test(text(box)) && /Cadence/.test(text(box)))) box = box.parentElement;
-  if (!box) return null;
-  return [...box.querySelectorAll('*')].filter((e) => !e.children.length).map(text).filter(Boolean).join('\n');
+  // Les libellés de la vraie fenêtre portent une icône (le texte n'est pas dans un élément « feuille ») : on cherche le NŒUD TEXTE
+  // « Ruines par vague », on remonte jusqu'au bloc qui contient aussi « Plafond » et « Cadence », et on lit son texte affiché.
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let box = null;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if ((node.textContent || '').trim() !== 'Ruines par vague' || !node.parentElement.getClientRects().length) continue;
+    box = node.parentElement;
+    break;
+  }
+  while (box && !(/Plafond/.test(box.innerText || '') && /Cadence/.test(box.innerText || ''))) box = box.parentElement;
+  return box ? box.innerText : null;
 }"""
 
 
@@ -408,13 +413,22 @@ class RuinPages(ConstructionPass):
             await human.click(page, card.last, self.settings)
         await self._wait_count(opener, "bouton « Apparitions »")
         await human.click(page, opener.first, self.settings)
-        await asyncio.sleep(1.0)
-        text = await page.evaluate(RULES_JS)
+        text = await self._wait_rules_text()
         await page.keyboard.press("Escape")
         rules = parse_rules(text or "")
         if not rules:
             raise GameUiError("règles de l'événement illisibles")
         return rules
+
+    async def _wait_rules_text(self) -> str | None:
+        """Texte de la fenêtre « Apparitions » dès qu'elle est affichée (elle s'ouvre avec un léger délai)."""
+        end = time.monotonic() + PAGE_WAIT_SECONDS / 2
+        while time.monotonic() < end:
+            text = await self.page.evaluate(RULES_JS)
+            if text:
+                return text
+            await asyncio.sleep(0.25)
+        return None
 
     async def _wait_count(self, locator, label: str) -> None:
         end = time.monotonic() + PAGE_WAIT_SECONDS

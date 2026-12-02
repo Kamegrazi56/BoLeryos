@@ -915,8 +915,8 @@ function ruinOverlays() {
     + '<button type="button">Plus tard</button><button type="button">Ouvrir la galaxie</button></article></div>' : '';
   const r = state.ruins_rules;
   const rules = ui.rulesOpen ? '<div role="dialog" aria-label="Apparitions"><button type="button" aria-label="Fermer" id="ev-close">x</button><h2>Apparitions</h2>'
-    + `<div><span>Ruines par vague</span><span>${r.per_wave}</span></div><div><span>Cadence</span><span>${r.cadence}</span></div>`
-    + `<div><span>Plafond</span><span>${r.ceiling} recycleurs par mission</span></div><div><span>Durée d’affichage</span><span>${r.display}</span></div></div>` : '';
+    + `<div><span><svg width="8" height="8"></svg>Ruines par vague</span><span>${r.per_wave}</span></div><div><span><svg width="8" height="8"></svg>Cadence</span><span>${r.cadence}</span></div>`
+    + `<div><span><svg width="8" height="8"></svg>Plafond</span><span>${r.ceiling} recycleurs par mission</span></div><div><span><svg width="8" height="8"></svg>Durée d’affichage</span><span>${r.display}</span></div></div>` : '';
   return popup + ruinDialog() + rules;
 }
 function ruinEvents() {
