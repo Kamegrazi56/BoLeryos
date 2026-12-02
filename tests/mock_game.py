@@ -108,6 +108,7 @@ def initial_state():
     return {
         "active": 0,
         "close_on_select": True,
+        "route_names": False,  # vrai : la page Opérations affiche un mouvement de flotte qui cite les planètes (nom + adresse), comme Kael le 02/12
         "no_debit": False,
         "slow_build": False,  # vaisseaux et composants : l'effectif n'augmente qu'à la fin de la fabrication
         "popup_after_click": False,
@@ -571,7 +572,8 @@ function opsMain() {
   if (ui.mission === 'HACKING') body = hackForm();
   if (ui.mission === 'MINING') body = mineForm(state.planets[state.active]);
   if (ui.mission === 'TRANSPORT') body = trForm(state.planets[state.active]);
-  return `<h2>Opérations</h2><button type="button" id="gpil">Gérer les Piliers</button><div class="ops-count"><span>Missions actives : ${missionsCount()} / ${state.missions_max}</span></div><div><span>Moyen de lancement</span>` + ways + '</div><div><span>Mission</span>' + missions + '</div>' + body + pillarsDialog();
+  const route = state.route_names ? '<div class="route">' + state.planets.map((pl) => `<div class="endpoint"><span>${pl.name}</span><button type="button" class="route-coords">${pl.coords}</button></div>`).join('') + '</div>' : '';
+  return route + `<h2>Opérations</h2><button type="button" id="gpil">Gérer les Piliers</button><div class="ops-count"><span>Missions actives : ${missionsCount()} / ${state.missions_max}</span></div><div><span>Moyen de lancement</span>` + ways + '</div><div><span>Mission</span>' + missions + '</div>' + body + pillarsDialog();
 }
 function sensors() {
   if (!ui.sensorsOpen) return '<div class="sensors" hidden></div>';
@@ -1512,7 +1514,7 @@ def create_mock_game() -> FastAPI:
         app.state.game = initial_state()
         patch = await request.json() if (await request.body()) else {}
         g = app.state.game
-        for key in ("close_on_select", "no_debit", "popup_after_click", "require_auth", "slow_build", "slow_tabs", "long_warning", "wipe_target", "empire_reversed", "planet_rows", "cost_labels"):
+        for key in ("close_on_select", "no_debit", "popup_after_click", "require_auth", "slow_build", "slow_tabs", "long_warning", "wipe_target", "empire_reversed", "planet_rows", "cost_labels", "route_names"):
             if key in patch:
                 g[key] = patch[key]
         for index, levels in (patch.get("levels") or {}).items():  # niveaux de bâtiments imposés : {index de planète: {nom: niveau}}

@@ -363,3 +363,17 @@ def test_a_planet_list_that_is_already_open_is_not_closed_by_another_click(game_
     game_client.portal.call(open_the_list)
     assert "2 construction(s) lancée(s)" in _run(game_client)
     assert _launched(game) == [("8-50-Concorde", "Centrale Énergétique", 28), ("6-79-Egide", "Mine de Fer", 41)]
+
+
+def test_a_planet_quoted_in_the_page_content_is_not_taken_for_the_planet_list(game_client, game):
+    """Kael (02/12) : un mouvement de flotte de la page Opérations citait la planète (nom + adresse) ; le bot cliquait dessus
+    au lieu d'ouvrir la liste, et « le changement vers la planète n'a pas abouti »."""
+    game.reset(route_names=True)
+
+    async def switch() -> str:
+        builder_ = _bot(game_client).builder
+        await builder_._goto("operations")
+        await builder_._select_planet("6-79-Egide")
+        return await builder_._current_planet()
+
+    assert game_client.portal.call(switch) == "6-79-Egide"

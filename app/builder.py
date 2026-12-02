@@ -53,7 +53,7 @@ DIAGNOSE_PLANET_LIST_JS = r"""
 """
 
 # Entrée de la liste des planètes : le plus grand bloc visible (6 niveaux au plus) qui ne contient que les coordonnées de la
-# planète voulue. Vrai jeu (20/11) : ce n'est plus un <button>, la balise n'a donc pas d'importance. Le sélecteur de la
+# planète voulue, hors du contenu de la page. Vrai jeu (20/11) : ce n'est plus un <button>, la balise n'a donc pas d'importance. Le sélecteur de la
 # planète active (barre du haut) est écarté : il porte aussi son nom et ses coordonnées ; de même la liste « Vos colonies » (cible).
 MARK_PLANET_ENTRY_JS = r"""
 (args) => {
@@ -69,6 +69,9 @@ MARK_PLANET_ENTRY_JS = r"""
     // Opérations › Transport : « Vos colonies » (data-testid « raid-target-planets-list ») liste aussi les planètes, mais un clic
     // y choisit la CIBLE de l'envoi ; il ne change pas la planète active.
     if (leaf.closest('[data-testid*="target"]')) continue;
+    // Le contenu de la page (<main>) peut citer la planète sans être la liste : mouvements de flotte (Opérations), missions…
+    // La liste déroulante du jeu est hors de <main> (relevé Asterion du 02/12) ; sans cette règle, le bot cliquait sur le mouvement.
+    if (leaf.closest('main')) continue;
     let best = null;
     for (let node = leaf.parentElement, depth = 0; node && depth < 6; node = node.parentElement, depth++) {
       const leaves = leavesOf(node);
