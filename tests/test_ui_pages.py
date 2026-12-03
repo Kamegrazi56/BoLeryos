@@ -854,6 +854,36 @@ def test_errants_panel_saves_the_time_and_shows_the_ranking_with_positions(ui):
     assert errors == []
 
 
+def test_errants_panel_switches_between_the_ranking_and_the_groups_by_planet(ui):
+    from app.errant_geo import fit, units
+    page, errors, app = ui
+    bot = app.state.bot
+    bot.errants.save_result([{"name": "Ann", "faction": "haldens", "points": 5000, "planets": [{"planet": "Ann 1", "address": "A01 02 03"}]},
+                             {"name": "Kairo", "faction": "noctes", "points": 981686996,
+                              "planets": [{"planet": "Kairo 7", "address": "M69 34 68"}, {"planet": "Kairo 2", "address": "A05 10 20"}]}], "manuel", True)
+    bot.supervisor.scanned_planets = [{"name": "Colonie 1", "coords": "M69 40 10"}, {"name": "Colonie 2", "coords": "A05 12 22"}]
+    page.goto(page.base + "/reglages#errants")
+    page.wait_for_selector("#err-body tr.errant-row")
+    page.check("input[name=err-view][value=planets]")
+    assert page.is_hidden("#err-ranking") and "pas connue" in page.text_content("#err-groups-note")  # pas encore de calibrage
+    scale, origins = (5.0, -4.4), {"M": (0.0, 0.0), "A": (-9000.0, 4000.0)}  # positions « réelles » simulées de la carte
+    measures = [(a, origins[a[0]][0] + scale[0] * units(a)[1], origins[a[0]][1] + scale[1] * units(a)[2])
+                for a in ("M69 34 68", "M69 37 24", "M97 50 19", "A05 10 20", "A03 70 10", "A12 33 90")]
+    bot.errants.save_geometry(fit(measures))
+    page.wait_for_function("document.querySelector('#err-groups-note').textContent.includes('Distances')", timeout=8000)
+    blocks = page.locator("#err-groups details")
+    assert blocks.count() == 2 and "Colonie 1 (M69 40 10) — 1 planète" in blocks.nth(0).locator("summary").text_content()
+    blocks.nth(1).locator("summary").click()
+    cells = blocks.nth(1).locator("tbody tr").nth(0).locator("td").all_text_contents()
+    assert cells[:2] == ["1", "Kairo"] and cells[4] == "Kairo 2 — A05 10 20" and cells[5] != "?"
+    page.reload()
+    page.wait_for_selector("#err-groups details")  # le choix d'affichage est gardé
+    assert page.is_checked("input[name=err-view][value=planets]") and page.is_hidden("#err-ranking")
+    page.check("input[name=err-view][value=points]")
+    assert page.is_visible("#err-ranking") and page.is_hidden("#err-groups")
+    assert errors == []
+
+
 def test_spying_panel_saves_the_minimums_and_refuses_a_launch_without_planet(ui):
     page, errors, app = ui
     page.goto(page.base + "/reglages#spying")

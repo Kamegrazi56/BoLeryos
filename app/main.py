@@ -1139,7 +1139,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # --- Scan des Errants : classement par points et positions, à la demande ou une fois par jour -----------
     def _errants_payload() -> dict:
         return {"settings": bot.errants.settings(), "status": bot.errant_scan.status(), "result": bot.errants.result(),
-                "next_auto": bot.errants.next_auto(), "factions": SPY_FACTIONS, "persistent": bot.errants.persistent}
+                "next_auto": bot.errants.next_auto(), "factions": SPY_FACTIONS, "persistent": bot.errants.persistent,
+                "groups": bot.errants.groups(bot.supervisor.scanned_planets)}
 
     @app.get("/api/errants")
     async def api_errants():

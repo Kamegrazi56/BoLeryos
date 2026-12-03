@@ -20,10 +20,10 @@ import time
 from datetime import datetime
 
 from . import human
+from .errant_calibration import Calibration
 from .errants import add_row, parse_name, parse_points, parse_row
 from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
-from .ruin_pages import RuinPages
 
 ERRANT_FILTER = "Planètes Errants"
 SECTOR_SELECT, SUBZONE_SELECT = "Secteur", "Sous-zone"
@@ -84,7 +84,7 @@ def idle_status() -> dict:
             "zone_total": 0, "errants": 0, "planets": 0, "points_read": 0, "errors": 0, "complete": False}
 
 
-class ErrantScan(RuinPages):
+class ErrantScan(Calibration):
     """Parcourt toute la carte (secteurs A–Z) et relève chaque Errant : nom, faction, points et positions."""
 
     feature_id = "errants"
@@ -211,8 +211,16 @@ class ErrantScan(RuinPages):
         previous = [name for name, checked in before if checked]  # filtres du joueur, remis à la fin
         try:
             await self._scan_sectors(errants)
+            await self._calibrate_after(errants)
         finally:
             await self._restore_filters(previous)
+
+    async def _calibrate_after(self, errants: dict[str, dict]) -> None:
+        """Le relevé est complet : un arrêt pendant le calibrage ne doit pas le perdre (seul le regroupement par planète en pâtit)."""
+        try:
+            await self._calibrate(errants)
+        except Interrupted as exc:
+            self.bot.log(f"Scan des Errants : calibrage interrompu ({exc}).", "warn", event=True)
 
     async def _scan_sectors(self, errants: dict[str, dict]) -> None:
         sectors = await self._options(SECTOR_SELECT)

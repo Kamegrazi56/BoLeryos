@@ -1,4 +1,4 @@
-// Scan des Errants : heure du scan quotidien, lancement manuel, classement par points ; un clic sur un Errant déplie ses positions.
+// Scan des Errants : heure du scan quotidien, lancement manuel, classement par points ou par planète du joueur ; un clic sur un Errant déplie ses positions.
 (() => {
   const { el } = window.ui;
   const $ = (id) => document.getElementById(id);
@@ -8,6 +8,9 @@
   let dirty = false; // heure modifiée mais pas enregistrée : la relecture périodique ne l'écrase pas
   let shown = ""; // signature du dernier tableau dessiné (évite de tout redessiner toutes les 3 s)
   const open = new Set(); // Errants dont les positions sont dépliées
+  const openGroups = new Set(); // planètes du joueur dont le groupe est déplié
+  const VIEW_KEY = "boleryos-errants-vue";
+  let view = localStorage.getItem(VIEW_KEY) === "planets" ? "planets" : "points";
 
   const say = (text, kind) => { $("err-msg").textContent = text; $("err-msg").className = "msg " + (kind || ""); };
   const errorText = (body) => (Array.isArray(body.detail) ? body.detail.join(" · ") : body.detail || "Refusé.");
@@ -39,13 +42,60 @@
     return [row, el("tr", {}, el("td", { colSpan: 5, className: "errant-places" }, places))];
   }
 
+  function groupTable(entries) {
+    const head = el("tr", {}, ...["Rang", "Errant", "Faction", "Points", "Position", "Distance"].map((t) => el("th", { textContent: t })));
+    const rows = entries.map((e) => el("tr", {},
+      el("td", { className: "num", textContent: String(e.rank) }), el("td", { textContent: e.name }),
+      el("td", { textContent: data.factions[e.faction] || "inconnue" }), el("td", { className: "num", textContent: number(e.points) }),
+      el("td", { textContent: `${e.planet} — ${e.address}` }),
+      el("td", { className: "num", textContent: e.distance === undefined ? "?" : number(Math.round(e.distance)) })));
+    return el("table", { className: "inv errants" }, el("thead", {}, head), el("tbody", {}, ...rows));
+  }
+
+  function groupBlock(title, key, entries) {
+    const box = el("details", {}, el("summary", { textContent: `${title} — ${entries.length} planète(s) d'Errant` }), entries.length ? groupTable(entries) : el("p", { className: "hint", textContent: "Aucun Errant." }));
+    box.open = openGroups.has(key);
+    box.addEventListener("toggle", () => { if (box.open) openGroups.add(key); else openGroups.delete(key); });
+    return box;
+  }
+
+  function renderGroups() {
+    const g = data.groups;
+    const note = $("err-groups-note");
+    note.hidden = false;
+    if (!data.result.scanned_at) note.textContent = "Aucun relevé pour l'instant.";
+    else if (!g.planets.length) note.textContent = "Vos planètes ne sont pas encore connues du bot (onglet Planètes).";
+    else if (!g.calibrated) note.textContent = "La place des secteurs n'est pas connue : lancez un scan (le calibrage a lieu en fin de scan).";
+    else note.textContent = `Distances en unités de carte ; écart moyen du calibrage : ${g.residual}. Un Errant apparaît sous chacune de ses planètes.`;
+    const signature = `${data.result.scanned_at}|${g.calibrated}|${g.planets.map((p) => p.planet + p.entries.length).join(",")}|${g.unknown.length}`;
+    if (signature === shown) return;
+    shown = signature;
+    const blocks = g.planets.map((p) => groupBlock(`${p.planet} (${p.coords})`, p.planet, p.entries));
+    if (g.unknown.length) blocks.push(groupBlock("Position inconnue", "?", g.unknown));
+    $("err-groups").replaceChildren(...blocks);
+  }
+
   function renderTable() {
     const r = data.result;
+    $("err-ranking").hidden = view !== "points";
+    $("err-groups").hidden = view !== "planets";
+    $("err-groups-note").hidden = view !== "planets";
+    if (view === "planets") return renderGroups();
     const signature = `${r.scanned_at}|${[...open].join(",")}`;
     if (signature === shown) return;
     shown = signature;
     $("err-body").replaceChildren(...r.errants.flatMap(rowsFor));
   }
+
+  document.querySelectorAll('input[name="err-view"]').forEach((radio) => {
+    radio.checked = radio.value === view;
+    radio.addEventListener("change", () => {
+      view = radio.value;
+      try { localStorage.setItem(VIEW_KEY, view); } catch { /* stockage refusé : le choix n'est gardé que pour cette page */ }
+      shown = "";
+      if (data) renderTable();
+    });
+  });
 
   function renderStatus() {
     const s = data.status;

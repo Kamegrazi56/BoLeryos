@@ -4,7 +4,8 @@ Relevé sur le vrai jeu (2026-12-02, Asterion) : Galaxie › onglet « Secteurs 
 (« Nom [AI] », « Planète · Adresse », avatar dont le nom commence par la faction) ; un clic sur la ligne « Planète · Adresse » ouvre
 « Planète sélectionnée » avec « Points du joueur ». Les points sont ceux du joueur : un Errant a la même valeur sur toutes ses planètes.
 
-Fichier `<data_dir>/errants.json` : {"settings": {"time": "HH:MM" ou ""}, "state": {"last_auto_day": ""}, "result": {...}}.
+Fichier `<data_dir>/errants.json` : {"settings": {"time": "HH:MM" ou ""}, "state": {"last_auto_day": ""}, "result": {...},
+"geometry": {...}} (la place des secteurs sur la carte, voir errant_geo.py ; absente tant que le calibrage n'a pas réussi).
 Le scan ne tourne jamais en boucle : à la demande, ou une fois par jour à l'heure choisie (heure française).
 """
 
@@ -18,6 +19,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+from .errant_geo import Geometry, group_by_planet
 from .planning import TIMEZONE, local_date
 from .spying import FACTIONS
 
@@ -100,6 +102,7 @@ class ErrantStore:
         self._settings = copy.deepcopy(DEFAULT_SETTINGS)
         self._state = copy.deepcopy(EMPTY_STATE)
         self._result = copy.deepcopy(EMPTY_RESULT)
+        self._geometry: Geometry | None = None
         if self._path is not None:
             self._load()
 
@@ -110,6 +113,7 @@ class ErrantStore:
             self._state = {"last_auto_day": str((raw.get("state") or {}).get("last_auto_day") or "")}
             result = raw.get("result") or {}
             self._result = {**EMPTY_RESULT, **{k: result[k] for k in EMPTY_RESULT if k in result}}
+            self._geometry = Geometry.from_dict(raw.get("geometry"))
         except (OSError, ValueError, ErrantError, AttributeError):
             pass  # absent ou illisible : valeurs par défaut
 
@@ -127,6 +131,17 @@ class ErrantStore:
         out["planet_count"] = sum(len(e["planets"]) for e in out["errants"])
         out["factions"] = {f: sum(1 for e in out["errants"] if e["faction"] == f) for f in FACTIONS}
         return out
+
+    def geometry(self) -> Geometry | None:
+        return self._geometry
+
+    def save_geometry(self, geometry: Geometry) -> None:
+        self._geometry = geometry
+        self._write()
+
+    def groups(self, mine: list[dict]) -> dict:
+        """Errants rangés sous la planète du joueur la plus proche (une ligne par planète d'Errant)."""
+        return group_by_planet(self.result()["errants"], mine, self._geometry)
 
     def replace_settings(self, data) -> dict:
         self._settings = validate(data)
@@ -178,7 +193,8 @@ class ErrantStore:
         try:
             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".errants-")
             with os.fdopen(fd, "w", encoding="utf8") as f:
-                json.dump({"settings": self._settings, "state": self._state, "result": self._result}, f, ensure_ascii=False)
+                json.dump({"settings": self._settings, "state": self._state, "result": self._result,
+                           "geometry": self._geometry.to_dict() if self._geometry else None}, f, ensure_ascii=False)
             os.replace(tmp, self._path)
         except OSError:
             pass  # l'enregistrement est facultatif : le bot continue en mémoire

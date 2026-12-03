@@ -1,12 +1,14 @@
 """Scan des Errants : lecture des textes, classement, heure du jour, puis scan complet dans le faux jeu (secteurs, pagination,
 consultation expirée, arrêt, scan planifié)."""
 
+import asyncio
 import time
 from datetime import datetime
 
 import pytest
 
-from app import errant_scan, errants, ruin_pages
+from app import errant_calibration, errant_scan, errants, ruin_pages
+from app.errant_geo import units
 from app.errants import ErrantError, ErrantStore, add_row, parse_name, parse_planet_line, parse_points, parse_row, ranked, validate
 from app.planning import TIMEZONE
 
@@ -143,6 +145,16 @@ def test_the_api_refuses_a_wrong_time_and_a_scan_without_game(client):
 @pytest.fixture(autouse=True)
 def fast_lists(monkeypatch):
     monkeypatch.setattr(ruin_pages, "LIST_POLL_SECONDS", 0.03)
+
+
+async def _no_measure(self, address):
+    return []
+
+
+@pytest.fixture(autouse=True)
+def no_calibration(monkeypatch):
+    """Le faux jeu ne sait pas recentrer la carte sur un Errant : sans relevé simulé, le calibrage échoue vite (sans attendre 5 s par recherche)."""
+    monkeypatch.setattr(errant_calibration.Calibration, "_probe_safe", _no_measure)
 
 
 def _row(owner, planet_no, address, points, faction="noctes"):
@@ -304,3 +316,153 @@ def test_the_chosen_time_waits_when_the_game_is_not_available(client, monkeypatc
     bot.errant_scan.tick()
     assert bot.errant_scan.running is False and bot.errants._state["last_auto_day"] == ""  # pas marqué : il reste en attente
     assert sum("le scan attend" in m["msg"] for m in bot.logs()) == 1  # une seule ligne dans le journal par jour
+
+
+# ------------------------------------------------------------------ regroupement par planète
+TRUE_SCALE = (5.2, -4.4)
+TRUE_ORIGINS = {"M": (1000.0, 200.0), "B": (-9000.0, 3000.0), "A": (-4000.0, -6000.0)}
+
+
+def _true_measures(anchor: str) -> list[tuple[str, float, float]]:
+    """Ce que la carte du vrai jeu livrerait autour de l'adresse cherchée : quelques objets du même secteur, positions réelles."""
+    letter = anchor[0]
+    out = []
+    for address in (anchor, f"{letter}05 11 11", f"{letter}12 40 70", f"{letter}33 80 05"):
+        _, x, y = units(address)
+        out.append((address, TRUE_ORIGINS[letter][0] + TRUE_SCALE[0] * x, TRUE_ORIGINS[letter][1] + TRUE_SCALE[1] * y))
+    return out
+
+
+def _my_planets(client) -> None:
+    _bot(client).supervisor.scanned_planets = [{"name": "Colonie 1", "coords": "M69 40 10"}, {"name": "Colonie 2", "coords": "A05 12 22"}]
+
+
+def test_the_scan_places_the_sectors_and_groups_the_errants_by_nearest_planet(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+    probed: list[str] = []
+
+    async def measures(self, address):
+        probed.append(address)
+        return _true_measures(address)
+
+    monkeypatch.setattr(errant_calibration.Calibration, "_probe_safe", measures)
+    game.set_errants(_map())
+    _my_planets(game_client)
+    _start(game_client)
+    body = _wait_end(game_client)
+    assert body["status"]["complete"] is True and body["status"]["errors"] == 0, body["status"]
+    assert probed == ["M69 40 10", "A05 12 22", "B05 10 20"]  # une recherche par secteur, planètes du joueur d'abord
+    groups = body["groups"]
+    assert groups["calibrated"] is True and groups["residual"] < 1
+    names = {g["planet"]: [(e["name"], e["address"]) for e in g["entries"]] for g in groups["planets"]}
+    assert names == {"Colonie 1": [("Kairo-Vigie-378", "M69 34 68"), ("Bryn-Socle-176", "M69 37 24"), ("Torek", "M97 50 19")],
+                     "Colonie 2": [("Kairo-Vigie-378", "B05 10 20"), ("Lyra-Voile-12", "A05 10 20")]}  # Kairo : une fois par planète
+    assert groups["unknown"] == []
+    assert _bot(game_client).errants.geometry() is not None
+
+
+def test_the_calibration_is_kept_between_scans_and_after_a_restart(game_client, game, monkeypatch, tmp_path):
+    _short_map(monkeypatch)
+
+    async def measures(self, address):
+        return _true_measures(address)
+
+    monkeypatch.setattr(errant_calibration.Calibration, "_probe_safe", measures)
+    game.set_errants(_map())
+    _start(game_client)
+    _wait_end(game_client)
+    geo = _bot(game_client).errants.geometry()
+    store = errants.ErrantStore(str(tmp_path))
+    store.save_geometry(geo)
+    assert errants.ErrantStore(str(tmp_path)).geometry().to_dict() == geo.to_dict()
+
+
+def test_a_failed_calibration_leaves_the_ranking_and_the_scan_complete(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+    game.set_errants(_map())
+    _my_planets(game_client)
+    _start(game_client)
+    body = _wait_end(game_client)
+    assert body["status"]["complete"] is True and body["result"]["complete"] is True and len(body["result"]["errants"]) == 4
+    assert body["groups"]["calibrated"] is False and len(body["groups"]["unknown"]) == 5  # 5 planètes d'Errants, aucune position
+    assert any("calibrage des secteurs impossible" in m["msg"] for m in _bot(game_client).logs())
+
+
+def test_a_stop_during_the_calibration_keeps_the_survey(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+
+    async def stopped(self, address):
+        self.stop()
+        await self._guard()
+        return []
+
+    monkeypatch.setattr(errant_calibration.Calibration, "_probe_safe", stopped)
+    game.set_errants(_map())
+    _start(game_client)
+    body = _wait_end(game_client)
+    assert body["status"]["complete"] is True and len(body["result"]["errants"]) == 4  # le relevé est complet, déjà gardé
+    assert any("calibrage interrompu" in m["msg"] for m in _bot(game_client).logs())
+
+
+def test_the_api_gives_empty_groups_without_planets_or_survey(client):
+    groups = client.get("/api/errants").json()["groups"]
+    assert groups == {"planets": [], "unknown": [], "calibrated": False, "residual": None}
+
+
+# ------------------------------------------------------------------ lecture des fenêtres de la carte pendant le calibrage
+class _Reply:
+    def __init__(self, url: str, payload) -> None:
+        self.url, self._payload = url, payload
+
+    async def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+class _FakePage:
+    """Page minimale : les réponses du jeu sont émises quand le bot « cherche » l'adresse."""
+    def __init__(self) -> None:
+        self.listeners: list = []
+
+    def on(self, event, callback) -> None:
+        assert event == "response"
+        self.listeners.append(callback)
+
+    def remove_listener(self, event, callback) -> None:
+        self.listeners.remove(callback)
+
+
+def _probe_with(replies: list[_Reply], monkeypatch):
+    page = _FakePage()
+
+    class Probe(errant_calibration.Calibration):
+        def __init__(self) -> None:  # noqa: D107 — pas de navigateur dans ce test
+            pass
+
+        async def search_ruin(self, address):
+            for reply in replies:
+                for callback in page.listeners:
+                    callback(reply)
+
+    Probe.page = page  # type: ignore[attr-defined]
+    monkeypatch.setattr(errant_calibration, "SETTLE_SECONDS", 0)
+    return Probe(), page
+
+
+def test_the_probe_reads_the_positions_of_every_detailed_window_and_ignores_the_rest(monkeypatch):
+    window = errant_calibration.WINDOW_PATH
+    detail = {"projection": {"mode": "DETAIL", "boundsMilli": [[0, 0], [2000, 2000]],
+                             "objects": [{"kind": "PVE_PLANET", "address": "M69 34 68", "positionMilli": [7000, 8000]}]}}
+    replies = [_Reply("https://x/other", detail), _Reply("https://x" + window, RuntimeError("illisible")),
+               _Reply("https://x" + window, {"projection": {"mode": "SUMMARY", "objects": []}}), _Reply("https://x" + window, detail)]
+    probe, page = _probe_with(replies, monkeypatch)
+    got = asyncio.run(probe._probe("M69 40 10"))
+    assert got == [("M69 34 68", 7.0, 8.0), ("M69 40 10", 1.0, 1.0)]  # l'objet lu + le centre (la cible est masquée par un filtre)
+    assert page.listeners == []  # l'écoute est toujours retirée
+
+
+def test_the_probe_returns_nothing_when_the_map_is_only_a_summary(monkeypatch):
+    summary = _Reply("https://x" + errant_calibration.WINDOW_PATH, {"projection": {"mode": "SUMMARY", "objects": []}})
+    probe, _ = _probe_with([summary], monkeypatch)
+    assert asyncio.run(probe._probe("M69 40 10")) == []
