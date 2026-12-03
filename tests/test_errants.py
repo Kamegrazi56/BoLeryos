@@ -434,20 +434,21 @@ class _FakePage:
 
 
 def _probe_with(replies: list[_Reply], monkeypatch):
-    page = _FakePage()
+    page, searched = _FakePage(), []
 
     class Probe(errant_calibration.Calibration):
         def __init__(self) -> None:  # noqa: D107 — pas de navigateur dans ce test
             pass
 
-        async def search_ruin(self, address):
+        async def search_ruin(self, address, submit=True):
+            searched.append(submit)
             for reply in replies:
                 for callback in page.listeners:
                     callback(reply)
 
     Probe.page = page  # type: ignore[attr-defined]
     monkeypatch.setattr(errant_calibration, "SETTLE_SECONDS", 0)
-    return Probe(), page
+    return Probe(), page, searched
 
 
 def test_the_probe_reads_the_positions_of_every_detailed_window_and_ignores_the_rest(monkeypatch):
@@ -456,13 +457,13 @@ def test_the_probe_reads_the_positions_of_every_detailed_window_and_ignores_the_
                              "objects": [{"kind": "PVE_PLANET", "address": "M69 34 68", "positionMilli": [7000, 8000]}]}}
     replies = [_Reply("https://x/other", detail), _Reply("https://x" + window, RuntimeError("illisible")),
                _Reply("https://x" + window, {"projection": {"mode": "SUMMARY", "objects": []}}), _Reply("https://x" + window, detail)]
-    probe, page = _probe_with(replies, monkeypatch)
+    probe, page, searched = _probe_with(replies, monkeypatch)
     got = asyncio.run(probe._probe("M69 40 10"))
     assert got == [("M69 34 68", 7.0, 8.0), ("M69 40 10", 1.0, 1.0)]  # l'objet lu + le centre (la cible est masquée par un filtre)
-    assert page.listeners == []  # l'écoute est toujours retirée
+    assert page.listeners == [] and searched == [False]  # l'écoute est toujours retirée ; recherche sans Entrée
 
 
 def test_the_probe_returns_nothing_when_the_map_is_only_a_summary(monkeypatch):
     summary = _Reply("https://x" + errant_calibration.WINDOW_PATH, {"projection": {"mode": "SUMMARY", "objects": []}})
-    probe, _ = _probe_with([summary], monkeypatch)
+    probe, _, _ = _probe_with([summary], monkeypatch)
     assert asyncio.run(probe._probe("M69 40 10")) == []

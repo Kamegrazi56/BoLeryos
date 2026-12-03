@@ -43,7 +43,7 @@ class Calibration(RuinPages):
 
         self.page.on("response", on_response)
         try:
-            await self.search_ruin(address)
+            await self.search_ruin(address, submit=False)  # sans Entrée : voir search_ruin
             await asyncio.sleep(SETTLE_SECONDS)
         finally:
             self.page.remove_listener("response", on_response)

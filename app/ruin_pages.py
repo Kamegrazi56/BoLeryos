@@ -275,8 +275,11 @@ class RuinPages(ConstructionPass):
             pass
 
     # ------------------------------------------------------------------ une ruine : recherche, infobulle, fenêtre de mission
-    async def search_ruin(self, address: str) -> None:
-        """Tape l'adresse dans « Coordonnées ou pseudo » et choisit le résultat : la carte se recentre sur la ruine."""
+    async def search_ruin(self, address: str, submit: bool = True) -> None:
+        """Tape l'adresse dans « Coordonnées ou pseudo » et choisit le résultat : la carte se recentre sur la ruine.
+
+        `submit=False` : pas de touche Entrée. Vu sur le vrai jeu (2026-12-03, Asterion) : Entrée choisit tout de suite le premier
+        résultat quand la liste est déjà affichée ; la liste disparaît alors et le bot ne retrouvait plus le bouton à cliquer."""
         page = self.page
         await self._ensure_galaxy()
         field = page.locator(SEARCH_INPUT).first
@@ -284,7 +287,8 @@ class RuinPages(ConstructionPass):
         await human.click(page, field, self.settings)
         await page.keyboard.press("Control+a")
         await human.type_text(page, address, self.settings)
-        await page.keyboard.press("Enter")
+        if submit:
+            await page.keyboard.press("Enter")
         end = time.monotonic() + PAGE_WAIT_SECONDS / 2
         while time.monotonic() < end:
             if await self._mark_click(MARK_BY_TEXT_JS, ['ul[aria-label="Résultats de recherche"] button', address, MARK]):
