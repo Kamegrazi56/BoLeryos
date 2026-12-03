@@ -273,6 +273,14 @@ class BotSession:
                 return reason
         return self.feature_hours.pause_reason(feature_id)
 
+    def feature_resume_in(self, feature_id: str) -> float | None:
+        """Secondes avant que la fonctionnalité puisse de nouveau lancer (0 : tout de suite ; None : aucune plage prévue).
+        Estimation : on attend la plus tardive des deux reprises (planning général, horaires propres)."""
+        waits = [self.feature_hours.resume_in(feature_id)]
+        if not self.scheduler.store.ignores_planning(feature_id) and self._planning_off():
+            waits.append(planning.resume_in(self.planning.get()))
+        return None if None in waits else max(waits)
+
     def _planning_off(self) -> str | None:
         """Bot sur ON hors d'une plage du planning général (None : dans une plage, ou planning sans effet).
         Sur OFF, en contrôle manuel ou pendant une campagne d'espionnage (manuelle), le planning ne s'applique pas."""

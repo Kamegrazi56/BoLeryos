@@ -110,7 +110,12 @@ def test_a_due_feature_outside_its_own_hours_shows_its_pause_in_the_next_entry()
 
 
 @pytest.fixture
-def api(settings, tmp_path):
+def api(settings, tmp_path, monkeypatch):
+    """Client sur une instance « principale » reprise d'un ancien /data ; Chromium n'est pas lancé."""
+    from app.instance_manager import InstanceManager
+
+    monkeypatch.setattr(InstanceManager, "_kick", staticmethod(lambda bot: None))
+    (tmp_path / "preferences.json").write_text("{}", encoding="utf8")  # une instance existe (sinon l'API répond 409)
     with TestClient(create_app(replace(settings, data_dir=str(tmp_path)))) as c:
         yield c
 
@@ -128,3 +133,50 @@ def test_status_api_exposes_the_activity_next_to_the_bot_switch(api):
     assert api.get("/api/features").json()["activity"]["state"] == "blocked"
     assert api.post("/api/bot/stop").json()["bot_on"] is False
     assert api.get("/api/status").json()["scheduler"]["activity"] == {"state": "off"}
+
+
+def test_next_is_the_feature_that_really_runs_first_not_one_blocked_until_tomorrow():
+    """GRAZI-138 : le Piratage dû mais hors horaires jusqu'à demain ne masque pas une fonction qui passe dans 10 min."""
+    async def scenario():
+        sched, bot, clock, _ = make()
+        bot.feature_pause = lambda fid: "hors horaires — reprise demain à 09:00" if fid == "a" else None
+        bot.feature_resume_in = lambda fid: 20 * 3600.0 if fid == "a" else 0.0
+        enable(sched, "a", 1, 1)
+        enable(sched, "b", 10, 10)
+        manual(sched)
+        await sched.step()  # b passe tout de suite, puis son minuteur repart (10 min)
+        clock.now += 1000  # a est dû depuis longtemps, mais bloqué jusqu'à demain
+        act = sched.activity()
+        assert act["next"]["id"] == "b" and "paused" not in act["next"]
+
+    asyncio.run(scenario())
+
+
+def test_next_shows_the_blocked_feature_when_its_plage_starts_before_the_others():
+    async def scenario():
+        sched, bot, clock, _ = make()
+        bot.feature_pause = lambda fid: "hors horaires — reprise à 08:00" if fid == "a" else None
+        bot.feature_resume_in = lambda fid: 600.0 if fid == "a" else 0.0
+        enable(sched, "a", 1, 1)
+        enable(sched, "b", 120, 120)
+        manual(sched)
+        await sched.step()
+        clock.now += 1000
+        act = sched.activity()
+        assert act["next"]["id"] == "a" and act["next"]["paused"].startswith("hors horaires") and act["next"]["in_s"] == 600
+
+    asyncio.run(scenario())
+
+
+def test_next_without_any_plage_planned_stays_listed_last():
+    async def scenario():
+        sched, bot, clock, _ = make()
+        bot.feature_pause = lambda fid: "hors horaires — aucune plage prévue" if fid == "a" else None
+        bot.feature_resume_in = lambda fid: None if fid == "a" else 0.0
+        enable(sched, "a", 1, 1)
+        manual(sched)
+        clock.now += 1000
+        act = sched.activity()
+        assert act["next"]["id"] == "a" and act["next"]["in_s"] is None and act["next"]["paused"]
+
+    asyncio.run(scenario())

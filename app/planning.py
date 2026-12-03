@@ -128,6 +128,15 @@ def state(settings: dict, now: datetime | None = None) -> dict:
     return {"active": False, "until": None, "next": min(upcoming) if upcoming else None}
 
 
+def resume_in(settings: dict, now: datetime | None = None) -> float | None:
+    """Secondes avant la prochaine plage active (0 : déjà dans une plage, ou planning sans effet) ; None : aucune plage prévue."""
+    now = (now or datetime.now(TIMEZONE)).astimezone(TIMEZONE)
+    st = state(settings, now)
+    if st["active"]:
+        return 0.0
+    return max(0.0, (st["next"] - now).total_seconds()) if st["next"] else None
+
+
 def describe(moment: datetime | None, now: datetime | None = None) -> str:
     if moment is None:
         return "aucune plage prévue"

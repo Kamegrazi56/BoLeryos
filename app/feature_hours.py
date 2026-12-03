@@ -16,7 +16,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from .planning import DAY_LABELS, DAYS, DEFAULT_SETTINGS, PlanningError, describe, state, validate as validate_planning
+from .planning import DAY_LABELS, DAYS, DEFAULT_SETTINGS, PlanningError, describe, resume_in, state, validate as validate_planning
 
 FILE_NAME = "feature_hours.json"
 FEATURES = {"hackings": "piratage", "explorations": "exploration"}
@@ -116,6 +116,10 @@ class FeatureHoursStore:
             return None
         name = FEATURES[fid]
         return f"hors horaires du {name} — reprise {describe(st['next'], now)}" if st["next"] else f"hors horaires du {name} — aucune plage prévue"
+
+    def resume_in(self, fid: str, now: datetime | None = None) -> float | None:
+        """Secondes avant la prochaine plage de la fonctionnalité (0 : elle peut lancer ; None : aucune plage prévue)."""
+        return 0.0 if fid not in FEATURES else resume_in(self._data[fid], now)
 
     def message(self, fid: str, now: datetime | None = None) -> str:
         settings = self._data[fid]

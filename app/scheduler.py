@@ -300,23 +300,39 @@ class Scheduler:
             return {"state": "blocked", "reason": self.waiting}
         return {"state": "idle", "next": self._next_timer()}
 
+    def _resume_in(self, fid: str, paused: str | None) -> float | None:
+        """Secondes avant que la fonctionnalité puisse lancer malgré ses horaires (0 : maintenant ; inf : aucune plage
+        prévue ; None : le bot ne sait pas le dire, on se fie au seul minuteur)."""
+        resume = getattr(self.bot, "feature_resume_in", None)
+        if resume is None or not paused:
+            return None
+        try:
+            wait = resume(fid)
+        except Exception:  # noqa: BLE001 - heure illisible : on se fie au seul minuteur
+            return None
+        return float("inf") if wait is None else wait
+
     def _next_timer(self) -> dict | None:
-        """Fonctionnalité activée dont le minuteur arrive à échéance le premier (None : aucun passage prévu)."""
+        """Fonctionnalité qui lancera réellement le premier : son minuteur, ou le début de sa plage si elle est hors de
+        ses horaires (une fonction bloquée jusqu'à demain ne masque pas celle qui passe dans une heure)."""
         now = self._clock()
-        best: tuple[float, str] | None = None
+        best: tuple[float, str, str | None] | None = None
         for fid in self.store.order:  # à égalité, l'ordre de priorité départage
             rt = self._runtime[fid]
             if not self.store.get(fid)["enabled"] or rt.next_at is None:
                 continue
-            if best is None or rt.next_at < best[0]:
-                best = (rt.next_at, fid)
+            timer = max(0.0, rt.next_at - now)
+            paused = self._paused(fid)
+            resume = self._resume_in(fid, paused)
+            wait = timer if resume is None else max(timer, resume)
+            if best is None or wait < best[0]:
+                best = (wait, fid, paused if resume is None or resume > timer else None)  # « paused » : encore bloquée à son tour
         if best is None:
             return None
-        at, fid = best
-        nxt = {"id": fid, "label": self._features[fid].label, "in_s": max(0.0, at - now)}
-        paused = self._paused(fid)
+        wait, fid, paused = best
+        nxt = {"id": fid, "label": self._features[fid].label, "in_s": None if wait == float("inf") else wait}
         if paused:
-            nxt["paused"] = paused  # hors de ses horaires propres : reste due, passe au début de sa plage
+            nxt["paused"] = paused
         return nxt
 
     def summary(self) -> dict:

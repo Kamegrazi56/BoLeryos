@@ -158,3 +158,16 @@ def test_the_api_saves_the_off_planning_box_and_keeps_own_hours_outside_the_gene
     assert ok.status_code == 200
     assert next(f for f in ok.json()["features"] if f["id"] == "hackings")["ignore_planning"] is True
     assert client.put("/api/feature-hours/hackings", json=own).status_code == 200  # ses horaires restent à elle
+
+
+def test_resume_in_gives_the_seconds_before_the_next_slot():
+    """GRAZI-138 : base du statut « au repos · prochain » pour une fonction hors de ses horaires."""
+    from datetime import datetime, timedelta
+
+    from app.planning import TIMEZONE, resume_in, validate
+
+    plan = validate({"enabled": True, "days": {"mon": [{"start": "09:00", "end": "10:00"}]}, "offset_min": 0, "offset_max": 0})
+    monday = datetime(2026, 11, 9, tzinfo=TIMEZONE)
+    assert resume_in(plan, monday + timedelta(hours=9, minutes=30)) == 0  # dans la plage
+    assert resume_in(plan, monday + timedelta(hours=10)) == 6 * 24 * 3600 + 23 * 3600  # prochaine plage : lundi suivant 09:00
+    assert resume_in(validate({"enabled": False}), monday) == 0  # planning sans effet
