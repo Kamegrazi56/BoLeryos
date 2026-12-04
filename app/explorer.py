@@ -608,19 +608,12 @@ class ExplorationPass(ConstructionPass):
                     self.bot.log(f"Exploration : aucune brèche connue pour {planet}, planète sautée.", "warn", event=True)
                     continue
                 await self._open_operations(plan["method"])
-                stop, short = self._room(await self._counters(), plan["copies"])
+                stop, copies, reduced = await self._copies_allowed(plan["copies"])
                 if stop:
                     break
-                room, why = await self._mission_room()  # une copie = une place de mission jusqu'au retour
-                if room <= 0:
-                    stop = f"plus de place de mission ({why})"
-                    break
-                if room < plan["copies"] and not short:
-                    short = f"{plan['copies']} expéditions demandées, {room} place(s) de mission disponible(s) ({why})"
-                if short:  # il reste des places, mais pas assez pour les expéditions de cette planète
-                    skipped += 1
-                    self._skip(planet, short)
-                    continue
+                if reduced:  # le compteur ne permet pas tout : on lance ce qui est possible plutôt que de sauter la planète
+                    self.bot.log(f"Exploration : {planet} : {copies} expédition(s) sur {plan['copies']} demandées ({reduced}).", event=True)
+                    plan = {**plan, "copies": copies}
                 outcome = await self._launch(planet, breach, plan)
                 if outcome is None:
                     skipped += 1
@@ -638,19 +631,33 @@ class ExplorationPass(ConstructionPass):
     def _composed(plan: dict) -> bool:
         return bool(plan["model"]) if plan["composition"] == "model" else bool(plan["units"])
 
+    async def _copies_allowed(self, wanted: int) -> tuple[str, int, str]:
+        """(arrêt du passage, copies à lancer, raison de la réduction). Le bot lance tout ce que les compteurs permettent
+        (quota quotidien, explorations actives, places de mission) ; il ne s'arrête que s'il n'y a plus aucune place."""
+        stop, copies, reduced = self._room(await self._counters(), wanted)
+        if stop:
+            return stop, 0, ""
+        room, why = await self._mission_room()  # une copie = une place de mission jusqu'au retour
+        if room <= 0:
+            return f"plus de place de mission ({why})", 0, ""
+        if room < copies:
+            copies, reduced = room, f"{room} place(s) de mission disponible(s) ({why})"
+        return "", copies, reduced
+
     @staticmethod
-    def _room(counters: dict, copies: int) -> tuple[str, str]:
-        """(arrêt du passage, planète sautée) : plus aucune place → arrêt ; pas assez pour `copies` → planète sautée."""
+    def _room(counters: dict, copies: int) -> tuple[str, int, str]:
+        """(arrêt du passage, copies possibles, raison de la réduction) : plus aucune place → arrêt ;
+        moins de places que `copies` → on lance le nombre de places restantes."""
         (daily, daily_max), (active, active_max) = counters["daily"], counters["active"]
         if daily >= daily_max:
-            return f"quota quotidien atteint ({daily}/{daily_max})", ""
+            return f"quota quotidien atteint ({daily}/{daily_max})", 0, ""
         if active >= active_max:
-            return f"plus de place pour une exploration active ({active}/{active_max})", ""
+            return f"plus de place pour une exploration active ({active}/{active_max})", 0, ""
         if daily_max - daily < copies:
-            return "", f"{copies} expéditions demandées, il en reste {daily_max - daily} dans le quota quotidien"
+            return "", daily_max - daily, f"il n'en reste que {daily_max - daily} dans le quota quotidien"
         if active_max - active < copies:
-            return "", f"{copies} expéditions demandées, {active_max - active} place(s) active(s) libre(s)"
-        return "", ""
+            return "", active_max - active, f"{active_max - active} place(s) active(s) libre(s)"
+        return "", copies, ""
 
     @staticmethod
     def _summary(launched: list[str], skipped: int, stop: str) -> str:

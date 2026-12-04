@@ -122,16 +122,15 @@ def test_the_daily_quota_and_the_active_places_are_respected(game_client, game):
     _scan(game_client)
     game.set_exp(daily=45, daily_max=46)
     _set(game_client, copies=2)
-    assert "1 planète(s) sautée(s)" in _run(game_client)  # 2 expéditions demandées, 1 seule restante : planète sautée
-    assert _launched(game) == []
-    assert any("il en reste 1 dans le quota quotidien" in e["msg"] for e in _bot(game_client).events(20))
-    game.set_exp(daily=46, daily_max=46)
+    assert "1 lancement(s)" in _run(game_client)  # 2 demandées, 1 seule restante : on lance la restante (GRAZI-144)
+    assert [(a["planet"], a["copies"]) for a in _launched(game)] == [(CONCORDE, 1)]
+    assert any("1 expédition(s) sur 2 demandées" in e["msg"] and "quota quotidien" in e["msg"] for e in _bot(game_client).events(20))
     assert "quota quotidien atteint (46/46)" in _run(game_client)  # plus rien : le passage s'arrête
     game.set_exp(daily=3, active=9, active_max=10)  # une seule place active libre
     _set(game_client, copies=1, planets=[{"name": CONCORDE, "copies": 2}, {"name": EGIDE, "copies": 1}])
     result = _run(game_client)
-    assert "1 lancement(s)" in result and "1 planète(s) sautée(s)" in result  # Concorde en voulait 2 : sautée, Egide servie
-    assert [(a["planet"], a["copies"]) for a in _launched(game)] == [(EGIDE, 1)]
+    assert "1 lancement(s)" in result and "plus de place pour une exploration active (10/10)" in result  # Concorde : 1 sur 2, puis plus de place
+    assert [(a["planet"], a["copies"]) for a in _launched(game)][1:] == [(CONCORDE, 1)]
     game.set_exp(daily=3, active=10, active_max=10)
     assert "plus de place pour une exploration active (10/10)" in _run(game_client)
 
