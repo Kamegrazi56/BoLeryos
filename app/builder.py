@@ -552,13 +552,21 @@ class ConstructionPass:
             if self._cooldown.get((planet, line["building"]), 0.0) > time.monotonic():
                 continue
             if card.disabled:
-                if after_transport or not await self._supplied(planet, label, card):
-                    if strict:
-                        return None  # on attend les ressources de cette ligne : les suivantes ne passent pas devant
-                    continue
-                return await self._planet(planet, queue, after_transport=True, strict=strict)  # Piliers : les ressources sont déjà là
+                if not after_transport:
+                    arrived = await self._supplied(planet, label, card)
+                    # Un envoi part d'une AUTRE planète : le bot y a changé la planète active et le jeu y reste. Les cartes lues
+                    # plus haut sont celles de la planète à construire : sans retour, le clic suivant améliorerait la donneuse.
+                    if arrived or await self._left_planet(planet):
+                        return await self._planet(planet, queue, after_transport=True, strict=strict)  # on revient, on relit
+                if strict:
+                    return None  # on attend les ressources de cette ligne : les suivantes ne passent pas devant
+                continue
             return await self._launch(planet, label, line, tab, card)
         return None
+
+    async def _left_planet(self, planet: str) -> bool:
+        """Le jeu affiche-t-il une autre planète que celle qu'on traite (après un transport depuis une donneuse) ?"""
+        return norm(await self._current_planet()) != norm(planet)
 
     async def _supplied(self, planet: str, label: str, card: Card) -> bool:
         """Option « transporter les ressources manquantes » : envoie ce qui manque à cet instant pour payer la carte.
@@ -578,6 +586,8 @@ class ConstructionPass:
 
     async def _launch(self, planet: str, label: str, line: dict, tab: str, card: Card) -> str:
         await self._open_page(tab)
+        if await self._left_planet(planet):  # dernier garde-fou : jamais de dépense sur une planète qui n'est pas la bonne
+            raise GameUiError(f"la page affiche « {await self._current_planet()} » au lieu de « {planet} », rien n'a été cliqué")
         before = await self._stocks()
         await human.think(self.settings)
         await self._upgrade(label)

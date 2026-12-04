@@ -194,6 +194,21 @@ def test_closed_pillars_fall_back_to_the_spatial_way_and_wait_for_the_arrival(ga
     assert len(_transports(game)) == 1  # pas de deuxième envoi tant que le premier est en route
 
 
+def test_after_a_spatial_send_the_next_line_is_built_on_the_target_planet_not_on_the_donor(game_client, game):
+    """GRAZI-143 : l'envoi change la planète active du jeu (la donneuse). La ligne suivante, payable, doit être construite
+    sur la planète traitée ; avant la correction, le clic améliorait le bâtiment de la donneuse."""
+    _scan(game_client)
+    impulse = {"building": "centrale-a-impulsion", "level": 1, "planet": CONCORDE}
+    assert game_client.put("/api/constructions", json={"planets": [], "queue": [MINE_CONCORDE, impulse]}).status_code == 200
+    game.set_pillars(planets={EGIDE: {"closed": True}})
+    _bot(game_client).pillars.set_status({EGIDE: {"closed": True}})
+    _set(game_client, ships=[TESTO])
+    _run(game_client)
+    [sent] = _transports(game)
+    assert sent["method"] == "FLEET" and sent["planet"] == EGIDE
+    assert _built(game) == [(CONCORDE, "Centrale à Impulsion", 1)]
+
+
 def test_pillars_refused_by_the_game_also_fall_back_to_the_spatial_way(game_client, game):
     """L'état des Piliers n'a jamais été relevé : c'est la page du jeu (lancement grisé) qui dit qu'ils sont fermés."""
     _scan(game_client)
