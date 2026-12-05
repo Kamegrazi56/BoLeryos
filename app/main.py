@@ -125,7 +125,6 @@ class TransportRequest(BaseModel):
     enabled: bool = False
     donors: list[str] = Field(default_factory=list, max_length=50)
     method: str = Field(default="PILLARS", max_length=10)
-    models: list[str] = Field(default_factory=list, max_length=10)
     ships: list[str] = Field(default_factory=list, max_length=20)
     margin: float = Field(default=0.0, ge=0, le=TRANSPORT_MAX_MARGIN)
 
@@ -673,7 +672,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "settings": bot.transports.get(),
             "planets": _known_planets(),
-            "models": bot.explorations.known_models(),
             "ships": bot.transport_ships.get(),
             "scanning": bot.transporter.scanning,
             "methods": METHODS,
@@ -690,7 +688,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def api_transport_put(body: TransportRequest, request: Request):
         _check_origin(request)
         try:
-            bot.transports.replace(body.model_dump(), _known_planets, bot.explorations.known_models, bot.transport_ships.known_names)
+            bot.transports.replace(body.model_dump(), _known_planets, bot.transport_ships.known_names)
         except TransportError as exc:
             raise HTTPException(422, detail=exc.errors) from exc
         bot.transporter._unconfirmed = 0  # le joueur a revu l'option : on repart de zéro

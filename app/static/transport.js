@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const WAIT_MS = 500;
 
-  let data = { settings: null, planets: [], models: { PILLARS: [], FLEET: [] }, ships: { planets: {}, names: [] }, methods: { PILLARS: "Piliers", FLEET: "Flotte" }, margin_step: 0.5, margin_max: 50 };
+  let data = { settings: null, planets: [], ships: { planets: {}, names: [] }, methods: { PILLARS: "Piliers", FLEET: "Flotte" }, margin_step: 0.5, margin_max: 50 };
   let state = null; // réglages affichés (modifiés par le joueur)
   let saveTimer = null;
   let saving = false;
@@ -99,12 +99,12 @@
     const way = el("fieldset", { className: "tr-checks" }, el("legend", { textContent: "Voie" }));
     Object.entries(data.methods).forEach(([id, text]) => {
       const radio = el("input", { type: "radio", name: "tr-method", value: id, checked: state.method === id, ariaLabel: `Voie : ${text}` });
-      radio.addEventListener("change", () => { state.method = id; state.models = []; change(); });
+      radio.addEventListener("change", () => { state.method = id; change(); });
       way.append(el("label", { className: "tr-check" }, radio, ` ${text}${id === "FLEET" ? " (spatial)" : ""}`));
     });
     parts.push(way);
     if (state.method === "PILLARS") {
-      parts.push(checks("Modèles Piliers à utiliser (essayés dans l'ordre où ils sont cochés)", data.models.PILLARS || [], state.models, "Aucun modèle relevé : lancez le relevé des modèles de l'onglet Exploration."));
+      parts.push(el("p", { className: "muted", textContent: "Par les Piliers, aucun modèle à choisir : le bot utilise les petits et grands transporteurs de la planète donneuse." }));
     }
     const none = "Aucun vaisseau relevé : utilisez « Relever les vaisseaux » ci-dessous.";
     const shipTitle = state.method === "PILLARS" ? "Vaisseaux de secours si les Piliers sont fermés" : "Vaisseaux à envoyer";

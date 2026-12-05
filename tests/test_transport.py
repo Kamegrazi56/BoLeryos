@@ -5,13 +5,13 @@ import time
 import pytest
 
 from app.transporter import HUMAN_EXTRA_SECONDS, TRANSIT_FALLBACK_SECONDS, parse_travel, transit_wait
-from app.transport_ships import fit_cargo, parse_available, parse_volume, pick_ships
+from app.transport_ships import fit_cargo, parse_available, parse_volume, pick_ships, transporters
 from app.transports import DISPLAY_SLACK, TransportError, TransportSettings, shortfall, validate, with_margin
 
 CONCORDE, EGIDE, STRATE = "8-50-Concorde", "6-79-Egide", "9-169-Strate"
 # Concorde (58 M de Fer, 22,36 M de Cristal) ne peut pas payer ce niveau 41 : il manque 143,765 M de Fer et 28,081 M de Cristal.
 MINE_CONCORDE = {"building": "mine-de-fer", "level": 41, "planet": CONCORDE}
-BASE = {"enabled": True, "donors": [EGIDE], "method": "PILLARS", "models": ["Expe"], "ships": [], "margin": 0}
+BASE = {"enabled": True, "donors": [EGIDE], "method": "PILLARS", "ships": [], "margin": 0}
 TESTO, LENTUS = "Testo Civil Transpo Destroy Def", ">Lentus"
 
 
@@ -76,25 +76,30 @@ def test_the_margin_is_chosen_in_steps_of_half_a_percent():
             validate({**BASE, "margin": bad})
 
 
-def test_an_enabled_option_needs_donors_and_models():
-    for patch, word in (({"donors": []}, "donneuse"), ({"models": []}, "modèle")):
-        with pytest.raises(TransportError) as err:
-            validate({**BASE, **patch})
-        assert word in str(err.value)
-    assert validate({**BASE, "enabled": False, "donors": [], "models": []})["enabled"] is False
-
-
-def test_ships_serve_the_spatial_way_and_models_the_pillar_way():
-    assert validate({**BASE, "ships": [TESTO]})["ships"] == [TESTO]
-    flight = validate({**BASE, "method": "FLEET", "models": ["Expe"], "ships": [TESTO]})
-    assert flight["ships"] == [TESTO] and flight["models"] == []  # les modèles enregistrés ne servent pas en voie Flotte
-
-
-def test_the_flight_way_needs_ships_not_models():
+def test_an_enabled_option_needs_donors():
     with pytest.raises(TransportError) as err:
-        validate({**BASE, "method": "FLEET", "models": ["Expe"]})
+        validate({**BASE, "donors": []})
+    assert "donneuse" in str(err.value)
+    assert validate({**BASE, "enabled": False, "donors": []})["enabled"] is False
+
+
+def test_the_pillar_way_needs_no_model_at_all():
+    """GRAZI-152 : par les Piliers, seuls des petits ou grands transporteurs sur la planète donneuse sont nécessaires."""
+    saved = validate({**BASE, "models": []})
+    assert saved["enabled"] is True and "models" not in saved
+    assert "models" not in validate({**BASE, "models": ["Expe"]})  # une ancienne clé est ignorée
+
+
+def test_ships_serve_the_spatial_way_and_the_spatial_backup():
+    assert validate({**BASE, "ships": [TESTO]})["ships"] == [TESTO]
+    assert validate({**BASE, "method": "FLEET", "ships": [TESTO]})["ships"] == [TESTO]
+
+
+def test_the_flight_way_needs_ships():
+    with pytest.raises(TransportError) as err:
+        validate({**BASE, "method": "FLEET"})
     assert "vaisseau" in str(err.value)
-    assert validate({**BASE, "method": "FLEET", "models": [], "ships": [TESTO]})["enabled"] is True
+    assert validate({**BASE, "method": "FLEET", "ships": [TESTO]})["enabled"] is True
 
 
 def test_an_old_flight_setting_without_ships_is_disabled_at_loading(tmp_path):
@@ -119,6 +124,12 @@ def test_the_available_ships_are_read_from_their_rows():
     assert parse_available(rows) == {">Lentus": 6, "Trasnpo civil cuir": 1583, "Inconnu": 0}
 
 
+def test_the_pillar_rows_say_stock_and_only_transporters_are_kept():
+    available = {"Soldat": 20914545, "Petit Transporteur": 3, "Grand Transporteur": 43025, "Foreuse orbitale": 5, "Transporteur vide": 0}
+    assert transporters(available) == ["Grand Transporteur", "Petit Transporteur"]  # les grands d'abord ; stock nul ou autre unité : écartés
+    assert transporters({"Soldat": 4}) == []
+
+
 def test_ships_are_taken_in_order_up_to_what_is_available():
     available, hold = {"A": 2, "B": 10}, {"A": 100, "B": 30}
     assert pick_ships(["A", "B"], available, hold, 230) == ({"A": 2, "B": 1}, 230)  # A d'abord (2 × 100), puis B pour le reste (30)
@@ -133,11 +144,11 @@ def test_the_cargo_is_reduced_when_the_ships_cannot_carry_it_all():
     assert fit_cargo({"Fer": 1, "Cristal": 400}, 100) == {"Cristal": 99}
 
 
-def test_unknown_planets_and_models_are_refused_when_the_lists_are_known():
+def test_unknown_planets_and_ships_are_refused_when_the_lists_are_known():
     with pytest.raises(TransportError):
         validate(BASE, known_planets=[CONCORDE])
     with pytest.raises(TransportError):
-        validate(BASE, known_planets=[EGIDE], known_models={"PILLARS": ["Autre"], "FLEET": []})
+        validate({**BASE, "ships": [TESTO]}, known_planets=[EGIDE], known_ships=["Autre"])
 
 
 def test_the_settings_are_saved_through_the_api(game_client):
@@ -167,6 +178,40 @@ def test_pillars_send_what_is_missing_then_the_building_starts_at_once(game_clie
     assert "Éther" not in sent["cargo"]
     assert _built(game) == [(CONCORDE, "Mine de Fer", 41)]
     assert "1 construction(s) lancée(s)" in summary
+
+
+def test_pillars_use_the_transporters_of_the_donor_not_a_model(game_client, game):
+    """GRAZI-152 : le message « pas de modèle » ne doit plus bloquer ; Egide a 43 025 Grands Transporteurs (1e7 m³ chacun sur le faux jeu)."""
+    _scan(game_client)
+    assert game_client.put("/api/constructions", json={"planets": [], "queue": [MINE_CONCORDE]}).status_code == 200
+    _set(game_client)
+    _run(game_client)
+    [sent] = _transports(game)
+    assert sent["method"] == "PILLARS" and set(sent["units"]) == {"Grand Transporteur"}
+    need = sum(sent["cargo"].values())
+    assert need <= int(sent["units"]["Grand Transporteur"]) * (10**7 - 480) and int(sent["units"]["Grand Transporteur"]) < 43025
+
+
+def test_pillars_with_a_hold_that_ignores_the_selection_use_the_stock_to_find_it(game_client, game):
+    """Vrai jeu (05/12) : « Capacité de soute » montre tout le stock et ne bouge pas quand on saisit 1 ; l'unité vaut alors capacité ÷ stock."""
+    _scan(game_client)
+    assert game_client.put("/api/constructions", json={"planets": [], "queue": [MINE_CONCORDE]}).status_code == 200
+    game.set_pillars(static_capacity=True)
+    _set(game_client)
+    _run(game_client)
+    [sent] = _transports(game)
+    assert set(sent["units"]) == {"Grand Transporteur"} and sent["cargo"]["Fer"] == 143_765_000 + DISPLAY_SLACK
+
+
+def test_a_donor_without_any_transporter_says_so_instead_of_asking_for_a_model(game_client, game):
+    _scan(game_client)
+    assert game_client.put("/api/constructions", json={"planets": [], "queue": [MINE_CONCORDE]}).status_code == 200
+    game.set_pillars(units={STRATE: {"Petit Transporteur": 0}})  # Strate n'a plus aucun transporteur
+    _set(game_client, donors=[STRATE])
+    _run(game_client)
+    assert _transports(game) == []
+    events = " ".join(e["msg"] for e in game_client.get("/api/events").json())
+    assert "transporteur" in events and "modèle" not in events
 
 
 def test_the_margin_adds_to_what_is_sent(game_client, game):

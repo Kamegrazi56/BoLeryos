@@ -6,7 +6,8 @@ Relevé sur le vrai jeu (2026-11-23, Asterion, lecture seule) :
     bloc 3 « Logistique et chargement » (« Capacité de soute », champs « Cargaison : Fer|Cristal|Éther ») ;
   - bouton de lancement `#raid-launch-btn` (Flotte, « LANCEMENT BLOQUÉ » tant qu'il est grisé) ou `#pillars-launch-btn`
     (Piliers, « VORTEX BLOQUÉ »). Par les Piliers l'envoi est instantané ; par la Flotte il prend une place de mission.
-Par la Flotte, la composition se fait vaisseau par vaisseau (voir transport_ships.py), pas par modèle enregistré.
+Par la Flotte comme par les Piliers, la composition se fait par quantités (voir transport_ships.py), jamais par modèle enregistré :
+par les Piliers, ce sont les petits et grands transporteurs de la planète donneuse (lignes « Stock : N », vrai jeu 05/12).
 Le bot ne touche jamais à « Mobilisation générale », « Réinitialiser » ni aux boutons de Piliers ou de champ de force.
 """
 
@@ -26,7 +27,7 @@ from .explorer import CLEAR_MARK_JS, LAUNCH_STATE_JS, MARK_TARGET_JS, TARGET_ATT
 from .numbers import parse_amount
 from .planets import GameUiError, Interrupted
 from .slots import MISSIONS_COUNT_JS, allowance
-from .transport_ships import HOLD_JS, SHIP_ROWS_JS, fit_cargo, parse_available, parse_volume, pick_ships
+from .transport_ships import HOLD_JS, SHIP_ROWS_JS, fit_cargo, parse_available, parse_volume, pick_ships, transporters
 from .transports import RESOURCES, with_margin
 
 PAGE_WAIT_SECONDS = 10.0
@@ -156,7 +157,7 @@ class TransportPass(ExplorationPass):
     async def _from_donor(self, donor: str, target: str, coords: str, remaining: dict[str, int], s: dict,
                           reasons: list[str]) -> tuple[str, dict[str, int]] | None:
         """Essaie la voie choisie, puis le secours spatial si les Piliers sont fermés ou refusent. None : donneuse sautée."""
-        attempts = [(s["method"], s["ships"] if s["method"] == "FLEET" else s["models"])]
+        attempts = [(s["method"], s["ships"] if s["method"] == "FLEET" else [])]  # Piliers : transporteurs lus sur la page
         if s["method"] == "PILLARS":
             if _closed_piliers(self.bot, donor):
                 self.bot.log(f"Transport : Piliers fermés sur {donor}, essai en spatial.", event=True)
@@ -177,7 +178,7 @@ class TransportPass(ExplorationPass):
 
     async def _send(self, donor: str, target: str, coords: str, remaining: dict[str, int], method: str,
                     choice: list[str]) -> tuple[dict[str, int], str]:
-        """Prépare et lance un envoi depuis `donor`. `choice` : modèles (Piliers) ou vaisseaux (Flotte), dans l'ordre d'essai.
+        """Prépare et lance un envoi depuis `donor`. `choice` : vaisseaux cochés (Flotte) ; vide par les Piliers.
         Retourne (quantités envoyées, raison de l'échec)."""
         page = self.page
         if method == "FLEET":
@@ -224,14 +225,7 @@ class TransportPass(ExplorationPass):
         Retourne (cargaison prête, raison d'échec) ; cargaison vide = échec."""
         if method == "FLEET":
             return await self._compose_ships(donor, choice, wanted, go)
-        for model in choice:
-            if not await self._apply_model(model):
-                continue
-            await self._fill_cargo(wanted)
-            ready, why = await self._ready(wanted, go)
-            if ready or why:
-                return ready, why  # la capacité de la cible ne dépend pas du modèle : inutile d'en essayer un autre
-        return {}, await self._blocked_reason()
+        return await self._compose_pillars(wanted, go)
 
     async def _ready(self, wanted: dict[str, int], go) -> tuple[dict[str, int], str]:
         """Attend que le lancement soit possible, sans l'avertissement « la planète cible ne peut pas accueillir autant de
@@ -266,12 +260,41 @@ class TransportPass(ExplorationPass):
         counts, room = pick_ships(chosen, available, hold, sum(wanted.values()))
         if not counts:
             return {}, "aucun des vaisseaux choisis n'est disponible sur la planète (ou leur soute est inconnue)"
+        return await self._load(counts, room, wanted, go)
+
+    async def _load(self, counts: dict[str, int], room: int, wanted: dict[str, int], go) -> tuple[dict[str, int], str]:
+        """Saisit les quantités de vaisseaux puis la cargaison (réduite à la place obtenue), et attend le lancement possible."""
         for name, count in counts.items():
             await self._set_quantity(name, count)
         wanted = fit_cargo(wanted, room)
         await self._fill_cargo(wanted)
         ready, why = await self._ready(wanted, go)
         return (ready, "") if ready else ({}, why or await self._blocked_reason())
+
+    async def _compose_pillars(self, wanted: dict[str, int], go) -> tuple[dict[str, int], str]:
+        """Voie Piliers (GRAZI-152) : aucun modèle, la planète donneuse n'a besoin que de petits ou grands transporteurs.
+        Le nombre d'unités est calculé pour porter la cargaison, dans la limite du stock affiché."""
+        available = parse_available(await self.page.evaluate(SHIP_ROWS_JS))
+        names = transporters(available)
+        if not names:
+            return {}, "aucun petit ni grand transporteur sur la planète donneuse"
+        hold = {name: await self._pillar_hold(name, available, names) or 0 for name in names}
+        counts, room = pick_ships(names, available, hold, sum(wanted.values()))
+        if not counts:
+            return {}, "soute des transporteurs illisible sur la page des Piliers"
+        return await self._load(counts, room, wanted, go)
+
+    async def _pillar_hold(self, name: str, available: dict[str, int], names: list[str]) -> int | None:
+        """Soute utilisable d'UNE unité. La page lit « Capacité de soute » ; si elle ne bouge pas quand on saisit 1 (cas du vrai
+        jeu le 05/12 : capacité de tout le stock, 139 000 m³ par Grand Transporteur), elle est divisée par le stock quand un seul
+        type de transporteur existe. Sinon inconnue : le type est sauté plutôt que deviné."""
+        before = await self.page.evaluate(HOLD_JS)
+        cargo, free = await self._measure_ship(name)
+        if cargo != parse_volume(before["capacity"]):
+            return free or cargo
+        total = parse_volume(before["free"]) or parse_volume(before["capacity"])
+        stock = available.get(name, 0)
+        return total // stock if total and stock and names == [name] else None
 
     async def _set_quantity(self, name: str, count: int) -> None:
         field = self.page.get_by_label(f"Quantité {name}", exact=True)

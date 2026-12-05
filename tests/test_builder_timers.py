@@ -92,7 +92,7 @@ def test_a_transport_in_flight_gives_the_arrival_time_instead_of_the_timer(game_
     _set(game_client, [MINE_CONCORDE])
     game.set_pillars(planets={EGIDE: {"closed": True}})
     _bot(game_client).pillars.set_status({EGIDE: {"closed": True}})
-    assert game_client.put("/api/transport", json={"enabled": True, "donors": [EGIDE], "method": "PILLARS", "models": ["Expe"],
+    assert game_client.put("/api/transport", json={"enabled": True, "donors": [EGIDE], "method": "PILLARS",
                                                    "ships": [TESTO], "margin": 0}).status_code == 200
     _run(game_client)
     builder = _bot(game_client).builder

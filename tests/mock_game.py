@@ -89,7 +89,7 @@ def _exp_units(index: int) -> dict:
     return {
         "PILLARS": {"Soldat": 2507458 if rich else 10, "Rempart de Fer": 968163 if rich else 100, "Spectre du Rift": 0,
                     "Surchargeur Plasmique": 0, "Faucheur Cinétique": 1380303 if rich else 0, "Grand Transporteur": 43025 if rich else 0,
-                    "Petit Transporteur": 0},
+                    "Petit Transporteur": 0 if rich else 50},  # Strate : 50 petits transporteurs (50 × 1e6 m³ sur le faux jeu), de quoi faire partir tout son Fer
         "FLEET": {"Testo Civil Transpo Destroy Def": 43 if rich else 0, ">Lentus": 2},
         # Fouille (relevé du vrai jeu) : unités d'assaut, Scientifiques et Mineurs
         "EXCAVATION": {"Soldat": 17827181 if rich else 10, "Rempart de Fer": 968163 if rich else 0, "Spectre du Rift": 0,
@@ -159,7 +159,7 @@ def initial_state():
         "exc": {"max": 6, "active": [], "mira_busy": False, "other_missions": 0, "no_effect": False, "rt_rate": 0.1},
         # Piliers (fenêtre « Gérer les Piliers », vrai jeu 10/11) : planète → {"closed", "pending": {"to", "end"} | None} ;
         # absente = Piliers actifs. no_effect : le clic de confirmation ne fait rien.
-        "pillars": {}, "pillar_no_effect": False,
+        "pillars": {}, "pillar_no_effect": False, "pillar_static_cap": False,
         # Missions actives (commun au compte, en-tête d'Opérations) : Fouilles + Piratage + Forages + explorations actives
         # + autres missions ; maximum du compte.
         "missions_max": 29,
@@ -465,7 +465,9 @@ const RES3 = ['Fer', 'Cristal', 'Éther'];
 function trForm(p) {
   const units = p.units[METHOD()], f = ui.form, fleet = METHOD() === 'FLEET';
   const valid = /^[A-Z]\\d{2} \\d{2} \\d{2}$/.test(f.target);
+  // Capacité vraie = celle des unités saisies ; affichée : idem, sauf piliers « capacité fixe » (tout le stock, comme le vrai jeu le 05/12)
   const cap = Object.entries(f.units).reduce((s, [n, q]) => s + (+q || 0) * (CAPACITY[n] || 0), 0);
+  const shown = !fleet && state.pillar_static_cap ? Object.entries(units).reduce((s, [n, c]) => s + c * (CAPACITY[n] || 0), 0) : cap;
   const crew = Object.values(f.units).reduce((s, q) => s + (+q || 0), 0);  // vrai jeu (28/11) : 480 m³ de soute pris par vaisseau
   const total = RES3.reduce((s, r) => s + (+f.cargo[r] || 0), 0);
   const closed = !fleet && (state.pillars[p.name] || {closed: false}).closed;
@@ -473,7 +475,7 @@ function trForm(p) {
     && !closed && (!fleet || missionsCount() < state.missions_max);
   // Vrai jeu (23/11) : « Vos colonies » = <div data-testid="raid-target-planets-list"> ; une entrée = un bouton avec deux textes (nom, adresse).
   const colonies = '<div data-testid="raid-target-planets-list">' + state.planets.map((pl) => `<button type="button" class="colony" data-c="${pl.coords}"><span>${pl.name}</span> <span>${pl.coords}</span></button>`).join('') + '</div>';
-  const rows = Object.entries(units).map(([n, c]) => `<div><span>${n}</span><span>Disponibles : ${int(c)}</span><input type="text" placeholder="0" class="unit" data-u="${n}" aria-label="Quantité ${n}" value="${f.units[n] || ''}"></div>`).join('');
+  const rows = Object.entries(units).map(([n, c]) => `<div><span>${n}</span><span>${fleet ? 'Disponibles' : 'Stock'} : ${int(c)}</span><input type="text" placeholder="0" class="unit" data-u="${n}" aria-label="Quantité ${n}" value="${f.units[n] || ''}"></div>`).join('');
   const cargo = RES3.map((r) => `<div><input type="text" placeholder="0" class="cargo" data-r="${r}" aria-label="Cargaison : ${r}" value="${f.cargo[r] || ''}"></div>`).join('');
   // Vrai jeu (28/11) : encadré rouge au-dessus du bouton, qui reste cliquable ; ici le serveur refuse le lancement (409).
   const dest = state.planets.find((pl) => pl.coords === f.target), room = (dest && dest.room) || {};
@@ -486,7 +488,7 @@ function trForm(p) {
   return `<div class="cible"><h3>Coordonnées</h3><label>Cible</label><input type="text" id="target" placeholder="G46 50 50" value="${f.target}">${valid ? `<span class="font-mono">${f.target}</span>` : ''}`
     + `<button type="button" aria-label="Vos colonies">VOS COLONIES</button>${colonies}</div>`
     + `<div><h3>2. Composition</h3><button type="button" id="models-btn">Modèles</button>${rows}</div><button type="button">Mobilisation générale</button>`
-    + `<div><h3>3. Logistique et chargement</h3><span>Capacité de soute</span><span>${int(cap)} m³</span><span>Espace libre : ${int(cap - 480 * crew)} m³</span>${cargo}`
+    + `<div><h3>3. Logistique et chargement</h3><span>Capacité de soute</span><span>${int(shown)} m³</span><span>Espace libre : ${int(shown - 480 * crew)} m³</span>${cargo}`
     + `<span>Temps de trajet</span><span>${ok && fleet ? '00:37:14' : '—'}</span>`
     + warning + `<button type="button" ${fleet ? 'id="raid-launch-btn"' : 'id="pillars-launch-btn"'} ${ok ? '' : 'disabled'}>${label}</button></div>` + dialog;
 }
@@ -1137,6 +1139,10 @@ def create_mock_game() -> FastAPI:
         body, g = await request.json(), app.state.game
         if "no_effect" in body:
             g["pillar_no_effect"] = body["no_effect"]
+        for name, units in (body.get("units") or {}).items():  # unités au sol par planète (Piliers) : {planète: {unité: effectif}}
+            next(pl for pl in g["planets"] if pl["name"] == name)["units"]["PILLARS"].update(units)
+        if "static_capacity" in body:
+            g["pillar_static_cap"] = body["static_capacity"]  # vrai jeu 05/12 : la soute affichée ne suit pas la sélection
         for name, p in (body.get("planets") or {}).items():
             pending = {"to": p["pending_to"], "end": time.time() + p.get("end_in", 3600)} if p.get("pending_to") else None
             g["pillars"][name] = {"closed": bool(p.get("closed")), "pending": pending}

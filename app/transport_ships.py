@@ -26,15 +26,16 @@ from .numbers import parse_amount
 FILE_NAME = "transport_ships.json"
 
 # Lignes de la composition : le champ « Quantité <nom> » donne le nom, le texte « Disponibles : N » de la même ligne l'effectif.
+# Par les Piliers (relevé du vrai jeu, Asterion 05/12) la ligne dit « Stock : N » au lieu de « Disponibles : N ».
 SHIP_ROWS_JS = """() => {
   const text = (el) => (el.textContent || '').replace(/\\s+/g, ' ').trim();
   const rows = [];
   for (const input of document.querySelectorAll('main input[aria-label^="Quantité "]')) {
     if (!input.getClientRects().length) continue;
     let box = input.parentElement;
-    while (box && !/Disponibles\\s*:/i.test(text(box))) box = box.parentElement;
+    while (box && !/(Disponibles|Stock)\\s*:/i.test(text(box))) box = box.parentElement;
     if (!box) continue;
-    const found = /Disponibles\\s*:\\s*([^A-Za-zÀ-ÿ]*)/i.exec(text(box));
+    const found = /(?:Disponibles|Stock)\\s*:\\s*([^A-Za-zÀ-ÿ]*)/i.exec(text(box));
     rows.push({ name: input.getAttribute('aria-label').slice('Quantité '.length), available: found ? found[1].trim() : '' });
   }
   return rows;
@@ -68,6 +69,12 @@ def parse_available(rows: list[dict]) -> dict[str, int]:
         except (KeyError, ValueError):
             out[str(row.get("name", ""))] = 0
     return {name: n for name, n in out.items() if name}
+
+
+def transporters(available: dict[str, int]) -> list[str]:
+    """Petits et grands transporteurs en stock (Piliers) : les grands d'abord, pour envoyer le moins d'unités possible."""
+    names = [n for n, count in available.items() if count > 0 and "transporteur" in n.lower()]
+    return sorted(names, key=lambda n: ("grand" not in n.lower(), n.casefold()))
 
 
 def pick_ships(chosen: list[str], available: dict[str, int], hold: dict[str, int], volume: int) -> tuple[dict[str, int], int]:
