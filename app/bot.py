@@ -64,6 +64,7 @@ from .hacker import HackingPass
 from .hackings import HackingStore
 from .ruiner import RuinPass
 from .ruins import RuinStore
+from .attack_alert import AttackAlertPass
 from .fleet_pass import FleetPass
 from .fleets import FleetStore
 from .pillar_pass import PillarPass
@@ -217,6 +218,7 @@ class BotSession:
         self.token_giver = TokenPass(self, self.alliance)  # dons de jetons à la technologie prioritaire de l'alliance
         self.fleets = FleetStore(settings.data_dir)  # retours de flottes programmés : relevé des Capteurs, rappels, marge
         self.fleet = FleetPass(self, self.fleets)  # lecture des flottes en vol et rappel à l'heure voulue
+        self.attack_alert = AttackAlertPass(self)  # alerte Discord quand une attaque vise une planète (lecture des Capteurs)
         self.pillars = PillarStore(settings.data_dir)  # Piliers programmés : changements, état lu dans le jeu, historique
         self.pillar = PillarPass(self, self.pillars)  # ouverture / fermeture des Piliers à l'heure programmée
         self.mission_state = MissionsState(settings.data_dir)  # date de la dernière récupération des missions
@@ -225,6 +227,7 @@ class BotSession:
         self.planning = PlanningStore(settings.data_dir)  # plages horaires actives par jour (heure française)
         self.day_report = DayReport()  # bilan des passages de la journée (message de fin de journée)
         self.on_day_end = None  # async (texte) -> bool | None : envoie le bilan (Discord) ; fourni par le gestionnaire d'instances
+        self.on_alert = None  # async (texte) -> bool | None : envoie une alerte d'attaque (Discord) ; fourni par le gestionnaire d'instances
         self.feature_hours = FeatureHoursStore(settings.data_dir)  # horaires propres au Piratage et à l'Exploration
         self.spying = SpySettings(settings.data_dir)  # espionnage des Errants : planète, minimums, nombre de ressources
         self.spy = SpyCampaign(self, self.spying)  # campagne manuelle : un drone par Errant visible, rapports gardés ou supprimés

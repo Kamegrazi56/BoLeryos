@@ -190,6 +190,13 @@ class FleetPass(ConstructionPass):
                 break
         return cards
 
+    async def read_cards(self) -> list[dict]:
+        """Cartes du panneau Capteurs, ouvert au besoin (à refermer avec `close_panel`) : sert à l'alerte d'attaque."""
+        return await self._open_panel()
+
+    async def close_panel(self) -> None:
+        await self._close_panel()
+
     async def _close_panel(self) -> None:
         launcher = self.page.get_by_role("button", name=LAUNCHER_NAME)
         if await self.page.evaluate(CARDS_JS) is not None and await launcher.count():

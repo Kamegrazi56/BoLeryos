@@ -167,6 +167,7 @@ class InstanceManager:
         bot = BotSession(self._settings_for(instance_id), self._host, self._account)
         bot.after_new_page = self.refront
         bot.on_day_end = lambda text: self._send_day_report(instance_id, text)
+        bot.on_alert = lambda text: self._send_day_report(instance_id, text)  # même canal : message privé préfixé du nom de l'instance
         return bot
 
     async def _send_day_report(self, instance_id: str, text: str) -> bool | None:

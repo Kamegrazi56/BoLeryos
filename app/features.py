@@ -91,6 +91,10 @@ async def _run_fleets(bot) -> str:
     return await bot.fleet.run_pass()
 
 
+async def _run_attack_alerts(bot) -> str:
+    return await bot.attack_alert.run_pass()
+
+
 async def _run_ruins(bot) -> str:
     return await bot.ruiner.run_pass()
 
@@ -102,6 +106,8 @@ async def _run_test(bot) -> str:
 # Liste des fonctionnalités, de la plus prioritaire (par défaut) à la moins prioritaire.
 # La fonctionnalité de test ne touche pas au jeu : elle sert à vérifier minuteurs, priorités et interrupteurs.
 FEATURES: tuple[Feature, ...] = (
+    Feature("attack_alerts", "Alerte d'attaque (Discord)", "Surveille les Capteurs interstellaires et envoie un message privé Discord à chaque attaque qui vise une de vos planètes : d'où elle vient, où elle va, sa force et son heure d'arrivée (un seul message par attaque). Alerte seulement : aucune action dans le jeu, l'espionnage ne déclenche rien. Demande que le pilotage Discord soit activé (onglet Discord). Plus le minuteur est court, plus l'alerte est rapide.", _run_attack_alerts,
+            timer_label="Surveiller toutes les"),
     Feature("constructions", "Constructions de bâtiments", "Monte les bâtiments de la liste (onglet Constructions), dans l'ordre de priorité, jusqu'au niveau voulu : clique sur « Améliorer » et dépense les ressources du jeu. Le bot lit l'heure de fin de la file de chaque planète : il repasse à la plus proche fin, sans visiter les planètes occupées. Le minuteur sert de contrôle quand une planète manque de ressources (sauf transport en route : on repasse à son arrivée).", _run_constructions,
             timer_label="Contrôler toutes les", next_due=lambda bot: bot.builder.next_due(), needs_loop=lambda bot: bot.builder.needs_loop()),
     Feature("researches", "Recherches du Laboratoire", "Lance les recherches de la liste (onglet Recherches), dans l'ordre de priorité, jusqu'au niveau voulu : clique sur « Rechercher » sur la planète chargée des recherches et dépense ses ressources. Une seule recherche à la fois. Le bot lit l'heure de fin donnée par le jeu et repasse à ce moment-là ; le minuteur sert de contrôle quand aucune recherche n'est en cours.", _run_researches,

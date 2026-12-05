@@ -1,0 +1,66 @@
+"""Passage « Alerte d'attaque » : lit les Capteurs et prévient par Discord (message privé) de chaque attaque entrante.
+
+Alerte seulement : le bot ne fait aucune action dans le jeu (il ouvre le panneau Capteurs pour le lire, puis le referme).
+"""
+
+from __future__ import annotations
+
+import time
+
+from .attacks import AlertMemory, alert_text, incoming_attacks
+from .fleets import build_fleet
+from .planets import GameUiError, Interrupted
+
+
+class AttackAlertPass:
+    feature_id = "attack_alerts"
+
+    def __init__(self, bot) -> None:
+        self.bot = bot
+        self.memory = AlertMemory()
+
+    def _own_coords(self) -> set[str]:
+        return {p["coords"] for p in self.bot.supervisor.scanned_planets if p.get("coords")}
+
+    async def _read(self) -> list[dict]:
+        """Mouvements affichés par les Capteurs, panneau refermé après la lecture."""
+        reader = self.bot.fleet
+        cards = await reader.read_cards()
+        now = time.time()
+        fleets = [build_fleet(card, now) for card in cards]
+        await reader.close_panel()
+        return fleets
+
+    async def run_pass(self) -> str:
+        try:
+            fleets = await self._read()
+        except Interrupted as exc:
+            return f"interrompu ({exc})"
+        except GameUiError as exc:
+            self.bot.log(f"Alerte d'attaque : lecture des Capteurs impossible ({exc}).", "warn", event=True)
+            return f"arrêté ({exc})"
+        attacks = incoming_attacks(fleets, self._own_coords())
+        self.memory.forget_over()
+        fresh = [a for a in attacks if self.memory.is_new(a)]
+        if not fresh:
+            return f"{len(attacks)} attaque(s) entrante(s), déjà signalée(s)" if attacks else "aucune attaque entrante"
+        return await self._alert(fresh)
+
+    async def _alert(self, fresh: list[dict]) -> str:
+        sink = self.bot.on_alert
+        sent = 0
+        for attack in fresh:
+            try:
+                ok = await sink(alert_text(attack)) if sink else None
+            except Exception as exc:  # noqa: BLE001 - un envoi raté ne doit pas faire échouer le passage
+                self.bot.log(f"Alerte d'attaque : envoi impossible ({type(exc).__name__}).", "warn", event=True)
+                ok = False
+            if ok:
+                self.memory.remember(attack)
+                sent += 1
+        note = f"{len(fresh)} attaque(s) entrante(s), {sent} signalée(s) par Discord"
+        if sent < len(fresh):
+            self.bot.log(f"{note} : Discord n'est pas connecté ou refuse les messages privés, nouvel essai au prochain passage.", "warn", event=True)
+        else:
+            self.bot.log(f"Alerte d'attaque : {note}.", event=True)
+        return note
