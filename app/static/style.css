@@ -117,6 +117,7 @@ table.errants tr.errant-row { cursor: pointer; }
 table.errants button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--accent); font: inherit; text-align: left; cursor: pointer; }
 table.errants tr.errant-row:hover td { background: rgba(255, 255, 255, 0.04); }
 table.errants td.errant-places { white-space: normal; background: rgba(255, 255, 255, 0.03); color: var(--muted); }
+table.errants button.copy-coords { margin-left: 8px; padding: 2px 8px; font-size: 12px; text-transform: none; letter-spacing: 0; }
 table.errants td.errant-places ul { margin: 0; padding-left: 18px; }
 /* Constructions : tableau bâtiments × planètes affiché en entier (ni hauteur maximale ; défilement horizontal seulement si l'écran est trop étroit) */
 .cons-wrap { border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }

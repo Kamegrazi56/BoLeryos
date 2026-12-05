@@ -15,6 +15,33 @@
   const say = (text, kind) => { $("err-msg").textContent = text; $("err-msg").className = "msg " + (kind || ""); };
   const errorText = (body) => (Array.isArray(body.detail) ? body.detail.join(" · ") : body.detail || "Refusé.");
 
+  // Copie dans le presse-papiers ; repli par une zone de texte cachée quand le navigateur refuse l'API (page servie en http hors localhost).
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* API refusée : repli ci-dessous */ }
+    const area = el("textarea", { value: text });
+    area.style.cssText = "position:fixed;opacity:0;top:0;left:0";
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    area.remove();
+    return ok;
+  }
+
+  // Petit bouton « Copier » : copie l'adresse de la planète sans toucher à la ligne (pas de dépliage au clic).
+  function copyButton(address) {
+    const btn = el("button", { type: "button", className: "secondary small copy-coords", textContent: "Copier" });
+    btn.title = `Copier ${address}`;
+    btn.setAttribute("aria-label", `Copier les coordonnées ${address}`);
+    btn.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      const ok = await copyText(address);
+      btn.textContent = ok ? "Copié ✓" : "Échec";
+      setTimeout(() => { btn.textContent = "Copier"; }, 1500);
+    });
+    return btn;
+  }
+
   function statusLine(s) {
     const counts = `${s.errants} Errant(s), ${s.planets} planète(s), ${s.points_read} fiche(s) de points lue(s)${s.errors ? `, ${s.errors} erreur(s)` : ""}`;
     if (s.running) return `Scan en cours — ${s.message}${s.sector ? ` : secteur ${s.sector}, sous-zone ${s.zone_done}/${s.zone_total}` : ""} — ${counts}.`;
@@ -38,7 +65,7 @@
       el("td", { className: "num", textContent: number(e.points) }), el("td", { className: "num", textContent: String(e.planets.length) }));
     row.addEventListener("click", () => { if (open.has(e.name)) open.delete(e.name); else open.add(e.name); shown = ""; renderTable(); });
     if (!isOpen) return [row];
-    const places = el("ul", {}, ...e.planets.map((p) => el("li", { textContent: `${p.planet} — ${p.address}` })));
+    const places = el("ul", {}, ...e.planets.map((p) => el("li", {}, el("span", { textContent: `${p.planet} — ${p.address} ` }), copyButton(p.address))));
     return [row, el("tr", {}, el("td", { colSpan: 5, className: "errant-places" }, places))];
   }
 
@@ -47,7 +74,7 @@
     const rows = entries.map((e) => el("tr", {},
       el("td", { className: "num", textContent: String(e.rank) }), el("td", { textContent: e.name }),
       el("td", { textContent: data.factions[e.faction] || "inconnue" }), el("td", { className: "num", textContent: number(e.points) }),
-      el("td", { textContent: `${e.planet} — ${e.address}` }),
+      el("td", {}, el("span", { textContent: `${e.planet} — ${e.address} ` }), copyButton(e.address)),
       el("td", { className: "num", textContent: e.distance === undefined ? "?" : number(Math.round(e.distance)) })));
     return el("table", { className: "inv errants" }, el("thead", {}, head), el("tbody", {}, ...rows));
   }
