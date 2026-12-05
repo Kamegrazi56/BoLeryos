@@ -28,16 +28,25 @@
     return ok;
   }
 
+  // Dernière adresse copiée : son bouton garde « Copié ✓ » jusqu'à ce qu'une autre adresse soit copiée (même après un redessin du tableau).
+  let copiedAddress = "";
+  const copyLabel = (address) => (address === copiedAddress ? "Copié ✓" : "Copier");
+
   // Petit bouton « Copier » : copie l'adresse de la planète sans toucher à la ligne (pas de dépliage au clic).
   function copyButton(address) {
-    const btn = el("button", { type: "button", className: "secondary small copy-coords", textContent: "Copier" });
+    const btn = el("button", { type: "button", className: "secondary small copy-coords", textContent: copyLabel(address) });
+    btn.dataset.address = address;
     btn.title = `Copier ${address}`;
     btn.setAttribute("aria-label", `Copier les coordonnées ${address}`);
     btn.addEventListener("click", async (event) => {
       event.stopPropagation();
-      const ok = await copyText(address);
-      btn.textContent = ok ? "Copié ✓" : "Échec";
-      setTimeout(() => { btn.textContent = "Copier"; }, 1500);
+      if (!(await copyText(address))) {
+        btn.textContent = "Échec";
+        setTimeout(() => { btn.textContent = copyLabel(address); }, 1500);
+        return;
+      }
+      copiedAddress = address;
+      document.querySelectorAll("button.copy-coords").forEach((b) => { b.textContent = copyLabel(b.dataset.address); });
     });
     return btn;
   }

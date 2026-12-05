@@ -846,6 +846,14 @@ def test_errants_panel_saves_the_time_and_shows_the_ranking_with_positions(ui):
     page.locator(".errant-places li").nth(1).locator("button.copy-coords").click()  # copie l'adresse de la ligne, sans replier l'Errant
     page.wait_for_function("document.querySelector('.errant-places li:nth-child(2) button').textContent.startsWith('Copié')")
     assert page.evaluate("navigator.clipboard.readText()") == "M69 34 68" and page.locator(".errant-places").count() == 1
+    page.wait_for_timeout(2000)  # « Copié ✓ » reste affiché tant qu'une autre adresse n'est pas copiée
+    assert page.locator(".errant-places li button").all_text_contents() == ["Copier", "Copié ✓"]
+    page.locator(".errant-places li").nth(0).locator("button.copy-coords").click()
+    page.wait_for_function("document.querySelector('.errant-places li:nth-child(1) button').textContent.startsWith('Copié')")
+    assert page.locator(".errant-places li button").all_text_contents() == ["Copié ✓", "Copier"]  # l'ancien bouton redevient « Copier »
+    rows.nth(0).click()
+    rows.nth(0).click()  # replier puis déplier redessine la liste : le dernier copié garde son état
+    assert page.locator(".errant-places li button").all_text_contents() == ["Copié ✓", "Copier"]
     rows.nth(0).click()
     assert page.locator(".errant-places").count() == 0
     assert "2 Errant(s), 3 planète(s)" in page.text_content("#err-summary")
@@ -888,6 +896,8 @@ def test_errants_panel_switches_between_the_ranking_and_the_groups_by_planet(ui)
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     blocks.nth(1).locator("tbody tr").nth(0).locator("button.copy-coords").click()
     page.wait_for_function("document.querySelector('#err-groups details:nth-child(2) button.copy-coords').textContent.startsWith('Copié')")
+    page.wait_for_timeout(2000)
+    assert blocks.nth(1).locator("button.copy-coords").first.text_content() == "Copié ✓"  # reste tant qu'une autre adresse n'est pas copiée
     assert page.evaluate("navigator.clipboard.readText()") == "A05 10 20"
     page.reload()
     page.wait_for_selector("#err-groups details")  # le choix d'affichage est gardé
