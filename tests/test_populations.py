@@ -170,6 +170,7 @@ def test_a_once_line_on_several_planets_is_dropped_when_done_on_each_of_them(tmp
 # ------------------------------------------------------------------------------ API
 @pytest.fixture
 def api(settings, tmp_path):
+    (tmp_path / "preferences.json").write_text("{}", encoding="utf8")  # un ancien /data : le gestionnaire en reprend l'instance « principale »
     with TestClient(create_app(replace(settings, data_dir=str(tmp_path)))) as c:
         yield c
 

@@ -129,6 +129,7 @@ def test_a_file_in_the_old_format_is_converted(tmp_path):
 
 @pytest.fixture
 def api(settings, tmp_path):
+    (tmp_path / "preferences.json").write_text("{}", encoding="utf8")  # un ancien /data : le gestionnaire en reprend l'instance « principale »
     with TestClient(create_app(replace(settings, data_dir=str(tmp_path)))) as c:
         yield c
 

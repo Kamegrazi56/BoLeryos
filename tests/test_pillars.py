@@ -105,6 +105,7 @@ def test_changes_status_and_history_survive_a_restart(tmp_path):
 # ------------------------------------------------------------------------------ API
 @pytest.fixture
 def api(settings, tmp_path):
+    (tmp_path / "preferences.json").write_text("{}", encoding="utf8")  # un ancien /data : le gestionnaire en reprend l'instance « principale »
     with TestClient(create_app(replace(settings, data_dir=str(tmp_path)))) as c:
         yield c
 

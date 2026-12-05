@@ -102,8 +102,8 @@ def test_an_exploration_needs_one_place_per_copy(game_client, game):
     planets = [{"name": CONCORDE, "copies": 3}, {"name": EGIDE, "copies": 2}]
     assert game_client.put("/api/explorations", json={**EXPLO, "planets": planets}).status_code == 200
     game_client.portal.call(_bot(game_client).explorer.run_pass)
-    # Concorde (3 copies) n'a pas assez de places : sautée ; Egide (2 copies) part
-    assert [(a["planet"], a["copies"]) for a in _launched(game, "exploration")] == [(EGIDE, 2)]
+    # GRAZI-144 : Concorde (3 copies demandées) lance ce que les places permettent (2) au lieu d'être sautée ; plus de place pour Egide
+    assert [(a["planet"], a["copies"]) for a in _launched(game, "exploration")] == [(CONCORDE, 2)]
 
 
 def test_hacking_and_mining_wait_for_a_free_place(game_client, game):

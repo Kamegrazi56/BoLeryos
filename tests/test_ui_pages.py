@@ -105,7 +105,7 @@ def test_the_removed_features_have_no_settings_and_no_routes(ui):
     page, _, _ = ui
     page.goto(page.base + "/reglages")
     tabs = [t.strip().lower() for t in page.locator("[role=tab]").all_inner_texts()]
-    assert tabs == ["compte et univers", "fonctionnalités", "planning", "discord", "constructions", "recherches", "population", "assemblages", "composants", "places de mission", "exploration", "fouilles", "piratage", "forages", "piliers", "flottes", "ruines (événement)", "espionnage", "jetons d'alliance"]
+    assert tabs == ["compte et univers", "fonctionnalités", "planning", "discord", "constructions", "recherches", "population", "assemblages", "composants", "places de mission", "exploration", "fouilles", "piratage", "forages", "piliers", "flottes", "ruines (événement)", "espionnage", "errants", "jetons d'alliance"]
     for tab in tabs:  # aucune section supprimée ne réapparaît, quel que soit l'onglet
         page.click(f'[role=tab]:has-text("{tab}")', strict=False)
         # titres seulement : « Expéditions simultanées » (Exploration) est un réglage, pas l'ancienne section Expéditions
@@ -629,7 +629,7 @@ def test_each_feature_page_has_its_switch_and_the_menu_shows_its_state(ui):
     assert card.get_by_label("Minuteur maximum, heures, de Dons de jetons d'alliance").input_value() == "4"
     assert card.get_by_label("Minuteur maximum, minutes, de Dons de jetons d'alliance").input_value() == "30"
     page.click("#tab-features")
-    assert page.locator("[data-feature=alliance_tokens] input[type=checkbox]").is_checked()  # même réglage dans la liste
+    assert page.locator("[data-feature=alliance_tokens]").get_by_label("Activer Dons de jetons d'alliance", exact=True).is_checked()  # même réglage dans la liste
     assert page.locator("[data-feature=test]").count() == 0  # « Test » est masquée
     assert errors == []
 

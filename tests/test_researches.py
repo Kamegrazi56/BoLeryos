@@ -98,6 +98,7 @@ def test_a_corrupt_file_gives_an_empty_list(tmp_path):
 # ------------------------------------------------------------------------------ API
 @pytest.fixture
 def api(settings, tmp_path):
+    (tmp_path / "preferences.json").write_text("{}", encoding="utf8")  # un ancien /data : le gestionnaire en reprend l'instance « principale »
     with TestClient(create_app(replace(settings, data_dir=str(tmp_path)))) as c:
         yield c
 

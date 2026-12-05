@@ -437,6 +437,7 @@ def _test(client):
 
 @pytest.fixture
 def api(settings, tmp_path):
+    (tmp_path / "preferences.json").write_text("{}", encoding="utf8")  # un ancien /data : le gestionnaire en reprend l'instance « principale »
     with TestClient(create_app(replace(settings, data_dir=str(tmp_path)))) as c:
         yield c
 
@@ -444,7 +445,7 @@ def api(settings, tmp_path):
 def test_features_api_lists_the_test_feature_with_no_timer_and_bot_off(api):
     data = api.get("/api/features").json()
     assert data["bot_on"] is False
-    assert [f["id"] for f in data["features"]] == ["constructions", "researches", "populations", "ships", "components", "explorations", "excavations", "hackings", "minings", "alliance_tokens", "pillars", "fleets", "test"]
+    assert [f["id"] for f in data["features"]] == ["constructions", "researches", "populations", "ships", "components", "explorations", "excavations", "hackings", "minings", "alliance_tokens", "pillars", "fleets", "ruins", "test"]
     assert all(f["enabled"] is False and f["min_minutes"] is None for f in data["features"])
 
 
@@ -465,6 +466,7 @@ def test_api_origin_check_on_every_write(api):
 
 
 def test_the_settings_are_kept_after_a_restart_and_the_bot_is_off_without_autostart(settings, tmp_path):
+    (tmp_path / "preferences.json").write_text("{}", encoding="utf8")  # un ancien /data : le gestionnaire en reprend l'instance « principale »
     cfg = replace(settings, data_dir=str(tmp_path))
     with TestClient(create_app(cfg)) as c:
         assert c.put("/api/features/test", json={"enabled": True, "min_minutes": 0.5, "max_minutes": 1}).status_code == 200
