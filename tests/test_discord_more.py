@@ -1,5 +1,5 @@
 """Commandes Discord ajoutées (GRAZI-57) : /prochain /flottes /planetes /pause /connexion /scan /fonction statut|lancer,
-et bilan de fin de journée envoyé en message privé."""
+et message privé envoyé aux propriétaires."""
 
 import asyncio
 import time
@@ -9,7 +9,6 @@ import pytest
 
 from app import discord_scan
 from app.bot import BotSession
-from app.day_report import DayReport
 from app.discord_commands import COMMAND_DEFINITIONS, CommandRunner
 from app.discord_gateway import DiscordClient, DiscordService, parse_command
 from app.pause import BotPause
@@ -283,92 +282,32 @@ def test_every_reading_is_wired_to_a_real_method_and_known_features(settings, tm
         assert "pas dans une partie" in str(result.get("error")), reading.label
 
 
-# ------------------------------------------------------------------ bilan de fin de journée
-def test_day_report_counts_passes_per_feature_and_starts_over_each_day():
-    day = ["2026-11-27"]
-    report = DayReport(lambda: day[0])
-    assert not report.has_activity()
-    report.record("Fouilles", True, "2 Fouilles lancées")
-    report.record("Fouilles", False, "erreur technique (X)")
-    report.record("Missions du jour", True, "3 récompense(s) récupérée(s)")
-    text = report.text()
-    assert "Bilan du 27/11/2026" in text
-    assert "• Fouilles : 1 passage(s), 1 en échec — dernier : erreur technique (X)" in text and "• Missions du jour : 1 passage(s)" in text
-    day[0] = "2026-11-28"
-    assert not report.has_activity()
-
-
-def test_every_scheduler_pass_is_recorded_in_the_day_report(settings, tmp_path):
+# ------------------------------------------------------------------ plus de bilan de fin de journée
+def test_the_end_of_the_last_slot_sends_no_report(settings, tmp_path, monkeypatch):
+    """Le compte rendu journalier est supprimé : fermer le jeu après la dernière plage n'envoie rien par Discord."""
     bot = _manager(settings, tmp_path).resolve()
-    bot.scheduler.update("test", TIMER)
-    feature = next(f for f in FEATURES if f.id == "test")
-    asyncio.run(bot.scheduler._run(feature))
-    assert "• Test (ne fait rien) : 1 passage(s)" in bot.day_report.text()
-
-
-def test_the_report_is_sent_once_logged_and_cleared(settings, tmp_path):
-    bot = _manager(settings, tmp_path).resolve()
+    assert not hasattr(bot, "day_report") and not hasattr(bot, "on_day_end")
     sent = []
 
     async def sink(text):
         sent.append(text)
         return True
 
-    asyncio.run(bot._send_day_report())  # aucun canal : rien à faire
-    bot.on_day_end = sink
-    asyncio.run(bot._send_day_report())  # canal, mais aucune activité : pas de message vide
-    assert sent == []
-    bot.day_report.record("Fouilles", True, "ok")
-    asyncio.run(bot._send_day_report())
-    asyncio.run(bot._send_day_report())
-    assert len(sent) == 1 and "Fouilles" in sent[0]
-    assert any("Bilan de fin de journée envoyé" in e["msg"] for e in bot.events(10))
-
-
-@pytest.mark.parametrize("outcome, expected", [(False, "non envoyé"), (RuntimeError("x"), "envoi impossible"), (None, "")])
-def test_a_failed_or_refused_report_is_logged_without_breaking_anything(settings, tmp_path, outcome, expected):
-    bot = _manager(settings, tmp_path).resolve()
-
-    async def sink(text):
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-    bot.on_day_end = sink
-    bot.day_report.record("Fouilles", True, "ok")
-    asyncio.run(bot._send_day_report())
-    messages = " ".join(e["msg"] for e in bot.events(10))
-    assert (expected in messages) if expected else "Bilan" not in messages
-    assert not bot.day_report.has_activity()
-
-
-def test_the_end_of_the_last_slot_sends_the_report_after_closing_the_game(settings, tmp_path, monkeypatch):
-    bot = _manager(settings, tmp_path).resolve()
-    sent = []
-
-    async def sink(text):
-        sent.append(text)
-        return True
-
-    bot.on_day_end = sink
-    bot.day_report.record("Fouilles", True, "ok")
-    monkeypatch.setattr(bot, "_last_slot_of_day", lambda: False)
-    asyncio.run(bot.pause_session("hors planning"))
-    assert sent == []  # une plage suivante existe aujourd'hui : pas encore la fin de journée
+    bot.on_alert = sink
     monkeypatch.setattr(bot, "_last_slot_of_day", lambda: True)
     asyncio.run(bot.pause_session("hors planning"))
-    assert len(sent) == 1 and "Fouilles" in sent[0]
+    assert sent == []
 
 
 # ------------------------------------------------------------------ Discord : message privé et commande de bout en bout
-def test_owners_receive_the_report_as_a_private_message(settings, tmp_path, fake_discord):
+def test_owners_receive_an_instance_message_as_a_private_message(settings, tmp_path, fake_discord):
     async def steps(manager, client):
-        manager.report_sink = client.notify_owners
+        manager.message_sink = client.notify_owners
         info = manager.summary()["instances"][0]
-        assert await manager._send_day_report(info["id"], "Bilan du jour") is True
+        assert await manager._send_private_message(info["id"], "Alerte test") is True
 
     _drive(settings, tmp_path, fake_discord, steps)
-    assert fake_discord.dms == [{"to": OWNER_ID, "content": "**Asterion**\nBilan du jour"}]
+    assert fake_discord.dms == [{"to": OWNER_ID, "content": "**Asterion**\nAlerte test"}]
 
 
 def test_a_refused_private_message_is_reported_as_not_sent(settings, tmp_path, fake_discord):
@@ -386,7 +325,7 @@ def test_without_a_connection_there_is_nothing_to_send(settings, tmp_path):
     service = DiscordService(store, CommandRunner(manager, lambda: True))
     assert asyncio.run(service.notify("texte")) is None  # pilotage coupé : le bot n'en parle pas
     assert asyncio.run(DiscordClient(store, CommandRunner(manager, lambda: True)).notify_owners("texte")) is False
-    assert asyncio.run(manager._send_day_report(manager.default_id, "texte")) is None
+    assert asyncio.run(manager._send_private_message(manager.default_id, "texte")) is None
 
 
 def test_a_new_command_answers_through_discord(settings, tmp_path, fake_discord):

@@ -32,7 +32,7 @@ def build_discord(data_dir: str | None, manager: InstanceManager) -> tuple[Disco
     store = DiscordStore(data_dir)
     runner = CommandRunner(manager, lambda: store.get()["confirm"])
     service = DiscordService(store, runner)
-    manager.report_sink = service.notify  # le bilan de fin de journée part par message privé
+    manager.message_sink = service.notify  # les alertes partent par message privé
     return store, service
 
 

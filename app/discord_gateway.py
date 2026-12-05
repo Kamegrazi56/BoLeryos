@@ -380,7 +380,7 @@ class DiscordClient:
 
     # ------------------------------------------------------------------ messages envoyés sans qu'on les ait demandés
     async def notify_owners(self, text: str) -> bool:
-        """Message privé à chaque propriétaire (bilan de fin de journée). True si au moins un l'a reçu.
+        """Message privé à chaque propriétaire (alerte d'attaque). True si au moins un l'a reçu.
         Faux si le client n'est pas connecté ou si Discord refuse (messages privés fermés)."""
         if self.state != "connected" or self._http is None or not self._owners:
             return False
