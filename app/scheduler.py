@@ -27,6 +27,9 @@ from .pause import BotPause
 TICK_SECONDS = 1.0  # fréquence à laquelle l'ordonnanceur regarde si une fonctionnalité est due
 SELF_TIMED_MIN_SECONDS = 60.0  # relance automatique : jamais deux passages à moins d'une minute
 SELF_TIMED_FALLBACK_SECONDS = 30 * 60.0  # relance automatique : vérification de secours (Fouille lancée à la main…)
+HYBRID_MIN_SECONDS = 10.0  # minuteur du jeu : jamais de passage à moins de 10 s de l'heure annoncée
+HYBRID_JITTER_SECONDS = (15.0, 45.0)  # petit délai au hasard après l'heure annoncée (un humain n'agit pas à la seconde près)
+HYBRID_SAFETY_SECONDS = 2 * 3600.0  # vérification de secours : même quand toutes les heures sont connues, un passage toutes les 2 h au plus tard
 RECOVERY_WAIT_SECONDS = 2 * 60.0  # écran « Récupération interrompue » : attente avant de retenter le passage
 RECOVERY_ATTEMPTS = 3  # au bout de 3 passages tombés sur cet écran, on passe à la fonctionnalité suivante
 
@@ -239,7 +242,12 @@ class Scheduler:
         if report is not None:
             report.record(feature.label, ok, result)  # bilan de fin de journée
         # Le minuteur repart de la FIN du passage (laisse des créneaux aux fonctionnalités moins prioritaires).
-        delay = self._self_timed_delay(feature) if feature.self_timed else self._draw_delay(feature.id)
+        if feature.self_timed:
+            delay = self._self_timed_delay(feature)
+        elif feature.next_due is not None:
+            delay = self._hybrid_delay(feature)
+        else:
+            delay = self._draw_delay(feature.id)
         rt.next_at = self._clock() + delay if self.store.get(feature.id)["enabled"] else None
 
     def _self_timed_delay(self, feature: Feature) -> float:
@@ -255,6 +263,21 @@ class Scheduler:
             return fallback or SELF_TIMED_FALLBACK_SECONDS
         wait = max(due - time.time(), SELF_TIMED_MIN_SECONDS)
         return min(wait, fallback) if fallback else wait
+
+    def _hybrid_delay(self, feature: Feature) -> float:
+        """Minuteur du jeu avec contrôle du joueur : prochain passage à l'heure annoncée par la fonctionnalité (plus un petit délai
+        au hasard). Si elle attend quelque chose d'inconnu (`needs_loop`, ex. des ressources) ou ne connaît aucune heure, le
+        minuteur du joueur (minimum / maximum) s'applique ; l'heure annoncée passe devant si elle tombe avant."""
+        loop = self._draw_delay(feature.id)
+        try:
+            due = feature.next_due(self.bot) if feature.next_due else None
+            waits = True if feature.needs_loop is None else bool(feature.needs_loop(self.bot))
+        except Exception:  # noqa: BLE001 - heure illisible : minuteur du joueur
+            return loop
+        if due is None:
+            return loop
+        until = max(due - time.time(), HYBRID_MIN_SECONDS) + self._rng.uniform(*HYBRID_JITTER_SECONDS)
+        return min(until, loop) if waits else min(until, HYBRID_SAFETY_SECONDS)
 
     def _recheck_seconds(self, feature: Feature) -> float:
         """Vérification de secours choisie par le joueur, en secondes ; 0 : désactivée. Réglage illisible : 30 minutes."""
@@ -346,6 +369,7 @@ class Scheduler:
                 "description": f.description,
                 "timer_label": f.timer_label,
                 "self_timed": f.self_timed,
+                "game_timed": not f.self_timed and f.next_due is not None,  # repasse à l'heure du jeu ; le minuteur sert de contrôle
                 **entry,
                 "running": rt.running,
                 "next_in_s": None if rt.next_at is None else max(0.0, rt.next_at - now),

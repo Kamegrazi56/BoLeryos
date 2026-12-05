@@ -9,6 +9,7 @@ Le serveur garde l'état (planète active, stocks, niveaux) pour que les recharg
 """
 
 import copy
+import re
 import time
 
 from fastapi import FastAPI, HTTPException, Request
@@ -242,6 +243,19 @@ function techCard(p, it, busy) {
     + `${costs}<div><span>Temps de recherche</span><span>${it.duration}</span></div>`
     + `<button class="act" data-name="${it.name}" data-kind="tech" ${ok ? '' : 'disabled'}>${ok ? 'Rechercher' : 'Ressources insuffisantes'}</button></div>`;
 }
+const two2 = (n) => String(n).padStart(2, '0');
+const clockText = (d) => `${two2(d.getHours())}:${two2(d.getMinutes())}:${two2(d.getSeconds())}`;
+// Vrai jeu (03/12) : bloc « Construction · nom · Niv. N · durée · (heure de fin) » puis « FILE D'ATTENTE » + « (heure de fin) » ;
+// l'heure est celle de l'horloge d'en-tête (même fuseau). Absent quand rien n'est en cours.
+function queueBanner(kind, p) {
+  const end = kind === 'tech' ? state.research_end : p.queue_end;
+  const item = kind === 'tech' ? state.tech.find((t) => t.pending) : p.buildings.find((b) => b.pending);
+  if (!end || !item || end * 1000 <= Date.now()) return '';
+  const at = `(${clockText(new Date(end * 1000))})`;
+  const left = Math.max(1, Math.round(end - Date.now() / 1000));
+  const dur = left >= 3600 ? `${Math.floor(left / 3600)}h ${Math.floor(left % 3600 / 60)}m` : `${Math.floor(left / 60)}m ${left % 60}s`;
+  return `<div class="queue"><span>${kind === 'tech' ? 'Recherche' : 'Construction'}</span><span>${item.name}</span><span>Niv. ${item.level + 1}</span><span>${dur}</span><span>${at}</span><div>FILE D’ATTENTE</div><span>${at}</span></div>`;
+}
 function card(p, it, kind, busy) {
   const ok = afford(p, it, busy);
   // hide_upgrade : planète sans aucun bouton « Améliorer » (vrai jeu, ex. construction en cours)
@@ -334,6 +348,17 @@ function galaxyMain() {
 // Opérations › Exploration : cible, modèles, unités, copies, durée, lancement (structure du vrai jeu).
 const METHOD = () => (ui.way === 'Flotte' ? 'FLEET' : 'PILLARS');
 const fmtTarget = (v) => { const c = v.replace(/\\s+/g, '').toUpperCase(); return /^[A-Z]\\d{6}$/.test(c) ? `${c.slice(0, 3)} ${c.slice(3, 5)} ${c.slice(5)}` : v; };
+// « Missions en cours » de l'exploration : une carte par exploration active (structure supposée, calquée sur Piratage).
+function expCards() {
+  const now = Date.now() / 1000;
+  return (state.exp.missions || []).filter((m) => !state.exp.hide_missions).map((m) => {
+    const left = Math.max(0, Math.round(m.end - now)), d = new Date(m.end * 1000);
+    return `<div class="mcard"><div><span>Exploration</span><span>${m.units} U</span></div>`
+      + `<div><span>Arrivée : ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}</span><span>${two(Math.floor(left / 3600))}:${two(Math.floor(left % 3600 / 60))}:${two(left % 60)}</span></div>`
+      + `<div><span>Origine</span><span>${m.origin}</span><span>${m.origin_coords}</span><span>KameGrazi</span></div>`
+      + `<div><span>Destination</span><span>Brèche</span><span>${m.target}</span></div></div>`;
+  }).join('');
+}
 function expForm(p) {
   const ex = state.exp, units = p.units[METHOD()], f = ui.form;
   const free = ex.active_max - ex.active;
@@ -354,7 +379,8 @@ function expForm(p) {
     + `<div><h3>Force d’exploration (${ui.way})</h3><button type="button" id="models-btn">Modèles</button>${rows}</div>`
     + `<select aria-label="Copies" id="copies">${opts(Math.max(1, free), f.copies, '')}</select><select aria-label="Durée nominale" id="duration">${opts(6, f.duration, ' h')}</select>`
     + `<button type="button">Mobilisation générale</button><button type="button" id="launch" ${ok ? '' : 'disabled'}>${ok ? (copies > 1 ? `Lancer ${copies} explorations` : 'Lancer l’exploration') : 'Aucune unité sélectionnée.'}</button>`
-    + `<button type="button" id="recall" aria-label="Préparer le retour de la flotte">r</button>` + dialog;
+    + `<button type="button" id="recall" aria-label="Préparer le retour de la flotte">r</button>` + dialog
+    + `<section><h3>Missions en cours</h3>${expCards() || '<p>Aucune mission disponible</p>'}</section>`;
 }
 // Opérations › Fouille : cible, héros, équipe (1 à 5 000), durée en boutons, compteurs, « Missions en cours » (vrai jeu, 07/11).
 const two = (n) => String(n).padStart(2, '0');
@@ -627,7 +653,8 @@ function render() {
   const planets = state.planets.map((pl, i) => `<${rowTag} class="pl" data-i="${i}"><span>${pl.name}</span><span>${pl.coords}</span>`
     + `<span>${md(pl.stocks.Fer)}</span><span>${md(pl.stocks.Cristal)}</span><span>${md(pl.stocks['Éther'])}</span></${rowTag}>`).join('');
   document.getElementById('root').innerHTML =
-    '<div class="launcher"><button id="open-planets"><span class="sr-only">Planètes / Favoris / Piliers</span></button><button hidden><span class="sr-only">Planètes</span></button><button id="open-sensors"><span class="sr-only">Capteurs</span><span class="game-utility-badge game-utility-badge--fleet">' + state.movements.length + '</span></button>'
+    `<div class="gamehdr"><button type="button"><span class="gclock">${clockText(new Date())}</span></button></div>`
+    + '<div class="launcher"><button id="open-planets"><span class="sr-only">Planètes / Favoris / Piliers</span></button><button hidden><span class="sr-only">Planètes</span></button><button id="open-sensors"><span class="sr-only">Capteurs</span><span class="game-utility-badge game-utility-badge--fleet">' + state.movements.length + '</span></button>'
     + '<button><span class="sr-only">Chat</span></button><button><span class="sr-only">Favoris</span></button></div>'
     + `<div class="planet"><span>${p.name}</span><span>${p.coords}</span></div>`
     + `<button type="button" id="planet-btn" aria-label="Sélectionner la planète active"><span>${p.name}</span><span>${p.coords}</span></button>`
@@ -635,7 +662,7 @@ function render() {
     + `<div class="res"><div aria-label="FER : ${big(p.stocks.Fer)}"><span>${big(p.stocks.Fer)}</span><span>FER</span></div><div aria-label="CRISTAL : ${big(p.stocks.Cristal)}"><span>${big(p.stocks.Cristal)}</span><span>CRISTAL</span></div>`
     + `<div aria-label="ÉTHER : ${big(p.stocks['Éther'])}"><span>${big(p.stocks['Éther'])}</span><span>ÉTHER</span></div><div><span>${int(p.energy)}</span><span>ÉNERGIE</span></div>`
     + '<div><span>4 808</span><span>ASTRIUM</span></div><div><span>492</span><span>ÉCHOS</span></div></div>'
-    + (isProd ? `<main${s === 'galaxy' && state.ruins_on ? ' aria-label="Carte continue de la galaxie"' : ''}>${s === 'operations' ? opsMain() : s === 'galaxy' ? galaxyMain() : s === 'alliance' ? allianceMain() : s === 'missions' ? missionsMain() : s === 'empire' ? empireMain() : prodMain(p, s)}</main>` : `<main><h2>${title}</h2>${(s === 'buildings' || s === 'facilities') ? '<div>' + [['buildings', 'Industrie'], ['facilities', 'Infrastructures']].map(([k, n]) => `<button type="button" role="tab" class="tabnav" aria-selected="${k === s}" data-s="${k}">${n}</button>`).join('') + '</div>' : ''}${s === 'tech' ? '<div>' + ['Civil', 'Militaire'].map((n) => `<button type="button" role="tab" class="techtab" aria-selected="${n === ui.techTab}" data-t="${n}">${n}</button>`).join('') + '</div>' : ''}<div class="grid">${cards}</div></main>`)
+    + (isProd ? `<main${s === 'galaxy' && state.ruins_on ? ' aria-label="Carte continue de la galaxie"' : ''}>${s === 'operations' ? opsMain() : s === 'galaxy' ? galaxyMain() : s === 'alliance' ? allianceMain() : s === 'missions' ? missionsMain() : s === 'empire' ? empireMain() : prodMain(p, s)}</main>` : `<main><h2>${title}</h2>${(s === 'buildings' || s === 'facilities') ? '<div>' + [['buildings', 'Industrie'], ['facilities', 'Infrastructures']].map(([k, n]) => `<button type="button" role="tab" class="tabnav" aria-selected="${k === s}" data-s="${k}">${n}</button>`).join('') + '</div>' : ''}${s === 'tech' ? '<div>' + ['Civil', 'Militaire'].map((n) => `<button type="button" role="tab" class="techtab" aria-selected="${n === ui.techTab}" data-t="${n}">${n}</button>`).join('') + '</div>' : ''}${(s === 'buildings' || s === 'facilities') ? queueBanner('build', p) : s === 'tech' ? queueBanner('tech', p) : ''}<div class="grid">${cards}</div></main>`)
     + '<nav><button class="nav" data-s="facilities"><span class="sr-only">Installations</span></button><button class="nav" data-s="tech"><span class="sr-only">Laboratoire</span></button>'
     + '<button class="nav" data-s="staff"><span class="sr-only">Population</span></button><button class="nav" data-s="shipyard"><span class="sr-only">Chantier spatial</span></button>'
     + '<button class="nav" data-s="specialized"><span class="sr-only">Appareils spécialisés</span></button><button class="nav" data-s="defense"><span class="sr-only">Défenses</span></button><button class="nav" data-s="operations"><span class="sr-only">Opérations</span></button><button class="nav" data-s="galaxy"><span class="sr-only">Galaxie</span></button>'
@@ -1026,6 +1053,12 @@ load();
 </script></body></html>"""
 
 
+def _seconds(text: str) -> float:
+    """« 10 h 43 min » → 38580 ; « 4 j 18 h » ; « 15h 36m » ; « 5.00s » (durées des cartes du faux jeu)."""
+    units = {"j": 86400, "h": 3600, "min": 60, "m": 60, "s": 1}
+    return float(sum(float(n) * units[u] for n, u in re.findall(r"(\d+(?:\.\d+)?)\s*(j|h|min|m|s)", text or ""))) or 3600.0
+
+
 def create_mock_game() -> FastAPI:
     app = FastAPI()
     app.state.game = initial_state()
@@ -1131,10 +1164,13 @@ def create_mock_game() -> FastAPI:
             for k, v in item["costs"].items():
                 planet["stocks"][k] -= v
         item["pending"] = True  # le niveau n'augmente qu'à la fin de la construction (voir _complete)
+        end = time.time() + (g.get("queue_seconds") or _seconds(item["duration"]))  # fin de la file, affichée dans la bannière
         if research:
             g["research_busy"] = True
+            g["research_end"] = end
         else:
             planet["busy"] = True
+            planet["queue_end"] = end
         g["actions"].append({"kind": "research" if research else "building", "planet": planet["name"], "name": item["name"], "level_after": item["level"] + 1})
         if g["popup_after_click"]:
             g["popup"] = True
@@ -1218,9 +1254,17 @@ def create_mock_game() -> FastAPI:
         body = await request.json()
         g = app.state.game
         exp = g["exp"]
-        for key in ("daily", "daily_max", "active", "active_max", "no_effect", "models"):
+        for key in ("daily", "daily_max", "active", "active_max", "no_effect", "models", "seconds", "hide_missions"):
             if key in body:
                 exp[key] = body[key]
+        if "shift_missions" in body:  # explorations en retard : leur fin affichée recule
+            for m in exp.get("missions", []):
+                m["end"] += body["shift_missions"]
+        if "return_missions" in body:  # explorations rentrées : retire les cartes dont la fin est passée et libère les places
+            now = time.time()
+            done = [m for m in exp.get("missions", []) if m["end"] <= now]
+            exp["missions"] = [m for m in exp.get("missions", []) if m["end"] > now]
+            exp["active"] = max(0, exp["active"] - len(done))
         if "map_api" in body:
             g["map"]["api"] = body["map_api"]
         for key in ("page_size", "list_dead"):  # pagination de la carte : objets par réponse ; liste qui ne répond plus
@@ -1328,6 +1372,9 @@ def create_mock_game() -> FastAPI:
             return {"ok": True}  # clic sans effet visible : le compteur ne bouge pas
         exp["daily"] += copies
         exp["active"] += copies
+        for _ in range(copies):  # une carte « Missions en cours » par exploration ; fin = durée choisie (ou `seconds` imposé par le test)
+            exp.setdefault("missions", []).append({"origin": planet["name"], "origin_coords": planet["coords"], "target": body["target"],
+                                                   "units": sum(units.values()), "end": time.time() + (exp.get("seconds") or int(body["duration"]) * 3600)})
         for n, q in units.items():
             avail[n] -= q * copies
         g["actions"].append({"kind": "exploration", "planet": planet["name"], "method": body["method"], "target": body["target"],
@@ -1555,7 +1602,7 @@ def create_mock_game() -> FastAPI:
         app.state.game = initial_state()
         patch = await request.json() if (await request.body()) else {}
         g = app.state.game
-        for key in ("close_on_select", "no_debit", "popup_after_click", "require_auth", "slow_build", "slow_tabs", "long_warning", "wipe_target", "empire_reversed", "planet_rows", "cost_labels", "route_names"):
+        for key in ("close_on_select", "no_debit", "popup_after_click", "require_auth", "slow_build", "slow_tabs", "long_warning", "wipe_target", "empire_reversed", "planet_rows", "cost_labels", "route_names", "queue_seconds"):
             if key in patch:
                 g[key] = patch[key]
         for index, levels in (patch.get("levels") or {}).items():  # niveaux de bâtiments imposés : {index de planète: {nom: niveau}}
@@ -1593,11 +1640,13 @@ def create_mock_game() -> FastAPI:
     async def complete():
         g = app.state.game
         g["research_busy"] = False
+        g["research_end"] = None
         for tech in g["tech"]:
             if tech.pop("pending", False):
                 tech["level"] += 1
         for p in g["planets"]:
             p["busy"] = False
+            p["queue_end"] = None
             for building in p["buildings"]:
                 if building.pop("pending", False):
                     building["level"] += 1

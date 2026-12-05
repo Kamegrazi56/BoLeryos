@@ -4,7 +4,8 @@ Dans le jeu, une recherche est payée par UNE planète (celle qui est active) et
 Un passage (`run_pass`) : ouvre le Laboratoire, active la planète chargée des recherches, lit les cartes, puis prend la
 PREMIÈRE ligne de la liste (ordre = priorité) dont le niveau actuel est sous le niveau cible et dont le bouton est actif,
 clique UNE fois et vérifie que les ressources ont été débitées. Ensuite, aucune autre recherche n'est tentée avant la fin
-présumée de celle-ci (durée lue sur la carte).
+de celle-ci : le bot lit l'heure de fin que le jeu affiche (« FILE D'ATTENTE (HH:MM:SS) », voir queue_clock.py) et l'ordonnanceur
+repasse à ce moment-là (`next_due`). Si la page ne la donne pas, il se rabat sur la durée de la carte.
 
 Mêmes garde-fous que les constructions : arrêt si le contrôle manuel s'active, désactivation de la fonctionnalité après deux
 lancements de suite dont le débit n'a pas pu être confirmé.
@@ -14,14 +15,18 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime
 
 from . import human
 from .builder import COOLDOWN_EXTRA_SECONDS, COOLDOWN_MARGIN, UNCONFIRMED_LIMIT, Card, ConstructionPass
 from .numbers import norm
 from .planets import GameUiError, Interrupted
+from .planning import TIMEZONE
+from .queue_clock import read_queue_end
 from .researches import RESEARCHES
 
 TAB_SWITCH_SECONDS = 8.0
+QUEUE_WAIT_SECONDS = 5.0  # attente de la bannière « FILE D'ATTENTE » après le clic
 TARGET_ATTRIBUTE = "data-bot-target"
 
 # Cartes du Laboratoire : un titre (heading) par carte. « Niveau N » = niveau actuel ; coûts = paires (Fer|Cristal|Éther, valeur) ;
@@ -94,6 +99,7 @@ class ResearchPass(ConstructionPass):
     def __init__(self, bot) -> None:
         super().__init__(bot)
         self._busy_until = 0.0  # fin présumée de la recherche en cours (horloge monotone)
+        self._queue_end: float | None = None  # fin de la recherche en cours, lue sur le jeu ou estimée (heure réelle)
         self._labels = {r.id: r.label for r in RESEARCHES}
         self._tabs = {r.id: r.tab for r in RESEARCHES}
         self._tab_names = {tab: {norm(r.label) for r in RESEARCHES if r.tab == tab} for tab in ("Civil", "Militaire")}
@@ -152,13 +158,51 @@ class ResearchPass(ConstructionPass):
         except GameUiError as exc:
             self.bot.log(f"Recherches : {exc}.", "warn", event=True)
             return f"arrêté ({exc})"
+        if launched is None and self.next_due() is not None:  # le jeu montre une recherche en cours : rien d'autre à tenter
+            remaining = self._busy_until - time.monotonic()
+            return f"une recherche est en cours (encore environ {int(remaining // 60) + 1} min), rien à lancer"
         return launched or "rien à lancer (recherches de la liste terminées, verrouillées ou trop chères)"
+
+    # ------------------------------------------------------------------ minuteur : fin de la recherche en cours
+    def _set_busy(self, end: float) -> None:
+        """Retient la fin de la recherche en cours (heure réelle) : le prochain passage est utile à ce moment-là."""
+        self._queue_end = end
+        self._busy_until = time.monotonic() + max(0.0, end - time.time())
+
+    async def _learn_end(self) -> None:
+        """Heure de fin donnée par le jeu pour la recherche qu'on vient de lancer (la bannière peut s'afficher un instant plus tard)."""
+        limit = time.monotonic() + QUEUE_WAIT_SECONDS
+        while True:
+            found = await read_queue_end(self.page)
+            if found is not None:
+                self._set_busy(found)
+                self.bot.log(f"Recherche : fin prévue à {datetime.fromtimestamp(found, TIMEZONE):%H:%M:%S} (heure donnée par le jeu).", event=True)
+                return
+            if time.monotonic() >= limit:
+                return  # l'estimation faite au clic reste valable
+            await asyncio.sleep(0.4)
+
+    def _clear_busy(self) -> None:
+        self._queue_end, self._busy_until = None, 0.0
+
+    def next_due(self) -> float | None:
+        """Heure (epoch) de la fin de la recherche en cours ; None : aucune recherche suivie (le minuteur du joueur s'applique)."""
+        return self._queue_end if self._queue_end is not None and self._queue_end > time.time() else None
+
+    def needs_loop(self) -> bool:
+        """Vrai tant qu'on ne sait pas à quelle heure agir : sans recherche en cours, le minuteur du joueur sert de contrôle."""
+        return self.next_due() is None
 
     async def _attempt(self, planet: str, queue: list[dict]) -> str | None:
         """Retourne « Technologie Laser niveau 23 sur Egide » si une recherche est lancée, sinon None."""
         await self._open_lab()
         await self._select_planet(planet)
         await self._settle(planet)
+        end = await read_queue_end(self.page)
+        if end is not None:  # le jeu montre « FILE D'ATTENTE (heure) » : une recherche tourne, on attend sa fin
+            self._set_busy(end)
+            return None
+        self._clear_busy()  # plus de file affichée : la recherche suivie (si elle l'était) est finie
         tabs: list[str] = []
         for line in queue:
             tab = self._tabs[line["research"]]
@@ -204,12 +248,14 @@ class ResearchPass(ConstructionPass):
         before = await self._stocks()
         await human.think(self.settings)
         await self._click_research(label)
-        # Une seule recherche à la fois : on n'en tente pas d'autre avant la fin présumée de celle-ci.
-        self._busy_until = time.monotonic() + (card.duration_s or 3600.0) * COOLDOWN_MARGIN + COOLDOWN_EXTRA_SECONDS
+        # Une seule recherche à la fois : on n'en tente pas d'autre avant sa fin. Estimation d'abord (durée de la carte), puis
+        # l'heure de fin donnée par le jeu quand la file s'affiche.
+        self._set_busy(time.time() + (card.duration_s or 3600.0) * COOLDOWN_MARGIN + COOLDOWN_EXTRA_SECONDS)
         sentence = f"{label} niveau {(card.level or 0) + 1} sur {planet}"
         if await self._debited(before, card):
             self._unconfirmed = 0
             self.bot.log(f"Recherche lancée : {sentence}.", event=True, kind="launch")
+            await self._learn_end()
         else:
             self._unconfirmed += 1
             self.bot.log(f"Clic sur « Rechercher » fait ({sentence}) mais le débit des ressources n'a pas été constaté.", "warn", event=True, kind="attention")

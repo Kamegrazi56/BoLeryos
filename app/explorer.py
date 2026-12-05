@@ -22,6 +22,7 @@ import time
 
 from . import builder, human, interruptions
 from .builder import UNCONFIRMED_LIMIT, ConstructionPass
+from .exploration_returns import ReturnsTimer
 from .explorations import METHODS, plans
 from .slots import MISSIONS_COUNT_JS, allowance
 from .numbers import norm
@@ -265,7 +266,7 @@ def compact(address: str) -> str:
 
 
 # ------------------------------------------------------------------------------ passage
-class ExplorationPass(ConstructionPass):
+class ExplorationPass(ReturnsTimer, ConstructionPass):
     """Relevé du jour puis lancement des explorations, planète par planète, dans les limites du compte."""
 
     feature_id = "explorations"
@@ -585,6 +586,7 @@ class ExplorationPass(ConstructionPass):
     async def run_pass(self) -> str:
         """Un lancement par planète, avec l'envoi de la planète (commun ou le sien) et ses expéditions simultanées."""
         s = self.store.get()
+        self._certain = False  # les retours ne sont sûrs qu'après une lecture réussie en fin de passage
         common_used = not (s["per_planet"] and s["planets"] and all(p["send"] for p in s["planets"]))
         if common_used and not self._composed(s):
             return "composition non réglée (onglet Exploration), rien à lancer"
@@ -625,6 +627,9 @@ class ExplorationPass(ConstructionPass):
         except GameUiError as exc:
             self.bot.log(f"Exploration : {exc}.", "warn", event=True)
             return self._summary(launched, skipped, f"arrêté ({exc})")
+        tracked = await self._track_returns(todo[0]["method"])
+        # Planète sautée, quota du jour ou places de mission du compte épuisés : ce n'est pas un retour d'exploration qui les libère.
+        self._certain = tracked and not skipped and not stop.startswith(("quota", "plus de place de mission"))
         return self._summary(launched, skipped, stop)
 
     @staticmethod

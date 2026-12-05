@@ -216,3 +216,16 @@ def test_a_fractional_rt_cost_is_compared_without_rounding(game_client, game):
     assert _launched(game) == [] and "0 Fouille(s) lancée(s)" in _run(game_client)
     _set(game_client, mira="", planets=[{"name": EGIDE, "copies": 1}], max_rt=0.08)
     assert _run(game_client).startswith("1 Fouille(s) lancée(s)")
+
+
+def test_the_next_pass_is_at_the_earliest_return_so_a_shorter_mira_excavation_is_not_held_by_the_others(game_client):
+    """GRAZI-139 : la Fouille de Mira Venn (plus courte) finit avant les autres ; chaque Fouille garde sa propre heure."""
+    import time as _time
+
+    excavator = game_client.app.state.bot.excavator
+    now = _time.time()
+    excavator.store.set_tracked([
+        {"planet": "6-79-Egide", "slot": 0, "duration": 24, "site": "M58 80 21", "end": now + 7200, "ready": now + 7300},
+        {"planet": "6-79-Egide", "slot": 1, "duration": 3, "site": "M68 75 95", "end": now + 1800, "ready": now + 1900},  # avec Mira
+    ])
+    assert excavator.next_due() == now + 1900

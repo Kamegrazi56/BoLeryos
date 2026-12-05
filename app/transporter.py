@@ -95,10 +95,16 @@ class TransportPass(ExplorationPass):
     def __init__(self, bot) -> None:
         super().__init__(bot, bot.explorations)
         self._until: dict[str, float] = {}  # planète destinataire → heure avant laquelle on n'envoie plus rien
+        self._arrivals: dict[str, float] = {}  # planète destinataire → heure (epoch) d'arrivée du dernier envoi spatial
         self._travel: float | None = None  # temps de vol lu avant le dernier lancement spatial
 
     def cooling(self, planet: str) -> bool:
         return self._until.get(planet, 0.0) > time.monotonic()
+
+    def arrival(self, planet: str) -> float | None:
+        """Heure (epoch) d'arrivée d'un transport spatial en route vers `planet` ; None s'il n'y en a pas (ou s'il est arrivé)."""
+        at = self._arrivals.get(planet)
+        return at if at is not None and at > time.time() else None
 
     def hold(self, planet: str, seconds: float) -> None:
         self._until[planet] = max(self._until.get(planet, 0.0), time.monotonic() + seconds)
@@ -133,6 +139,7 @@ class TransportPass(ExplorationPass):
                 if method == "FLEET":
                     wait = transit_wait(self._travel)
                     self.hold(target, wait)
+                    self._arrivals[target] = time.time() + wait
                     self._log_transit(target, wait)
         except GameUiError as exc:
             reasons.append(str(exc))

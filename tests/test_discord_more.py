@@ -71,7 +71,7 @@ def test_function_status_shows_rule_last_pass_and_disabled_names(settings, tmp_p
     bot = manager.resolve()
     bot.scheduler.update("constructions", TIMER)
     text = _run(runner, "fonction", "statut")
-    assert "Constructions de bâtiments — toutes les 30 à 60 min ; dernier passage : aucun" in text
+    assert "Constructions de bâtiments — à l'heure du jeu, contrôle toutes les 30 à 60 min ; dernier passage : aucun" in text
     assert "Désactivées :" in text and "Recherches du Laboratoire" in text
 
 

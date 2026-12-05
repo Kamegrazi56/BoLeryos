@@ -255,6 +255,7 @@ def test_the_same_building_is_not_clicked_again_before_its_construction_is_over(
     assert "0 construction(s)" in _run(game_client)  # … mais la durée lue (5 min) n'est pas écoulée côté bot
     assert len(_launched(game)) == 1
     _bot(game_client).builder._cooldown.clear()  # durée écoulée
+    _bot(game_client).builder._states.clear()  # … et l'heure de fin lue sur le jeu aussi (la planète n'est plus « occupée »)
     game_client.portal.call(_bot(game_client)._page.reload)
     _run(game_client)
     assert [a[2] for a in _launched(game)] == [28, 29]

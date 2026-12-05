@@ -5,6 +5,11 @@ Un passage (`run_pass`) :
   PREMIÈRE ligne (ordre de priorité) dont le niveau actuel est sous le niveau cible et dont le bouton « Améliorer » est
   actif, clique UNE fois, et vérifie que les ressources ont été débitées. Au plus une construction par planète et par passage.
 
+Minuteur par planète : le jeu affiche l'heure de fin de la file de chaque planète (« FILE D'ATTENTE (HH:MM:SS) », voir
+queue_clock.py). Le bot la retient (`_states`) : une planète occupée n'est plus visitée avant cette heure, et l'ordonnanceur
+repasse à la plus proche fin (`next_due`). Une planète qui ne peut pas payer reste sur le minuteur du joueur (`needs_loop`),
+sauf si le bot lui a envoyé un transport : on repasse alors à l'arrivée de celui-ci.
+
 Garde-fous : un seul clic par bâtiment tant que sa construction n'est pas censée être finie (durée lue sur la carte),
 arrêt immédiat si le contrôle manuel s'active, et désactivation de la fonctionnalité après deux lancements de suite
 dont le débit n'a pas pu être confirmé.
@@ -13,13 +18,16 @@ dont le débit n'a pas pu être confirmé.
 from __future__ import annotations
 
 import asyncio
-import re
 import time
+from datetime import datetime
 
 from . import human, interruptions
 from .constructions import BUILDINGS, MODE_ORDER, mode_of
+from .durations import parse_duration  # noqa: F401 - réexporté : d'autres modules l'importent d'ici
 from .numbers import norm, parse_amount
 from .planets import GameUiError, Interrupted
+from .planning import TIMEZONE
+from .queue_clock import read_queue_end
 from .transports import shortfall
 
 CONFIRM_SECONDS = 8.0  # attente maximale du débit des ressources après le clic
@@ -28,6 +36,7 @@ RATE_PROBE_SECONDS = 0.8  # deux lectures des stocks avant le clic : la producti
 COOLDOWN_MARGIN = 1.1  # on attend la durée lue + 10 % avant de recliquer sur le même bâtiment
 COOLDOWN_EXTRA_SECONDS = 30.0
 UNCONFIRMED_LIMIT = 2  # lancements non confirmés de suite avant désactivation
+QUEUE_WAIT_SECONDS = 5.0  # attente de la bannière « FILE D'ATTENTE » après le clic sur « Améliorer »
 PLANET_SWITCH_SECONDS = 6.0
 SETTLE_SECONDS = 10.0  # attente maximale que la page affiche les chiffres de la NOUVELLE planète
 SETTLE_POLL_SECONDS = 0.4
@@ -149,18 +158,6 @@ READ_STOCKS_JS = """
 }
 """
 
-_DURATION_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(j|d|h|m|s)")
-_DURATION_UNITS = {"j": 86400.0, "d": 86400.0, "h": 3600.0, "m": 60.0, "s": 1.0}
-
-
-def parse_duration(text: str) -> float | None:
-    """« 15h 36m » → 56160.0 ; « 3m 10s » → 190.0 ; « 5.00s » → 5.0. None si illisible."""
-    parts = _DURATION_RE.findall((text or "").lower())
-    if not parts:
-        return None
-    return sum(float(n.replace(",", ".")) * _DURATION_UNITS[u] for n, u in parts)
-
-
 def _amount(raw: str | None) -> float | None:
     try:
         return parse_amount(raw) if raw else None
@@ -200,6 +197,9 @@ class ConstructionPass:
         self._last_sig: tuple | None = None
         self._labels = {b.id: b.label for b in BUILDINGS}
         self._pages = {b.id: b.page for b in BUILDINGS}
+        # Planète → ce qu'on sait d'elle depuis sa dernière visite : {"end": fin de file (epoch), "wait": arrivée du transport
+        # (epoch), "loop": vrai si elle attend des ressources sans transport en route (le minuteur du joueur sert de contrôle)}.
+        self._states: dict[str, dict] = {}
 
     # ------------------------------------------------------------------ accès à la page
     @property
@@ -419,7 +419,9 @@ class ConstructionPass:
         launched: list[str] = []
         waiting = 0
         skipped = 0
+        busy = 0
         self._reached = {}
+        self._states = {p: st for p, st in self._states.items() if p in lines and lines[p]}  # planète retirée des réglages : oubliée
         try:
             satisfied = self._satisfied(lines, await self._refresh_inventory())
             for planet in planets:
@@ -428,7 +430,11 @@ class ConstructionPass:
                     continue
                 if planet in satisfied:  # tout ce qui est demandé y est déjà au niveau : inutile de la visiter
                     self._mark_reached(planet, mine)
+                    self._states.pop(planet, None)
                     skipped += 1
+                    continue
+                if self._occupied(planet):  # fin de file (ou arrivée du transport) connue et pas encore là : inutile de la visiter
+                    busy += 1
                     continue
                 outcome = await self._planet(planet, mine, strict=mode_of(settings.get("modes", {}), planet) == MODE_ORDER)
                 await self._remember(planet)
@@ -437,12 +443,45 @@ class ConstructionPass:
                 else:
                     launched.append(outcome)
         except Interrupted as exc:
-            return self._summary(launched, waiting, f"interrompu ({exc})", skipped)
+            return self._summary(launched, waiting, f"interrompu ({exc})", skipped, busy)
         except GameUiError as exc:
             self.bot.log(f"Constructions : {exc}.", "warn", event=True)
-            return self._summary(launched, waiting, f"arrêté ({exc})", skipped)
+            return self._summary(launched, waiting, f"arrêté ({exc})", skipped, busy)
         self._drop_reached(queue, targets)
-        return self._summary(launched, waiting, "", skipped)
+        return self._summary(launched, waiting, "", skipped, busy)
+
+    # ------------------------------------------------------------------ minuteur par planète
+    def _note(self, planet: str, *, end: float | None = None, wait: float | None = None, loop: bool = False) -> None:
+        """Retient ce qu'on sait d'une planète après sa visite (aucun des trois : rien à attendre, état oublié)."""
+        if end is None and wait is None and not loop:
+            self._states.pop(planet, None)
+        else:
+            self._states[planet] = {"end": end, "wait": wait, "loop": loop}
+
+    def _occupied(self, planet: str) -> bool:
+        st, now = self._states.get(planet), time.time()
+        return bool(st) and any(st[k] is not None and st[k] > now for k in ("end", "wait"))
+
+    def next_due(self) -> float | None:
+        """Heure (epoch) du prochain événement utile : la plus proche fin de file ou arrivée de transport. None : rien de connu."""
+        now = time.time()
+        times = [t for st in self._states.values() for t in (st["end"], st["wait"]) if t is not None and t > now]
+        return min(times) if times else None
+
+    def needs_loop(self) -> bool:
+        """Vrai si une planète attend des ressources sans transport en route : le minuteur du joueur sert alors de contrôle."""
+        return any(st["loop"] for st in self._states.values())
+
+    async def _learn_end(self, planet: str, estimate: float) -> float:
+        """Fin de la file de `planet` juste après un lancement : l'heure du jeu si la bannière s'affiche, sinon l'estimation."""
+        limit = time.monotonic() + QUEUE_WAIT_SECONDS
+        end = await read_queue_end(self.page)
+        while end is None and time.monotonic() < limit:
+            await asyncio.sleep(0.4)
+            end = await read_queue_end(self.page)
+        end = end if end is not None else time.time() + estimate
+        self._note(planet, end=end)
+        return end
 
     async def _refresh_inventory(self) -> list[dict] | None:
         """Relève l'inventaire de l'empire (une seule page) : tableau de l'onglet Constructions, et choix des planètes à visiter.
@@ -512,9 +551,11 @@ class ConstructionPass:
             self.bot.log(f"Construction : {self._labels[building]} a atteint le niveau {level} sur {where}, ligne retirée de la liste.", event=True, kind="launch")
 
     @staticmethod
-    def _summary(launched: list[str], waiting: int, stop: str, skipped: int = 0) -> str:
+    def _summary(launched: list[str], waiting: int, stop: str, skipped: int = 0, busy: int = 0) -> str:
         parts = [f"{len(launched)} construction(s) lancée(s)" + (" : " + ", ".join(launched) if launched else "")]
         parts.append(f"{waiting} planète(s) sans rien à lancer")
+        if busy:
+            parts.append(f"{busy} planète(s) occupée(s) jusqu'à la fin de leur file (non visitées)")
         if skipped:
             parts.append(f"{skipped} planète(s) déjà au niveau (d'après l'inventaire, non visitées)")
         if stop:
@@ -532,6 +573,7 @@ class ConstructionPass:
         await self._open_page(tabs[0])
         await self._select_planet(planet)
         await self._settle(planet)
+        end = await read_queue_end(self.page)  # « FILE D'ATTENTE (heure) » : une construction tourne sur cette planète
         cards: dict[str, tuple[str, Card]] = {}
         for tab in tabs:
             await self._open_page(tab)
@@ -541,6 +583,10 @@ class ConstructionPass:
             seen = cards.get(norm(self._labels[line["building"]]))
             if seen is not None and seen[1].level is not None and seen[1].level >= line["level"]:
                 self._mark_reached(planet, [line])
+        if end is not None and end > time.time():  # file pleine : rien à lancer avant sa fin
+            self._note(planet, end=end)
+            return None
+        lacking, cooled = False, 0.0
         for line in queue:  # ordre de la liste = priorité
             label = self._labels[line["building"]]
             found = cards.get(norm(label))
@@ -549,9 +595,12 @@ class ConstructionPass:
             tab, card = found
             if card.level is None or card.level >= line["level"]:
                 continue
-            if self._cooldown.get((planet, line["building"]), 0.0) > time.monotonic():
+            cool = self._cooldown.get((planet, line["building"]), 0.0)
+            if cool > time.monotonic():
+                cooled = max(cooled, time.time() + cool - time.monotonic())  # fin estimée, faute de bannière lue
                 continue
             if card.disabled:
+                lacking = True
                 if not after_transport:
                     arrived = await self._supplied(planet, label, card)
                     # Un envoi part d'une AUTRE planète : le bot y a changé la planète active et le jeu y reste. Les cartes lues
@@ -559,10 +608,20 @@ class ConstructionPass:
                     if arrived or await self._left_planet(planet):
                         return await self._planet(planet, queue, after_transport=True, strict=strict)  # on revient, on relit
                 if strict:
-                    return None  # on attend les ressources de cette ligne : les suivantes ne passent pas devant
+                    break  # on attend les ressources de cette ligne : les suivantes ne passent pas devant
                 continue
             return await self._launch(planet, label, line, tab, card)
+        self._note_unlaunched(planet, lacking, cooled)
         return None
+
+    def _note_unlaunched(self, planet: str, lacking: bool, cooled: float) -> None:
+        """Rien n'a été lancé sur la planète : qu'attend-elle ? Des ressources (transport en route → son arrivée, sinon le minuteur
+        du joueur), la fin d'une construction estimée, ou rien du tout."""
+        if lacking:
+            arrival = self.bot.transporter.arrival(planet)
+            self._note(planet, wait=arrival, loop=arrival is None)
+        else:
+            self._note(planet, end=cooled or None)
 
     async def _left_planet(self, planet: str) -> bool:
         """Le jeu affiche-t-il une autre planète que celle qu'on traite (après un transport depuis une donneuse) ?"""
@@ -597,8 +656,10 @@ class ConstructionPass:
         sentence = f"{label} niveau {(card.level or 0) + 1} sur {planet}"
         if await self._debited(before, card):
             self._unconfirmed = 0
-            self.bot.log(f"Construction lancée : {sentence}.", event=True, kind="launch")
+            end = await self._learn_end(planet, wait)
+            self.bot.log(f"Construction lancée : {sentence} (fin à {datetime.fromtimestamp(end, TIMEZONE):%H:%M:%S}).", event=True, kind="launch")
         else:
+            self._note(planet, end=time.time() + wait)  # clic fait : la planète est censée être occupée (estimation)
             self._unconfirmed += 1
             self.bot.log(f"Clic sur « Améliorer » fait ({sentence}) mais le débit des ressources n'a pas été constaté.", "warn", event=True, kind="attention")
             if self._unconfirmed >= UNCONFIRMED_LIMIT:

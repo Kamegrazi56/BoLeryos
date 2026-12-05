@@ -1,5 +1,7 @@
 """Lancement des recherches : clic sur « Rechercher » sur la planète chargée des recherches, une seule recherche à la fois."""
 
+import time
+
 from app import builder
 
 EGIDE = "6-79-Egide"
@@ -138,3 +140,49 @@ def test_two_launches_in_a_row_without_a_debit_disable_the_feature(game_client, 
     assert bot.scheduler.store.get("researches")["enabled"] is False
     logs = [e["msg"] for e in game_client.get("/api/status?limit=200").json()["logs"]]
     assert any("débit des ressources n'a pas été constaté" in line for line in logs)
+
+
+def test_the_end_time_shown_by_the_game_is_kept_for_the_scheduler(game_client, game):
+    game.reset(queue_seconds=300)  # le jeu affiche « FILE D'ATTENTE (heure) » 5 min après le clic
+    _scan(game_client)
+    _set(game_client, [QUANTIQUE])
+    _run(game_client)
+    researcher = _bot(game_client).researcher
+    assert researcher.next_due() is not None
+    assert abs(researcher.next_due() - (time.time() + 300)) < 15  # l'heure du jeu, pas la durée de la carte (10 h 43 min)
+    assert researcher.needs_loop() is False  # on sait quand agir : pas besoin du minuteur du joueur
+
+
+def test_a_running_research_is_read_on_the_page_after_a_restart(game_client, game):
+    game.reset(queue_seconds=300)
+    _scan(game_client)
+    _set(game_client, [QUANTIQUE, LASER])
+    _run(game_client)
+    researcher = _bot(game_client).researcher
+    researcher._clear_busy()  # redémarrage du bot : plus rien en mémoire
+    _reload(game_client)
+    assert "en cours" in _run(game_client)
+    assert len(_launched(game)) == 1  # aucun second lancement
+    assert abs(researcher.next_due() - (time.time() + 300)) < 15
+
+
+def test_a_finished_research_frees_the_scheduler_and_the_next_line_is_launched(game_client, game):
+    game.reset(queue_seconds=300)
+    _scan(game_client)
+    _set(game_client, [LASER, QUANTIQUE])
+    _run(game_client)
+    game.complete()
+    researcher = _bot(game_client).researcher
+    researcher._busy_until = 0.0  # l'heure de fin est passée
+    _reload(game_client)
+    _run(game_client)
+    assert len(_launched(game)) == 2
+    assert researcher.next_due() is not None  # la nouvelle recherche a sa propre fin
+
+
+def test_nothing_running_and_nothing_launchable_needs_the_player_timer(game_client, game):
+    _scan(game_client)
+    _set(game_client, [EFFICIENCE])  # verrouillée
+    _run(game_client)
+    researcher = _bot(game_client).researcher
+    assert researcher.next_due() is None and researcher.needs_loop() is True

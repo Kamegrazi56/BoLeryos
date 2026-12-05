@@ -90,7 +90,9 @@ def _feature_rule(item: dict) -> str:
     if item["self_timed"]:
         return "relance automatique"
     low, high = item["min_minutes"], item["max_minutes"]
-    return f"toutes les {low:g} à {high:g} min" if low is not None and high is not None else "minuteur non réglé"
+    if low is None or high is None:
+        return "minuteur non réglé"
+    return f"à l'heure du jeu, contrôle toutes les {low:g} à {high:g} min" if item.get("game_timed") else f"toutes les {low:g} à {high:g} min"
 
 
 def _feature_last(item: dict) -> str:

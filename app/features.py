@@ -35,6 +35,10 @@ class Feature:
     next_due: Callable[[object], float | None] | None = None
     # Délai de la vérification de secours choisi par le joueur, en minutes (0 = désactivée) ; None : 30 minutes.
     recheck_minutes: Callable[[object], int | None] | None = None
+    # Minuteur du jeu avec contrôle du joueur (Constructions, Recherches, Explorations) : après chaque passage, l'ordonnanceur repasse
+    # à l'heure que renvoie `next_due(bot)` (fin de file, retour de flotte…). Le minuteur du joueur (minimum / maximum) reste le
+    # contrôle quand `needs_loop(bot)` est vrai (ressources manquantes…) ou quand aucune heure n'est connue.
+    needs_loop: Callable[[object], bool] | None = None
     # Urgente (événement à durée limitée) : passe devant toutes les autres dès qu'elle est due, quel que soit l'ordre des priorités.
     urgent: bool = False
 
@@ -98,13 +102,15 @@ async def _run_test(bot) -> str:
 # Liste des fonctionnalités, de la plus prioritaire (par défaut) à la moins prioritaire.
 # La fonctionnalité de test ne touche pas au jeu : elle sert à vérifier minuteurs, priorités et interrupteurs.
 FEATURES: tuple[Feature, ...] = (
-    Feature("constructions", "Constructions de bâtiments", "Monte les bâtiments de la liste (onglet Constructions), dans l'ordre de priorité, jusqu'au niveau voulu : clique sur « Améliorer » et dépense les ressources du jeu.", _run_constructions),
-    Feature("researches", "Recherches du Laboratoire", "Lance les recherches de la liste (onglet Recherches), dans l'ordre de priorité, jusqu'au niveau voulu : clique sur « Rechercher » sur la planète chargée des recherches et dépense ses ressources. Une seule recherche à la fois.", _run_researches),
+    Feature("constructions", "Constructions de bâtiments", "Monte les bâtiments de la liste (onglet Constructions), dans l'ordre de priorité, jusqu'au niveau voulu : clique sur « Améliorer » et dépense les ressources du jeu. Le bot lit l'heure de fin de la file de chaque planète : il repasse à la plus proche fin, sans visiter les planètes occupées. Le minuteur sert de contrôle quand une planète manque de ressources (sauf transport en route : on repasse à son arrivée).", _run_constructions,
+            timer_label="Contrôler toutes les", next_due=lambda bot: bot.builder.next_due(), needs_loop=lambda bot: bot.builder.needs_loop()),
+    Feature("researches", "Recherches du Laboratoire", "Lance les recherches de la liste (onglet Recherches), dans l'ordre de priorité, jusqu'au niveau voulu : clique sur « Rechercher » sur la planète chargée des recherches et dépense ses ressources. Une seule recherche à la fois. Le bot lit l'heure de fin donnée par le jeu et repasse à ce moment-là ; le minuteur sert de contrôle quand aucune recherche n'est en cours.", _run_researches,
+            timer_label="Contrôler toutes les", next_due=lambda bot: bot.researcher.next_due(), needs_loop=lambda bot: bot.researcher.needs_loop()),
     Feature("populations", "Recrutement de population", "Recrute les populations de la liste (onglet Population) : quantité fixe ou MAX à chaque passage, ou effectif à atteindre, population par population et planète par planète. Clique sur « Recruter » et dépense les ressources de la planète.", _run_populations),
     Feature("ships", "Assemblages de vaisseaux", "Construit les vaisseaux de la liste (onglet Assemblages) : quantité fixe ou MAX à chaque passage ou une seule fois, ou effectif à atteindre, sur toutes les planètes, une seule ou plusieurs. Construit avec des ressources (mode Construction), clique sur « Lancer » et dépense les ressources de la planète.", _run_ships),
     Feature("components", "Production de composants", "Produit les composants de la liste (onglet Composants) : quantité fixe ou MAX à chaque passage ou une seule fois, ou effectif à atteindre, sur toutes les planètes, une seule ou plusieurs. Clique sur « Produire » et dépense les ressources de la planète.", _run_components),
-    Feature("explorations", "Explorations", "Envoie des explorations (onglet Exploration) vers la brèche la plus proche de chaque planète choisie : Piliers ou Flotte, modèle du jeu ou quantités, copies et durée au choix. Relève brèches et modèles une fois par jour, respecte les quotas quotidien et d'explorations actives, et saute une planète à qui il manque quelque chose.", _run_explorations,
-            timer_label="Vague d'explorations toutes les"),
+    Feature("explorations", "Explorations", "Envoie des explorations (onglet Exploration) vers la brèche la plus proche de chaque planète choisie : Piliers ou Flotte, modèle du jeu ou quantités, copies et durée au choix. Relève brèches et modèles une fois par jour, respecte les quotas quotidien et d'explorations actives, et saute une planète à qui il manque quelque chose. Le bot lit l'heure de retour de chaque exploration en cours (retards compris) et repasse au plus proche retour ; le minuteur sert de contrôle quand il ne peut pas s'y fier.", _run_explorations,
+            timer_label="Contrôler toutes les", next_due=lambda bot: bot.explorer.next_due(), needs_loop=lambda bot: bot.explorer.needs_loop()),
     Feature("excavations", "Fouilles", "Lance les Fouilles réglées (onglet Fouilles) : planètes de départ, Fouilles simultanées, durée et équipe (1 à 5 000 unités) de chaque Fouille, Mira Venn. Vise le site libre le plus proche sans Fouille en cours, relève les sites une fois par jour, et relance chaque Fouille à l'identique à sa fin plus le délai choisi.", _run_excavations,
             self_timed=True, next_due=lambda bot: bot.excavator.next_due(),
             recheck_minutes=lambda bot: bot.excavations.get()["recheck_min"]),

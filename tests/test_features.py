@@ -171,8 +171,8 @@ def test_the_real_features_timers():
 
     by_id = {f.id: f for f in FEATURES}
     assert by_id["excavations"].self_timed and by_id["hackings"].self_timed
-    assert not by_id["explorations"].self_timed and by_id["explorations"].timer_label == "Vague d'explorations toutes les"
-    assert by_id["constructions"].timer_label == "Relancer toutes les"
+    assert not by_id["explorations"].self_timed and by_id["explorations"].timer_label == "Contrôler toutes les"
+    assert by_id["constructions"].timer_label == "Contrôler toutes les"
 
 
 @pytest.mark.parametrize("low,high", [(5, 2), (0.1, 3), (1, 99999), (True, 3), ("2", 3), (-1, 3)])
