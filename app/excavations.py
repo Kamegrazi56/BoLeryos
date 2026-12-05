@@ -20,7 +20,9 @@ Réglages :
     place n'est attendue ; 0 la désactive (le bot ne repasse alors qu'à l'heure d'une place libérée) ;
   - `recheck_kept_min` : dernier délai choisi (1 à 1440), gardé même quand la vérification est désactivée, pour le retrouver
     en la recochant, y compris après un rechargement de la page ;
-  - `max_rt` : coût maximum en RT d'UNE Fouille (ligne « RT requis » de la page, relevée le 2026-11-22), `None` : aucun plafond.
+  - `max_rt` : coût maximum en RT d'UNE Fouille (ligne « RT requis » de la page, relevée le 2026-11-22), `None` : aucun plafond ;
+  - `long_sleep` : « Longue fouille pendant sommeil » : la dernière Fouille avant une pause du planning prend la durée qui finit au
+    plus près du réveil (voir `long_excavation`) ; sans effet sans planning ou avec « Fonctionner hors planning ».
 Le nombre de Fouilles réglées peut dépasser ce que le jeu permet à la fois (« Fouilles actives » : N / 6) ou ce que les sites
 libres d'une planète offrent : le bot traite les planètes dans l'ordre, lance ce qui est possible et laisse le reste attendre.
 L'ancien format (`lines` : planète, équipe, durée, places, Mira) est encore lu et converti.
@@ -63,6 +65,7 @@ DEFAULT_SETTINGS: dict = {
     "mira": "",
     "delay_min": None, "delay_max": None,
     "max_rt": None,  # coût maximum en RT d'une Fouille ; None = pas de plafond
+    "long_sleep": False,  # « Longue fouille pendant sommeil » : dernière Fouille avant la pause du planning allongée
     "recheck_min": DEFAULT_RECHECK_MINUTES,  # vérification de secours, en minutes ; 0 = désactivée
     "recheck_kept_min": DEFAULT_RECHECK_MINUTES,  # dernier délai choisi, retrouvé en recochant la case
 }
@@ -203,6 +206,10 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
     if max_rt is not None and not _rt_limit_ok(max_rt):
         errors.append(f"Coût maximum en RT : un nombre supérieur à 0 (décimales acceptées, jusqu'à {MAX_RT}), ou vide pour aucun plafond.")
         max_rt = None
+    long_sleep = data.get("long_sleep", False)
+    if not isinstance(long_sleep, bool):
+        errors.append("Longue fouille pendant sommeil : oui ou non.")
+        long_sleep = False
     recheck = data.get("recheck_min", DEFAULT_RECHECK_MINUTES)  # absent (anciens réglages) : 30 minutes comme avant
     if not _int_in(recheck, 0, MAX_DELAY_MINUTES):
         errors.append(f"Vérification de secours : de 1 à {MAX_DELAY_MINUTES} minutes, ou 0 pour la désactiver.")
@@ -211,7 +218,8 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
     if recheck == 0 and not _int_in(kept, 1, MAX_DELAY_MINUTES):
         kept = DEFAULT_RECHECK_MINUTES  # absent ou illisible : 30 minutes, sans refuser l'enregistrement
     out = {**common, "copies": copies, "fouilles": fouilles, "planets": planets, "per_slot": per_slot, "mira": mira,
-           "delay_min": delay_min, "delay_max": delay_max, "max_rt": max_rt, "recheck_min": recheck, "recheck_kept_min": kept}
+           "delay_min": delay_min, "delay_max": delay_max, "max_rt": max_rt, "long_sleep": long_sleep,
+           "recheck_min": recheck, "recheck_kept_min": kept}
     if not errors:  # chaque Fouille qui partira doit avoir une équipe complète
         for slot in slots(out, [] if planets else ["toutes les planètes"]):
             problem = _team_problem(slot["units"])

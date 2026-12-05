@@ -43,7 +43,7 @@
     planets.forEach((p) => { memory[p.name] = clone(p); });
     noneChecked = false;
     return { send: pick(s), copies: s.copies, fouilles: s.fouilles.map(pick), planets, per_slot: s.per_slot, mira: s.mira,
-             delay_min: s.delay_min, delay_max: s.delay_max, max_rt: s.max_rt ?? null, recheck_min: s.recheck_min ?? 30,
+             delay_min: s.delay_min, delay_max: s.delay_max, max_rt: s.max_rt ?? null, long_sleep: !!s.long_sleep, recheck_min: s.recheck_min ?? 30,
              recheck_kept: s.recheck_kept_min ?? (s.recheck_min > 0 ? s.recheck_min : 30) };
   }
 
@@ -153,6 +153,7 @@
     $("exc-delay-min").value = form.delay_min ?? "";
     $("exc-delay-max").value = form.delay_max ?? "";
     $("exc-max-rt").value = form.max_rt ?? "";
+    $("exc-long-sleep").checked = form.long_sleep;
     renderRecheck();
   }
   // Vérification de secours : case décochée = 0 (désactivée) ; le dernier délai choisi (form.recheck_kept) est enregistré
@@ -186,6 +187,7 @@
     changed();
   }));
 
+  $("exc-long-sleep").addEventListener("change", () => { form.long_sleep = $("exc-long-sleep").checked; changed(); });
   $("exc-max-rt").addEventListener("input", () => { form.max_rt = $("exc-max-rt").value === "" ? null : Number($("exc-max-rt").value); changed(); });
 
   // ------------------------------------------------------------------------------ résumé
@@ -204,8 +206,9 @@
       ? planetText("chaque planète", form.copies, form.fouilles)
       : form.planets.map((p) => planetText(p.name, p.copies, p.fouilles)).join(" ; ");
     const check = form.recheck_min > 0 ? ` Contrôle de secours toutes les ${form.recheck_min} min au plus.` : " Contrôle de secours désactivé.";
+    const sleep = form.long_sleep ? " Longue fouille pendant sommeil : la dernière Fouille avant la pause du planning finit au plus près du réveil." : "";
     const cap = form.max_rt ? ` Aucune Fouille au-dessus de ${form.max_rt} RT.` : "";
-    $("exc-summary").textContent = `En continu : ${what}.${delay}${check}${cap}`;
+    $("exc-summary").textContent = `En continu : ${what}.${delay}${check}${cap}${sleep}`;
   }
 
   // ------------------------------------------------------------------------------ relevé du jour et Fouilles suivies
@@ -239,7 +242,7 @@
   // ------------------------------------------------------------------------------ enregistrement et relecture
   function formValue() {
     return { ...form.send, copies: form.copies, fouilles: form.fouilles, planets: form.planets, per_slot: form.per_slot, mira: form.mira,
-             delay_min: form.delay_min, delay_max: form.delay_max, max_rt: form.max_rt, recheck_min: form.recheck_min, recheck_kept_min: form.recheck_kept };
+             delay_min: form.delay_min, delay_max: form.delay_max, max_rt: form.max_rt, long_sleep: form.long_sleep, recheck_min: form.recheck_min, recheck_kept_min: form.recheck_kept };
   }
 
   $("exc-save").addEventListener("click", async () => {

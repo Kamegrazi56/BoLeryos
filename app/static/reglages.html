@@ -317,6 +317,11 @@
         <label>Délai avant relance : de <input id="exc-delay-min" type="number" min="0" step="1" aria-label="Délai minimum avant relance (minutes)"></label>
         <label>à <input id="exc-delay-max" type="number" min="0" step="1" aria-label="Délai maximum avant relance (minutes)"> minutes</label>
       </div>
+      <h3>Sommeil du bot</h3>
+      <div class="row">
+        <label><input id="exc-long-sleep" type="checkbox" aria-label="Longue fouille pendant sommeil"> Longue fouille pendant sommeil</label>
+        <span class="hint">La dernière Fouille avant une pause du planning prend la durée (3, 6, 12 ou 24 h, jamais moins que celle réglée) qui finit le plus près du réveil du bot. Sans effet sans planning, ou si « Fonctionner hors planning » est cochée pour les Fouilles.</span>
+      </div>
       <h3>Vérification de secours</h3>
       <div class="row">
         <label><input id="exc-recheck-on" type="checkbox" aria-label="Activer la vérification de secours"> Repasser au plus tard toutes les</label>

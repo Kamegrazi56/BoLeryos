@@ -664,6 +664,21 @@ def test_excavation_panel_sets_departure_planets_and_the_duration_and_team_of_ea
     s = app.state.bot.excavations.get()
     assert (s["duration"], s["units"], s["mira"], s["per_slot"], s["delay_min"], s["delay_max"]) == (12, {"Scientifique": 3000, "Mineur": 2000}, egide, False, 5, 15)
     assert [(p["name"], p["copies"]) for p in s["planets"]] == [(egide, 2), (concorde, 1)]
+    # « Longue fouille pendant sommeil » (GRAZI-150) : décochée par défaut, enregistrée, relue après rechargement
+    assert s["long_sleep"] is False and not page.is_checked("#exc-long-sleep")
+    page.check("#exc-long-sleep")
+    assert "Longue fouille pendant sommeil" in page.text_content("#exc-summary")
+    page.click("#exc-save")
+    page.wait_for_function("document.getElementById('exc-msg').textContent === 'Enregistré.'")
+    assert app.state.bot.excavations.get()["long_sleep"] is True
+    page.reload()
+    page.click("#tab-excavations")
+    page.wait_for_selector("#exc-long-sleep", state="visible")
+    assert page.is_checked("#exc-long-sleep")
+    page.uncheck("#exc-long-sleep")
+    page.click("#exc-save")
+    page.wait_for_function("document.getElementById('exc-msg').textContent === 'Enregistré.'")
+    assert app.state.bot.excavations.get()["long_sleep"] is False
     # vérification de secours : 30 min par défaut, délai modifiable, case décochée = désactivée, délai gardé en recochant
     assert s["recheck_min"] == 30 and page.is_checked("#exc-recheck-on") and page.input_value("#exc-recheck-min") == "30"
     page.fill("#exc-recheck-min", "90")

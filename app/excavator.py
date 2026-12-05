@@ -16,11 +16,13 @@ import math
 import random
 import re
 import time
+from datetime import datetime
 
-from . import builder, human
+from . import builder, human, planning
 from .builder import UNCONFIRMED_LIMIT
-from .excavations import SITES_KEPT, describe, slots
+from .excavations import DURATIONS, SITES_KEPT, describe, slots
 from .explorer import CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass, describe_view, formula_distance
+from .long_excavation import longer_duration
 from .planets import GameUiError, Interrupted
 
 EXCAVATION_PATH = "operations?method=PILLARS&mission=EXCAVATION"
@@ -296,6 +298,7 @@ class ExcavationPass(ExplorationPass):
     """Relevé du jour puis lancement des Fouilles des lignes réglées, dans la limite des places de chaque ligne et du jeu."""
 
     feature_id = "excavations"
+    _over_budget = False  # le dernier lancement a été refusé pour son coût en RT (plafond réglé)
 
     # ------------------------------------------------------------------ relevé du jour
     def _planets_of(self, settings: dict) -> list[str]:
@@ -448,7 +451,7 @@ class ExcavationPass(ExplorationPass):
         if site is None:
             await self._open_excavations()  # le relevé a laissé le bot sur la carte : la planète suivante lit les compteurs
             return "", None
-        sentence = await self._launch(slot, site)
+        sentence, slot = await self._launch_chosen(slot, s, site)
         if sentence is None:
             return "", None
         end = time.time() + slot["duration"] * 3600
@@ -456,6 +459,32 @@ class ExcavationPass(ExplorationPass):
         self.store.set_tracked(tracked)
         busy.add(site)
         return "", sentence
+
+    async def _launch_chosen(self, slot: dict, s: dict, site: str) -> tuple[str | None, dict]:
+        """Lance la Fouille, allongée si « Longue fouille pendant sommeil » s'applique. Renvoie (phrase ou None, Fouille réellement lancée)."""
+        long = self._long_slot(slot, s)
+        if long is None:
+            return await self._launch(slot, site), slot
+        self._over_budget = False
+        sentence = await self._launch(long, site)
+        if sentence is None and self._over_budget:  # trop cher en RT : la durée réglée part à la place, sans bloquer la planète
+            self.bot.log(f"Fouilles : {slot['planet']}, la longue fouille de {long['duration']} h dépasse le plafond de RT, retour à {slot['duration']} h.", event=True)
+            return await self._launch(slot, site), slot
+        return sentence, long
+
+    def _long_slot(self, slot: dict, s: dict) -> dict | None:
+        """« Longue fouille pendant sommeil » : la Fouille réglée avec la durée qui finit au plus près du réveil du bot, quand c'est
+        la dernière avant une pause du planning. None : la Fouille part comme réglée."""
+        if not s.get("long_sleep") or self.bot.scheduler.store.ignores_planning(self.feature_id):
+            return None
+        now = datetime.now(planning.TIMEZONE)
+        choice = longer_duration(slot["duration"], DURATIONS, now, s["delay_min"], self.bot.planning.get())
+        if choice is None:
+            return None
+        hours, wake = choice
+        self.bot.log(f"Fouilles : longue fouille pendant sommeil — {slot['planet']}, Fouille {slot['index'] + 1} : {slot['duration']} h → {hours} h "
+                     f"(réveil du bot {planning.describe(wake, now)}).", event=True)
+        return {**slot, "duration": hours}
 
     async def _free_site(self, planet: str, busy: set[str]) -> str | None:
         """Relève les emplacements libres de la planète juste avant le lancement (le relevé du jour peut être périmé : un site
@@ -537,6 +566,7 @@ class ExcavationPass(ExplorationPass):
             return False
         if cost > limit:
             self._skip(planet, f"coût de {cost:g} RT au-dessus du maximum réglé ({limit:g} RT)")
+            self._over_budget = True
             return False
         return True
 

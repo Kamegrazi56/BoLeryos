@@ -229,3 +229,53 @@ def test_the_next_pass_is_at_the_earliest_return_so_a_shorter_mira_excavation_is
         {"planet": "6-79-Egide", "slot": 1, "duration": 3, "site": "M68 75 95", "end": now + 1800, "ready": now + 1900},  # avec Mira
     ])
     assert excavator.next_due() == now + 1900
+
+
+def _sleep_planning(client, on: bool = True) -> None:
+    """Planning dont la plage en cours se termine dans 1 h et dont la suivante commence dans 23 h : le réveil est à 23 h d'ici."""
+    from datetime import datetime, timedelta
+
+    from app.planning import TIMEZONE
+
+    now = datetime.now(TIMEZONE)
+    slot = [{"start": f"{now - timedelta(hours=1):%H:%M}", "end": f"{now + timedelta(hours=1):%H:%M}"}]
+    days = {d: slot for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}
+    res = client.put("/api/planning", json={"enabled": on, "days": days, "offset_min": 0, "offset_max": 0})
+    assert res.status_code == 200, res.text
+
+
+def test_the_last_excavation_before_the_pause_gets_the_duration_closest_to_the_wake_up(game_client, game):
+    """GRAZI-150 : réglée sur 6 h, la Fouille qui finirait dans la pause part sur 24 h (réveil dans 23 h) quand la case est cochée."""
+    _scan(game_client)
+    _sleep_planning(game_client)
+    _set(game_client, mira="", planets=[{"name": EGIDE, "copies": 1}], long_sleep=True)
+    assert _run(game_client).startswith("1 Fouille(s) lancée(s)")
+    assert [a["hours"] for a in _launched(game)] == [24]
+    assert [t["duration"] for t in _bot(game_client).excavations.tracked()] == [24]
+
+
+@pytest.mark.parametrize("long_sleep,planning_on,ignores", [(False, True, False), (True, False, False), (True, True, True)])
+def test_the_duration_stays_as_set_without_the_option_without_a_planning_or_outside_the_planning(game_client, game, long_sleep, planning_on, ignores):
+    _scan(game_client)
+    _sleep_planning(game_client, planning_on)
+    _bot(game_client).scheduler.update("excavations", {"enabled": True, "ignore_planning": ignores})
+    _set(game_client, mira="", planets=[{"name": EGIDE, "copies": 1}], long_sleep=long_sleep)
+    assert _run(game_client).startswith("1 Fouille(s) lancée(s)")
+    assert [a["hours"] for a in _launched(game)] == [6]
+
+
+def test_a_long_excavation_too_expensive_in_rt_falls_back_to_the_set_duration(game_client, game):
+    _scan(game_client)
+    _sleep_planning(game_client)
+    _set(game_client, mira="", planets=[{"name": EGIDE, "copies": 1}], long_sleep=True)
+    excavator, real = _bot(game_client).excavator, _bot(game_client).excavator._within_rt_budget
+
+    async def budget(planet):  # le jeu affiche un coût au-dessus du plafond pour toute durée autre que 6 h
+        if (await excavator.page.locator("main").get_by_role("button", name="6 heures", exact=True).first.get_attribute("aria-pressed")) != "true":
+            excavator._over_budget = True
+            return False
+        return await real(planet)
+
+    excavator._within_rt_budget = budget
+    assert _run(game_client).startswith("1 Fouille(s) lancée(s)")
+    assert [a["hours"] for a in _launched(game)] == [6]
