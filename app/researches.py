@@ -1,6 +1,7 @@
 """Réglages des recherches : catalogue du Laboratoire (23 recherches) et liste d'objectifs.
 
-Le joueur compose une **liste ordonnée** de lignes « recherche + niveau cible » (l'ordre est la priorité) et choisit la
+Le joueur compose une **liste ordonnée** de lignes « recherche + niveau cible » (l'ordre est la priorité ; une même recherche peut
+revenir plusieurs fois, à des niveaux cibles différents, pour s'intercaler avec d'autres) et choisit la
 **planète chargée des recherches** : dans le jeu, une recherche est payée par une seule planète et une seule recherche
 tourne à la fois. Réglages enregistrés dans `<data_dir>/researches.json`.
 """
@@ -80,18 +81,18 @@ def validate(data: dict, known_planets: list[str] | None = None) -> dict:
     if not isinstance(raw_queue, list) or len(raw_queue) > MAX_LINES:
         errors.append(f"Liste : {MAX_LINES} lignes au plus.")
         raw_queue = []
-    seen: set[str] = set()
+    seen: set[tuple[str, int]] = set()  # une recherche peut revenir plusieurs fois, à des niveaux cibles différents
     for i, line in enumerate(raw_queue, start=1):
         research = line.get("research") if isinstance(line, dict) else None
         level = line.get("level") if isinstance(line, dict) else None
         if research not in RESEARCH_IDS:
             errors.append(f"Ligne {i} : recherche inconnue.")
-        elif research in seen:
-            errors.append(f"Ligne {i} : cette recherche est déjà dans la liste (une seule ligne par recherche).")
         elif isinstance(level, bool) or not isinstance(level, int) or not 1 <= level <= MAX_LEVEL:
             errors.append(f"Ligne {i} : le niveau cible est un nombre entier entre 1 et {MAX_LEVEL}.")
+        elif (research, level) in seen:
+            errors.append(f"Ligne {i} : cette recherche est déjà dans la liste au niveau {level} (un niveau cible différent est possible).")
         else:
-            seen.add(research)
+            seen.add((research, level))
             queue.append({"research": research, "level": level})
     if queue and not planet and not errors:
         errors.append("Choisissez la planète chargée des recherches.")

@@ -411,11 +411,16 @@ def test_researches_panel_builds_an_ordered_list_with_one_research_planet(ui):
     page.wait_for_function("document.querySelector('#res-msg').textContent.includes('Enregistré')", timeout=5000)
     assert page.locator("#res-queue li[data-research]").evaluate_all("l => l.map(x => x.dataset.research)") == ["technologie-laser", "technologie-energie"]
     assert [line["level"] for line in app.state.bot.researches.get()["queue"]] == [25, 21]
-    assert page.locator("#res-levels tr[data-research='technologie-laser'] button.add-level").is_disabled()  # déjà dans la liste
+    laser_add = page.locator("#res-levels tr[data-research='technologie-laser'] button.add-level")
+    assert laser_add.is_enabled() and "niveau 26" in laser_add.get_attribute("title")  # plusieurs niveaux d'une même recherche : +1 reste actif
+    laser_add.click()  # objectif 26, à la suite du 25
+    page.wait_for_function("document.querySelector('#res-msg').textContent.includes('Enregistré')", timeout=5000)
+    assert [line["level"] for line in app.state.bot.researches.get()["queue"]] == [25, 21, 26]
+    assert "objectif 25, 26" in page.text_content("#res-levels tr[data-research='technologie-laser'] td.res-goal")
     page.click("button[aria-label='Monter : Technologie Énergie']")
     page.wait_for_function("document.querySelector('#res-msg').textContent.includes('Enregistré')", timeout=5000)
     saved = app.state.bot.researches.get()
-    assert saved["planet"] == "6-79-Egide" and [line["research"] for line in saved["queue"]] == ["technologie-energie", "technologie-laser"]
+    assert saved["planet"] == "6-79-Egide" and [line["research"] for line in saved["queue"]] == ["technologie-energie", "technologie-laser", "technologie-laser"]
     assert errors == []
 
 

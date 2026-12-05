@@ -38,7 +38,7 @@ def test_the_list_keeps_its_order_which_is_the_priority():
     "queue",
     [
         [{"research": "inconnue", "level": 3}],
-        [LINE, LINE],  # une seule ligne par recherche
+        [LINE, LINE],  # deux lignes identiques (même recherche, même niveau)
         [{"research": "technologie-laser", "level": 0}],
         [{"research": "technologie-laser", "level": 501}],
         [{"research": "technologie-laser", "level": 4.5}],
@@ -52,6 +52,11 @@ def test_bad_lines_are_refused_with_a_message(queue):
     with pytest.raises(ResearchError) as err:
         validate({"planet": PLANET, "queue": queue})
     assert err.value.errors[0].startswith("Ligne ")
+
+
+def test_the_same_research_can_appear_several_times_at_different_levels():
+    queue = [{"research": "technologie-laser", "level": 6}, {"research": "technologie-plasma", "level": 3}, {"research": "technologie-laser", "level": 8}]
+    assert validate({"planet": PLANET, "queue": queue})["queue"] == queue  # l'ordre intercalé est gardé
 
 
 def test_a_list_needs_the_research_planet_and_the_planet_must_be_known():

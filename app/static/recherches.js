@@ -15,6 +15,7 @@
   const HIDDEN_KEY = "boleryos.researches.hidden"; // catégories repliées, retenues d'une visite à l'autre (confort : sans stockage, tout est déplié)
   const hidden = new Set((() => { try { return JSON.parse(localStorage.getItem(HIDDEN_KEY)) || []; } catch { return []; } })());
   const remember = () => { try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden])); } catch { /* stockage indisponible */ } };
+  const MAX_LEVEL = 500; // même plafond que le serveur
   const label = (id) => (researches.find((r) => r.id === id) || { label: id }).label;
 
   function say(text, kind) {
@@ -83,7 +84,8 @@
     $("res-inv-info").textContent = (inventory.error ? `${inventory.error} — ` : "") + (inventory.reading ? "Relevé en cours…" : when);
     $("res-inv-info").classList.toggle("warn", Boolean(inventory.error));
     $("res-inv-refresh").disabled = Boolean(inventory.reading);
-    const goal = Object.fromEntries(state.queue.map((l) => [l.research, l.level]));
+    const goals = {}; // niveaux cibles de la liste, par recherche (une recherche peut y figurer plusieurs fois)
+    state.queue.forEach((l) => { (goals[l.research] = goals[l.research] || []).push(l.level); });
     const rows = [];
     ["Civil", "Militaire"].forEach((tab) => {
       const tabResearches = researches.filter((r) => r.tab === tab);
@@ -99,21 +101,23 @@
       if (!open) return;
       tabResearches.forEach((r) => {
         const level = inventory.researches[r.id];
-        const inList = goal[r.id] !== undefined;
+        const queued = goals[r.id] || [];
+        const next = level === undefined ? undefined : Math.max(level, ...queued) + 1; // niveau suivant le plus haut déjà visé
+        const full = next !== undefined && next > MAX_LEVEL;
         const add = el("button", {
-          type: "button", className: "secondary small add-level", textContent: "+1", disabled: level === undefined || inList,
-          title: level === undefined ? "Niveau inconnu : relevez d'abord les niveaux" : inList ? "Déjà dans la liste d'objectifs" : `Ajouter à la liste d'objectifs : niveau ${level + 1}`,
-          ariaLabel: `Ajouter ${r.label} à la liste d'objectifs au niveau ${level === undefined ? "suivant" : level + 1}`,
+          type: "button", className: "secondary small add-level", textContent: "+1", disabled: next === undefined || full,
+          title: next === undefined ? "Niveau inconnu : relevez d'abord les niveaux" : full ? `Niveau maximum (${MAX_LEVEL}) déjà visé` : `Ajouter à la liste d'objectifs : niveau ${next}`,
+          ariaLabel: `Ajouter ${r.label} à la liste d'objectifs au niveau ${next === undefined ? "suivant" : next}`,
         });
         add.addEventListener("click", () => {
-          if (level === undefined || state.queue.some((l) => l.research === r.id)) return;
-          state.queue.push({ research: r.id, level: level + 1 });
+          if (next === undefined || full) return;
+          state.queue.push({ research: r.id, level: next });
           renderAll();
           scheduleSave();
         });
         const row = el("tr", {}, el("th", { scope: "row", textContent: r.label }),
           el("td", { className: level === undefined ? "none" : "", textContent: level === undefined ? "—" : String(level) }),
-          el("td", { className: "res-goal" }, inList ? `objectif ${goal[r.id]}` : "", add));
+          el("td", { className: "res-goal" }, queued.length ? `objectif ${queued.join(", ")}` : "", add));
         row.dataset.research = r.id;
         rows.push(row);
       });
