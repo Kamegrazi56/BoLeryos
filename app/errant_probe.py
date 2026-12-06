@@ -21,7 +21,8 @@ from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
 from .probe_reports import (INBOX_JS, MAIL_BUTTON, MAIL_TAB, MARK_MAIL_CLOSE_JS, MARK_ROW_JS, READER_JS, fresh_rows, parse_full_time,
                             read_resources, subject_planet)
-from .probe_store import CLOSED, DONE, METHODS, OUT_OF_RANGE, REFUSED, ProbeStore, exceeds, idle_session, pick_targets
+from .probe_store import (CLOSED, DONE, METHODS, OUT_OF_RANGE, REFUSED, ProbeStore, exceeds, idle_session, pick_targets,
+                          wanted_faction)
 from .ruin_pages import MARK as RUIN_MARK
 from .ruin_pages import RuinPages
 from .spy import CLOSED_RE, read_amount
@@ -130,12 +131,15 @@ class ProbeCampaign(SpyClicks, RuinPages):
         if not entries:
             return "aucun Errant classé pour cette planète : lancez d'abord un scan des Errants (avec le calibrage)"
         if not self._targets(settings, reuse):
+            if not any(wanted_faction(e, settings["factions"]) for e in entries):
+                return "aucun Errant classé sous cette planète n'est d'une faction cochée"
             return (f"toutes les cibles de cette planète ont été sondées depuis moins de {settings['delay_hours']} h "
                     "(cochez « Reprendre aussi les cibles déjà sondées » pour les refaire)")
         return None
 
     def _targets(self, settings: dict, reuse: bool) -> list[dict]:
-        return pick_targets(self.entries(settings["planet"]), self.store.records(), settings["method"], settings["delay_hours"], _now(), reuse)
+        return pick_targets(self.entries(settings["planet"]), self.store.records(), settings["method"], settings["delay_hours"], _now(), reuse,
+                            settings["factions"])
 
     def stop(self) -> None:
         if self.running:

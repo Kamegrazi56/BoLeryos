@@ -13,7 +13,8 @@ from app.planning import TIMEZONE
 from app.spy import read_amount
 
 EGIDE = "6-79-Egide"
-SETTINGS = {"planet": EGIDE, "count": 50, "method": "pilier", "minimums": {"Fer": 1_000_000, "Cristal": 0, "Éther": 0}, "delay_hours": 24}
+SETTINGS = {"planet": EGIDE, "count": 50, "method": "pilier", "minimums": {"Fer": 1_000_000, "Cristal": 0, "Éther": 0}, "delay_hours": 24,
+            "factions": ["noctes", "veyrs", "haldens"]}
 SESSION_SECONDS = 120
 NOW = datetime(2026, 12, 6, 10, 0, tzinfo=TIMEZONE)
 
@@ -50,6 +51,44 @@ def test_one_resource_above_its_minimum_is_enough_and_a_zero_minimum_is_ignored(
     assert exceeds({"Fer": 10, "Cristal": 500, "Éther": 10**9}, minimums) is True  # Cristal atteint son minimum
     assert exceeds({"Fer": 10, "Cristal": 499, "Éther": 10**9}, minimums) is False  # l'Éther n'est pas réglé : il ne compte pas
     assert exceeds({"Fer": 10**9}, {"Fer": 0, "Cristal": 0, "Éther": 0}) is False
+
+
+# ------------------------------------------------------------------ factions (GRAZI-183)
+def _faction_entries() -> list[dict]:
+    return [{**_entry(1), "faction": "noctes"}, {**_entry(2), "faction": "veyrs"}, {**_entry(3), "faction": "haldens"},
+            {**_entry(4), "faction": ""}, {**_entry(5), "faction": "veyrs"}]
+
+
+def test_all_factions_are_checked_by_default_and_old_files_keep_working():
+    assert validate(SETTINGS)["factions"] == ["noctes", "veyrs", "haldens"]
+    assert validate({**SETTINGS, "factions": ["haldens", "noctes", "noctes"]})["factions"] == ["noctes", "haldens"]  # ordre fixe, sans doublon
+
+
+@pytest.mark.parametrize("factions,message", [([], "au moins une faction"), (["pirates"], "Factions : parmi"), ("noctes", "Factions : parmi")])
+def test_a_wrong_faction_choice_is_refused(factions, message):
+    with pytest.raises(ProbeError, match=message):
+        validate({**SETTINGS, "factions": factions})
+
+
+def test_no_target_is_taken_in_an_unchecked_faction():
+    entries = _faction_entries()
+    left = pick_targets(entries, {}, "pilier", 24, NOW, False, ["veyrs"])
+    assert [e["rank"] for e in left] == [2, 5]  # ni Noctes, ni Haldens, ni la faction illisible
+    left = pick_targets(entries, {}, "pilier", 24, NOW, False, ["noctes", "haldens"])
+    assert [e["rank"] for e in left] == [1, 3]
+
+
+def test_with_every_faction_checked_nothing_is_filtered_even_an_unreadable_faction():
+    entries = _faction_entries()
+    assert len(pick_targets(entries, {}, "pilier", 24, NOW, False, ["noctes", "veyrs", "haldens"])) == 5
+    assert len(pick_targets(entries, {}, "pilier", 24, NOW)) == 5
+
+
+def test_the_faction_choice_is_kept_between_runs_and_counts_the_available_targets(tmp_path):
+    store = ProbeStore(str(tmp_path))
+    store.replace_settings({**SETTINGS, "factions": ["veyrs"]})
+    assert ProbeStore(str(tmp_path)).settings()["factions"] == ["veyrs"]
+    assert store.available(_faction_entries()) == 2
 
 
 # ------------------------------------------------------------------ ne jamais resonder les mêmes

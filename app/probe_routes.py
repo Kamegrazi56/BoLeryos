@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .probe_store import METHODS, ProbeError
+from .probe_store import METHODS, ProbeError, wanted_faction
 from .spying import FACTIONS, RESOURCES
 
 NO_STORE = {"Cache-Control": "no-store"}
@@ -22,6 +22,7 @@ class ProbeRequest(BaseModel):
     method: str = Field(default="pilier", max_length=10)
     minimums: dict[str, int] = Field(default_factory=dict, max_length=3)
     delay_hours: int = Field(default=24, ge=0, le=100_000)
+    factions: list[str] = Field(default_factory=lambda: list(FACTIONS), max_length=10)
 
 
 class ProbeStartRequest(BaseModel):
@@ -41,7 +42,7 @@ def probe_payload(bot, known_planets: list[str]) -> dict:
     return {"settings": settings, "status": bot.errant_probe.status(), "planets": known_planets, "methods": METHODS,
             "resources": list(RESOURCES), "factions": {k: v for k, v in FACTIONS.items()}, "persistent": bot.probes.persistent,
             "bot_on": bot.scheduler.on, "sessions": list(reversed(bot.probes.sessions())), "retained": retained[:MAX_SHOWN],
-            "counts": {"classified": len(entries), "available": bot.probes.available(entries), "probed": sum(1 for r in records.values() if r["status"] == "done"),
+            "counts": {"classified": len(entries), "in_factions": sum(1 for e in entries if wanted_faction(e, settings["factions"])), "available": bot.probes.available(entries), "probed": sum(1 for r in records.values() if r["status"] == "done"),
                        "retained": len(retained)}}
 
 

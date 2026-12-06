@@ -30,8 +30,9 @@
     const c = data.counts;
     if (!data.settings.planet) return "Choisissez une planète de départ.";
     if (!c.classified) return "Aucun Errant classé sous cette planète : lancez un scan des Errants (avec le calibrage).";
-    const todo = $("probe-reuse").checked ? c.classified : c.available;
-    return `${c.classified} planète(s) d'Errant classée(s) sous cette planète ; ${todo} à sonder maintenant (délai de ${data.settings.delay_hours} h${$("probe-reuse").checked ? ", déjà sondées reprises" : ""}).`;
+    const todo = $("probe-reuse").checked ? c.in_factions : c.available;
+    const factions = c.in_factions === c.classified ? "" : `, dont ${c.in_factions} des factions cochées`;
+    return `${c.classified} planète(s) d'Errant classée(s) sous cette planète${factions} ; ${todo} à sonder maintenant (délai de ${data.settings.delay_hours} h${$("probe-reuse").checked ? ", déjà sondées reprises" : ""}).`;
   }
 
   function sessionRow(s) {
@@ -92,6 +93,12 @@
       input.dataset.resource = r;
       return el("label", {}, `Minimum ${r} `, input);
     }));
+    // Une case par faction : un Errant d'une faction décochée ne reçoit ni Drone ni Sonde.
+    $("probe-factions").replaceChildren(el("legend", { textContent: "Factions à sonder" }), ...Object.entries(data.factions).map(([id, label]) => {
+      const box = el("input", { type: "checkbox", checked: s.factions.includes(id), ariaLabel: `Sonder les ${label}` });
+      box.dataset.faction = id;
+      return el("label", { className: "switch" }, box, ` ${label}`);
+    }));
   }
 
   function render() {
@@ -106,8 +113,9 @@
   function formValue() {
     const minimums = {};
     document.querySelectorAll("#probe-minimums input[data-resource]").forEach((i) => { minimums[i.dataset.resource] = Number(i.value) || 0; });
+    const factions = [...document.querySelectorAll("#probe-factions input[data-faction]:checked")].map((i) => i.dataset.faction);
     return { planet: $("probe-planet").value, method: $("probe-method").value, count: Number($("probe-count").value) || 0,
-             delay_hours: Number($("probe-delay").value) || 0, minimums };
+             delay_hours: Number($("probe-delay").value) || 0, minimums, factions };
   }
 
   async function send(url, options) {
@@ -119,6 +127,7 @@
   ["probe-planet", "probe-method"].forEach((id) => $(id).addEventListener("change", () => { dirty = true; }));
   ["probe-count", "probe-delay"].forEach((id) => $(id).addEventListener("input", () => { dirty = true; }));
   $("probe-minimums").addEventListener("input", () => { dirty = true; });
+  $("probe-factions").addEventListener("change", () => { dirty = true; });
   $("probe-reuse").addEventListener("change", () => { if (data) $("probe-preview").textContent = previewLine(); });
 
   async function save() {

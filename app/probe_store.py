@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .planning import TIMEZONE
-from .spying import MAX_AMOUNT, RESOURCES
+from .spying import FACTIONS, MAX_AMOUNT, RESOURCES
 
 FILE_NAME = "errant_probes.json"
 METHODS = {"pilier": "Pilier (Drone)", "sonde": "Sonde"}
@@ -28,7 +28,8 @@ MAX_SESSIONS = 30
 STAMP = "%Y-%m-%d %H:%M:%S"
 # Statuts d'une planète tentée : « done » = rapport lu ; les autres = refus du jeu, propres au moyen utilisé.
 DONE, OUT_OF_RANGE, CLOSED, REFUSED = "done", "out_of_range", "closed", "refused"
-DEFAULT_SETTINGS: dict = {"planet": "", "count": 50, "method": "pilier", "minimums": {r: 0 for r in RESOURCES}, "delay_hours": 24}
+DEFAULT_SETTINGS: dict = {"planet": "", "count": 50, "method": "pilier", "minimums": {r: 0 for r in RESOURCES}, "delay_hours": 24,
+                          "factions": list(FACTIONS)}  # GRAZI-183 : toutes les factions cochées par défaut (comportement d'avant)
 
 
 class ProbeError(Exception):
@@ -73,9 +74,21 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
                 errors.append(f"Minimum de {r} : un nombre entier positif (0 = ressource ignorée).")
             else:
                 out["minimums"][r] = minimums.get(r, 0)
+    _check_factions(data, out, errors)
     if errors:
         raise ProbeError(errors)
     return out
+
+
+def _check_factions(data: dict, out: dict, errors: list[str]) -> None:
+    """Factions d'Errants à sonder : au moins une ; toutes si le fichier n'en dit rien (anciens fichiers)."""
+    factions = data.get("factions", list(FACTIONS))
+    if not isinstance(factions, list) or any(f not in FACTIONS for f in factions):
+        errors.append(f"Factions : parmi {', '.join(FACTIONS.values())}.")
+    elif not factions:
+        errors.append("Factions : cochez au moins une faction à sonder.")
+    else:
+        out["factions"] = [f for f in FACTIONS if f in factions]  # ordre fixe, sans doublon
 
 
 def exceeds(resources: dict, minimums: dict) -> bool:
@@ -107,9 +120,16 @@ def is_fresh(record: dict | None, method: str, delay_hours: int, now: datetime, 
     return record.get("method") == method
 
 
-def pick_targets(entries: list[dict], records: dict, method: str, delay_hours: int, now: datetime, reuse: bool = False) -> list[dict]:
-    """Planètes d'Errants à tenter, dans l'ordre du classement (celui de la planète de départ), sans celles déjà sondées."""
-    return [e for e in entries if not is_fresh(records.get(e["address"]), method, delay_hours, now, reuse)]
+def wanted_faction(entry: dict, factions: list[str] | None) -> bool:
+    """Vrai si l'Errant est d'une faction cochée. Toutes cochées : aucun filtre. Sinon une faction illisible n'est pas sondée par erreur."""
+    return not factions or len(factions) >= len(FACTIONS) or entry.get("faction") in factions
+
+
+def pick_targets(entries: list[dict], records: dict, method: str, delay_hours: int, now: datetime, reuse: bool = False,
+                 factions: list[str] | None = None) -> list[dict]:
+    """Planètes d'Errants à tenter, dans l'ordre du classement (celui de la planète de départ), sans celles déjà sondées
+    ni celles d'une faction non cochée (aucun Drone ni Sonde n'y part)."""
+    return [e for e in entries if wanted_faction(e, factions) and not is_fresh(records.get(e["address"]), method, delay_hours, now, reuse)]
 
 
 def idle_session() -> dict:
@@ -185,7 +205,7 @@ class ProbeStore:
     def available(self, entries: list[dict], reuse: bool = False) -> int:
         """Nombre de planètes de la liste qui seraient tentées maintenant (aperçu avant le lancement)."""
         s = self._settings
-        return len(pick_targets(entries, self._records, s["method"], s["delay_hours"], _now(), reuse))
+        return len(pick_targets(entries, self._records, s["method"], s["delay_hours"], _now(), reuse, s["factions"]))
 
     def _refresh_over(self) -> None:
         """Recalcule « retenu » avec les minimums actuels, sans resonder : changer un seuil met la liste à jour."""
