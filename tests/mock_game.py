@@ -342,7 +342,7 @@ function galaxyMain() {
   const rep = ui.report;
   const report = rep ? `<div role="dialog" aria-label="Espionnage"><div><span>Rapport de drone : ${rep.planet}</span>`
     + '<button type="button" id="rclose" aria-label="Fermer le message">x</button><button type="button" id="rdel" aria-label="Supprimer le message">d</button></div>'
-    + Object.entries(rep.resources).map(([k, v]) => `<div><span>${k}</span><span>${int(v)}</span></div>`).join('') + '</div>' : '';
+    + '<dl class="message-report-resources">' + Object.values(rep.resources).map((v) => `<div><dt><img alt=""></dt><dd>${int(v)}</dd></div>`).join('') + '</dl></div>' : '';  // vrai jeu : l'étiquette est une icône
   return '<h2>Galaxie</h2><input aria-label="Recherche de destination">' + zoom + `<section class="continuous-inspector__list" ${ui.paged ? 'style="overflow-y:auto;height:60px"' : ''}>` + rows + breaches + free + more + '</section>' + toast + report + ruinPanel() + mailModal();
 }
 // Opérations › Exploration : cible, modèles, unités, copies, durée, lancement (structure du vrai jeu).

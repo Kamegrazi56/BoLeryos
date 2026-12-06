@@ -39,8 +39,17 @@ OUTCOME_JS = (
 REPORT_JS = """(names) => {
   const dialog = document.querySelector('[role=dialog][aria-label="Espionnage"]');
   if (!dialog) return null;
-  const leaves = [...dialog.querySelectorAll('*')].filter((e) => !e.children.length).map((e) => (e.textContent || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
+  const text = (e) => (e ? (e.textContent || '').replace(/\\s+/g, ' ').trim() : '');
+  const leaves = [...dialog.querySelectorAll('*')].filter((e) => !e.children.length).map(text).filter(Boolean);
   const out = { title: leaves.find((t) => /^Rapport/i.test(t)) || '' };
+  // Vrai jeu (Asterion, 2026-12-06) : `dl.message-report-resources`, une ligne par ressource dans l'ordre Fer, Cristal, Éther ; l'étiquette
+  // n'est qu'une icône. Si le jeu écrit un jour le nom, on le préfère à l'ordre.
+  const lines = [...dialog.querySelectorAll('dl.message-report-resources > div')].map((d) => ({ label: text(d.querySelector('dt')), value: text(d.querySelector('dd')) }));
+  if (lines.length === names.length) {
+    const named = names.every((n) => lines.some((l) => l.label === n));
+    names.forEach((n, i) => { out[n] = (named ? lines.find((l) => l.label === n) : lines[i]).value || null; });
+    return out;
+  }
   for (const name of names) {
     const at = leaves.indexOf(name);
     out[name] = at >= 0 ? (leaves.slice(at + 1).find((t) => /\\d/.test(t)) || null) : null;
