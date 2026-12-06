@@ -51,6 +51,27 @@ HOLD_JS = """() => {
 }"""
 
 
+# Page Appareils spécialisés (relevé du vrai jeu, Kael 06/12) : une carte par appareil, avec le nom (h3), le stock en coin et un
+# bloc « FRET » suivi de la soute d'UNE unité (Petit Transporteur 24 000, Grand Transporteur 120 000). C'est la soute que la page des
+# Piliers ne donne pas par unité. Une carte sans « FRET » (ex. Résonateur de Trame) est ignorée : on ne remonte jamais jusqu'à la grille.
+FRET_JS = """() => {
+  const text = (el) => (el.textContent || '').replace(/\\s+/g, ' ').trim();
+  const hasFret = (box) => [...box.querySelectorAll('*')].some((e) => e.children.length === 0 && /^FRET$/i.test(text(e)));
+  const rows = [];
+  for (const title of document.querySelectorAll('main h3')) {
+    if (!title.getClientRects().length) continue;
+    let box = title.parentElement;
+    while (box && box.tagName !== 'MAIN' && !hasFret(box)) box = box.parentElement;
+    if (!box || box.tagName === 'MAIN' || box.querySelectorAll('h3').length !== 1) continue;
+    const leaves = [...box.querySelectorAll('*')].filter((e) => e.children.length === 0 && text(e));
+    const i = leaves.findIndex((e) => /^FRET$/i.test(text(e)));
+    const value = leaves.slice(i + 1).find((e) => !/^FRET$/i.test(text(e)));
+    if (i >= 0 && value) rows.push({ name: text(title), fret: text(value) });
+  }
+  return rows;
+}"""
+
+
 def parse_volume(text: str | None) -> int | None:
     """« 2 968 928 m³ » ou « Espace libre : 2 968 448 m³ » → entier. None si illisible."""
     raw = (text or "").split(":")[-1].replace("m³", "").replace("m3", "").strip()
@@ -58,6 +79,16 @@ def parse_volume(text: str | None) -> int | None:
         return int(parse_amount(raw)) if raw else None
     except ValueError:
         return None
+
+
+def parse_frets(rows: list[dict]) -> dict[str, int]:
+    """Lignes brutes de FRET_JS → {nom: soute d'une unité}. Une soute illisible ou nulle est ignorée (on ne devine pas)."""
+    out: dict[str, int] = {}
+    for row in rows or []:
+        volume = parse_volume(str(row.get("fret", "")))
+        if volume and volume > 0 and row.get("name"):
+            out[str(row["name"])] = volume
+    return out
 
 
 def parse_available(rows: list[dict]) -> dict[str, int]:

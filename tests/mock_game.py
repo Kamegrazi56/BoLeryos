@@ -292,8 +292,12 @@ function prodMain(p, s) {
       + '<div data-testid="population-grid"><div class="card"><div class="badge"><span>2 507 383</span></div><h3>Soldat</h3></div>' + cards + '</div>';
   }
   if (s === 'specialized') {
+    // Vrai jeu (Kael 06/12) : une carte de transporteur porte « FRET » puis la soute d'UNE unité ; les autres cartes n'en ont pas.
+    const fret = (n) => CAPACITY[n] && /Transporteur/.test(n) ? `<div><span class="sr-only">Fret</span><span>FRET</span><span>${int(CAPACITY[n])}</span></div>` : '';
+    const lines = items('specialized');
+    const petit = lines.some((i) => i.name === 'Petit Transporteur') ? '' : `<div class="card"><h3>Petit Transporteur</h3>${fret('Petit Transporteur')}</div>`;
     return '<h2>Appareils spécialisés</h2><div data-testid="special-unit-grid"><div class="card"><h3>Résonateur de Trame (RT)</h3><span>Flux</span><span>3 987</span></div>'
-      + items('specialized').map((i) => prodCard(i, 'Lancer')).join('') + '</div>';
+      + lines.map((i) => prodCard(i, 'Lancer').replace('</h3>', '</h3>' + fret(i.name))).join('') + petit + '</div>';
   }
   if (s === 'defense') {
     return '<h2>DÉFENSE</h2><div data-testid="defense-grid"><div class="card"><h3>Iris des Piliers</h3><button type="button">Activer +1</button></div>'

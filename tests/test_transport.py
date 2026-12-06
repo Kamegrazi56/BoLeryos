@@ -211,21 +211,29 @@ def _two_transporter_types_with_a_static_hold(game_client, game) -> None:
     _set(game_client)
 
 
-def test_pillars_use_the_hold_read_on_the_fleet_page_when_the_pillar_page_cannot_give_it(game_client, game):
+def test_pillars_with_two_transporter_types_read_the_hold_on_the_specialized_devices_page(game_client, game):
+    """GRAZI-189 : « FRET » d'une carte de la page Appareils spécialisés = soute d'une unité (Petit 24 000, Grand 120 000 sur Kael)."""
     _two_transporter_types_with_a_static_hold(game_client, game)
-    _bot(game_client).transport_ships.set_planet(EGIDE, [{"name": "Grand Transporteur", "available": 43025, "cargo": 10**7, "free": 10**7 - 480}])
     _run(game_client)
     [sent] = _transports(game)
-    assert {n for n, q in sent["units"].items() if int(q or 0)} == {"Grand Transporteur"}  # le Petit, soute inconnue, reste au sol
+    assert {n for n, q in sent["units"].items() if int(q or 0)} == {"Grand Transporteur"}  # 1 Grand = 1e7 m³ sur le faux jeu
     assert sent["cargo"]["Fer"] == 143_765_000 + DISPLAY_SLACK
 
 
-def test_an_unreadable_pillar_hold_says_what_the_page_showed(game_client, game):
+def test_the_fret_of_the_specialized_devices_page_is_read_card_by_card():
+    from app.transport_ships import parse_frets
+    rows = [{"name": "Petit Transporteur", "fret": "24 000"}, {"name": "Grand Transporteur", "fret": "120\u202f000"},
+            {"name": "Sonde Spatiale", "fret": "—"}, {"name": "", "fret": "5"}]
+    assert parse_frets(rows) == {"Petit Transporteur": 24000, "Grand Transporteur": 120000}  # illisible ou sans nom : ignoré
+
+
+def test_an_unreadable_pillar_hold_says_what_the_pages_showed(game_client, game):
     _two_transporter_types_with_a_static_hold(game_client, game)
+    game.set_pillars(units={EGIDE: {"Grand Transporteur": 0, "Petit Transporteur": 0, "Transporteur X": 3}})  # type sans « FRET » ni soute lisible
     _run(game_client)
     assert _transports(game) == []
     events = " ".join(e["msg"] for e in game_client.get("/api/events").json())
-    assert "soute des transporteurs illisible" in events and "Grand Transporteur : 43025" in events and "capacité «" in events
+    assert "soute des transporteurs illisible" in events and "Transporteur X : 3" in events and "fret lu sur Appareils spécialisés" in events
 
 
 def test_a_donor_without_any_transporter_says_so_instead_of_asking_for_a_model(game_client, game):

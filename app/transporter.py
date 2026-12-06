@@ -19,6 +19,8 @@ import random
 import re
 import time
 
+from playwright.async_api import Error as PlaywrightError
+
 from . import human
 from .builder import UNCONFIRMED_LIMIT, debit_seen, parse_duration
 from .excavator import wait_enabled
@@ -27,7 +29,7 @@ from .explorer import CLEAR_MARK_JS, LAUNCH_STATE_JS, MARK_TARGET_JS, TARGET_ATT
 from .numbers import parse_amount
 from .planets import GameUiError, Interrupted
 from .slots import MISSIONS_COUNT_JS, allowance
-from .transport_ships import HOLD_JS, SHIP_ROWS_JS, fit_cargo, parse_available, parse_volume, pick_ships, transporters
+from .transport_ships import FRET_JS, HOLD_JS, SHIP_ROWS_JS, fit_cargo, parse_available, parse_frets, parse_volume, pick_ships, transporters
 from .transports import RESOURCES, with_margin
 
 PAGE_WAIT_SECONDS = 10.0
@@ -185,6 +187,7 @@ class TransportPass(ExplorationPass):
             room, why = await self._room()
             if room <= 0:
                 return {}, f"plus de place de mission ({why})"
+        frets = await self._pillar_frets(donor) if method == "PILLARS" else {}
         await self._open_transport(method)
         await self._select_planet(donor)
         await self._settle(donor)
@@ -194,7 +197,7 @@ class TransportPass(ExplorationPass):
         if not await self._pick_target(target, coords):
             return {}, f"destination {target} refusée par le jeu"
         go = page.locator(LAUNCH_IDS[method])
-        wanted, why = await self._compose(donor, method, choice, wanted, go)
+        wanted, why = await self._compose(donor, method, choice, wanted, go, frets)
         if not wanted:
             return {}, why
         sent = await self._cargo_values(wanted)
@@ -220,12 +223,12 @@ class TransportPass(ExplorationPass):
         return {}, "envoi non confirmé"
 
     async def _compose(self, donor: str, method: str, choice: list[str], wanted: dict[str, int],
-                       go) -> tuple[dict[str, int], str]:
+                       go, frets: dict[str, int]) -> tuple[dict[str, int], str]:
         """Compose l'envoi et remplit la cargaison jusqu'à ce que le lancement soit possible.
         Retourne (cargaison prête, raison d'échec) ; cargaison vide = échec."""
         if method == "FLEET":
             return await self._compose_ships(donor, choice, wanted, go)
-        return await self._compose_pillars(wanted, go)
+        return await self._compose_pillars(wanted, go, frets)
 
     async def _ready(self, wanted: dict[str, int], go) -> tuple[dict[str, int], str]:
         """Attend que le lancement soit possible, sans l'avertissement « la planète cible ne peut pas accueillir autant de
@@ -271,32 +274,49 @@ class TransportPass(ExplorationPass):
         ready, why = await self._ready(wanted, go)
         return (ready, "") if ready else ({}, why or await self._blocked_reason())
 
-    async def _compose_pillars(self, wanted: dict[str, int], go) -> tuple[dict[str, int], str]:
+    async def _compose_pillars(self, wanted: dict[str, int], go, frets: dict[str, int]) -> tuple[dict[str, int], str]:
         """Voie Piliers (GRAZI-152) : aucun modèle, la planète donneuse n'a besoin que de petits ou grands transporteurs.
-        Le nombre d'unités est calculé pour porter la cargaison, dans la limite du stock affiché."""
+        Le nombre d'unités est calculé pour porter la cargaison, dans la limite du stock affiché. Soute d'une unité : celle
+        lue sur la page de Piliers quand elle bouge avec la saisie, sinon le « FRET » de la page Appareils spécialisés (GRAZI-189)."""
         available = parse_available(await self.page.evaluate(SHIP_ROWS_JS))
         names = transporters(available)
         if not names:
             return {}, "aucun petit ni grand transporteur sur la planète donneuse"
-        hold = {name: await self._pillar_hold(name, available, names) or self.bot.transport_ships.hold_of(name) or 0
-                for name in names}
+        hold = {name: await self._pillar_hold(name, available, names) or frets.get(name) or 0 for name in names}
         counts, room = pick_ships(names, available, hold, sum(wanted.values()))
         if not counts:
-            return {}, await self._unreadable_hold_reason(names, available)
+            return {}, await self._unreadable_hold_reason(names, available, frets)
         return await self._load(counts, room, wanted, go)
 
-    async def _unreadable_hold_reason(self, names: list[str], available: dict[str, int]) -> str:
-        """Raison d'échec avec ce que la page affichait vraiment : sans cela, un journal ne dit pas pourquoi la soute est illisible."""
+    async def _unreadable_hold_reason(self, names: list[str], available: dict[str, int], frets: dict[str, int]) -> str:
+        """Raison d'échec avec ce que les pages affichaient vraiment : sans cela, un journal ne dit pas pourquoi la soute est illisible."""
         seen = await self.page.evaluate(HOLD_JS)
         stock = ", ".join(f"{n} : {available.get(n, 0)}" for n in names)
+        fret = ", ".join(f"{n} : {v}" for n, v in frets.items()) or "aucun lu"
         return (f"soute des transporteurs illisible sur la page des Piliers (stock {stock} ; capacité « {seen['capacity']} », "
-                f"espace libre « {seen['free']} » ; aucune soute connue par un relevé des vaisseaux)")
+                f"espace libre « {seen['free']} » ; fret lu sur Appareils spécialisés : {fret})")
+
+    async def _pillar_frets(self, donor: str) -> dict[str, int]:
+        """Soute d'UNE unité de chaque appareil, lue sur Appareils spécialisés (champ « FRET » de la carte). Lecture seule ;
+        jamais d'exception : une page qui ne répond pas donne {} et on retombe sur la lecture de la page des Piliers."""
+        try:
+            await self._goto("specialized")
+            await self._select_planet(donor)
+            end = time.monotonic() + PAGE_WAIT_SECONDS
+            while time.monotonic() < end:
+                found = parse_frets(await self.page.evaluate(FRET_JS))
+                if found:
+                    return found
+                await asyncio.sleep(0.5)
+        except (GameUiError, PlaywrightError) as exc:
+            self.bot.log(f"Transport : soute lue sur Appareils spécialisés impossible ({exc}).", "warn", event=True)
+        return {}
 
     async def _pillar_hold(self, name: str, available: dict[str, int], names: list[str]) -> int | None:
         """Soute utilisable d'UNE unité. La page lit « Capacité de soute » ; si elle ne bouge pas quand on saisit 1 (cas du vrai
         jeu le 05/12 : capacité de tout le stock, 139 000 m³ par Grand Transporteur), elle est divisée par le stock quand un seul
-        type de transporteur existe. Sinon inconnue ici : `_compose_pillars` se rabat sur la soute relevée sur la page Flotte
-        (même modèle de vaisseau), à défaut le type est sauté plutôt que deviné."""
+        type de transporteur existe. Sinon inconnue ici : `_compose_pillars` se rabat sur le « FRET » de la page Appareils
+        spécialisés, à défaut le type est sauté plutôt que deviné."""
         before = await self.page.evaluate(HOLD_JS)
         cargo, free = await self._measure_ship(name)
         if cargo != parse_volume(before["capacity"]):
