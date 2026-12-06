@@ -14,13 +14,22 @@ from . import interruptions
 from .config import Settings
 
 
+# Pause entre deux actions choisie par instance dans Réglages › Compte et univers (clé : dossier de données de l'instance).
+_ACTION_DELAYS: dict[str, tuple[float, float]] = {}
+
+
+def set_action_delay(data_dir: str, low: float, high: float) -> None:
+    _ACTION_DELAYS[data_dir] = (low, high)
+
+
 async def think(s: Settings, delay: tuple[float, float] | None = None) -> None:
     """Pause de « réflexion » entre deux actions.
 
-    Durée aléatoire dans `delay` (minimum, maximum) s'il est donné, sinon dans [human_delay_min, human_delay_max].
+    Durée aléatoire dans `delay` (minimum, maximum) s'il est donné, sinon dans le réglage de l'instance (Réglages › Compte et univers), à défaut [human_delay_min, human_delay_max].
     """
     if s.human_mode:
-        low, high = delay if delay else (s.human_delay_min, s.human_delay_max)
+        chosen = _ACTION_DELAYS.get(s.data_dir or "")
+        low, high = delay or chosen or (s.human_delay_min, s.human_delay_max)
         await asyncio.sleep(random.uniform(low, high))
 
 

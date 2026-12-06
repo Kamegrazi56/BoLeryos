@@ -157,3 +157,39 @@ def test_think_uses_the_given_delay(monkeypatch):
     recorded.clear()
     asyncio.run(human.think(s))  # sans délai donné : valeurs habituelles
     assert 0.4 <= recorded[0] <= 1.4
+
+
+# ------------------------------------------------------------------------ pause entre actions (GRAZI-175)
+def test_action_delay_default_and_validation():
+    assert validate({})["action_delay"] == {"min_seconds": 0.4, "max_seconds": 1.4}
+    assert validate({"action_delay": {"min_seconds": 0.2, "max_seconds": 0.7}})["action_delay"] == {"min_seconds": 0.2, "max_seconds": 0.7}
+    for bad in ({"min_seconds": 3, "max_seconds": 2}, {"min_seconds": -1, "max_seconds": 2}, {"min_seconds": 0, "max_seconds": 61},
+                {"min_seconds": "1", "max_seconds": 2}, {"min_seconds": 1}):
+        with pytest.raises(PreferencesError, match="Actions"):
+            validate({"action_delay": bad})
+
+
+def test_action_delay_is_saved_and_reloaded(tmp_path):
+    Preferences(str(tmp_path)).update({"action_delay": {"min_seconds": 0.2, "max_seconds": 0.6}})
+    assert Preferences(str(tmp_path)).get()["action_delay"] == {"min_seconds": 0.2, "max_seconds": 0.6}
+
+
+def test_think_uses_the_instance_action_delay(settings, tmp_path, monkeypatch):
+    """La pause entre actions suit le réglage de l'instance (clé : son dossier de données) ; une autre instance garde la sienne."""
+    slept: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr(human.asyncio, "sleep", fake_sleep)
+    mine, other = tmp_path / "a", tmp_path / "b"
+    mine.mkdir()
+    other.mkdir()
+    Preferences(str(mine)).update({"action_delay": {"min_seconds": 0.05, "max_seconds": 0.06}})
+    cfg = replace(settings, human_mode=True, data_dir=str(mine))
+    asyncio.run(human.think(cfg))
+    assert 0.05 <= slept[-1] <= 0.06
+    asyncio.run(human.think(replace(cfg, data_dir=str(other))))  # instance sans réglage : valeurs de la configuration
+    assert cfg.human_delay_min <= slept[-1] <= cfg.human_delay_max
+    asyncio.run(human.think(cfg, (7.0, 7.0)))  # un délai donné explicitement garde la priorité
+    assert slept[-1] == 7.0

@@ -12,6 +12,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from . import human
 from .engine import DEFAULT_ENGINE, ENGINES
 
 MAX_UNIVERSE_LENGTH = 60
@@ -23,6 +24,7 @@ DEFAULTS: dict = {
     "universe": "",  # univers où entrer automatiquement (nom affiché sur la page de choix) ; vide = demander
     "engine": DEFAULT_ENGINE,  # moteur de l'instance : « browser » (Chromium piloté) ; voir engine.py
     "login_delay": {"min_seconds": 0.4, "max_seconds": 1.4},  # pause avant chaque clic ou saisie de la connexion
+    "action_delay": {"min_seconds": 0.4, "max_seconds": 1.4},  # pause « humaine » entre deux actions dans le jeu (GRAZI-175)
     "catalog": {"universes": [], "planets": [], "models": []},  # suggestions, entretenues par le bot
 }
 
@@ -31,6 +33,24 @@ class PreferencesError(Exception):
     def __init__(self, errors: list[str]) -> None:
         super().__init__(" ; ".join(errors))
         self.errors = errors
+
+
+def _delay_pair(delay, label: str, errors: list[str]) -> dict | None:
+    """Délais minimum et maximum (secondes) valides, sinon None et une erreur lisible."""
+    try:
+        raw = (delay["min_seconds"], delay["max_seconds"])
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in raw):
+            raise ValueError
+        low, high = float(raw[0]), float(raw[1])
+        if not (0 <= low <= MAX_DELAY_SECONDS and 0 <= high <= MAX_DELAY_SECONDS):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        errors.append(f"{label} : délais entre 0 et {MAX_DELAY_SECONDS:g} secondes.")
+        return None
+    if low > high:
+        errors.append(f"{label} : le délai minimum dépasse le délai maximum.")
+        return None
+    return {"min_seconds": low, "max_seconds": high}
 
 
 def validate(data: dict) -> dict:
@@ -47,19 +67,10 @@ def validate(data: dict) -> dict:
         errors.append(f"Moteur : choisissez parmi {', '.join(ENGINES)}.")
     else:
         merged["engine"] = engine
-    delay = data.get("login_delay", merged["login_delay"])
-    try:
-        raw = (delay["min_seconds"], delay["max_seconds"])
-        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in raw):
-            raise ValueError
-        low, high = float(raw[0]), float(raw[1])
-        if not (0 <= low <= MAX_DELAY_SECONDS and 0 <= high <= MAX_DELAY_SECONDS):
-            raise ValueError
-        if low > high:
-            errors.append("Connexion : le délai minimum dépasse le délai maximum.")
-        merged["login_delay"] = {"min_seconds": low, "max_seconds": high}
-    except (KeyError, TypeError, ValueError):
-        errors.append(f"Connexion : délais entre 0 et {MAX_DELAY_SECONDS:g} secondes.")
+    for key, label in (("login_delay", "Connexion"), ("action_delay", "Actions")):
+        pair = _delay_pair(data.get(key, merged[key]), label, errors)
+        if pair:
+            merged[key] = pair
     if errors:
         raise PreferencesError(errors)
     return merged
@@ -74,6 +85,13 @@ class Preferences:
             return
         source = self._path if self._path.exists() else folder / "automation.json"  # type: ignore[union-attr]
         self._load(source)
+        self._apply_action_delay()
+
+    def _apply_action_delay(self) -> None:
+        """Rend la pause entre actions de cette instance effective (le dossier de données identifie l'instance)."""
+        if self._path is not None:
+            d = self._data["action_delay"]
+            human.set_action_delay(str(self._path.parent), d["min_seconds"], d["max_seconds"])
 
     def _load(self, source: Path) -> None:
         if not source.exists():
@@ -102,12 +120,13 @@ class Preferences:
     def update(self, data: dict) -> dict:
         """Les clés absentes de `data` restent inchangées : la page n'envoie que ce qu'elle modifie."""
         merged = self.get()
-        for key in ("universe", "engine", "login_delay"):
+        for key in ("universe", "engine", "login_delay", "action_delay"):
             if key in data:
                 merged[key] = {**merged[key], **data[key]} if isinstance(data[key], dict) else data[key]
         cleaned = validate(merged)
         cleaned["catalog"] = self._data["catalog"]  # entretenu par le bot, jamais modifié par l'utilisateur
         self._data = cleaned
+        self._apply_action_delay()
         self._save()
         return self.get()
 

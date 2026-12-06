@@ -150,6 +150,16 @@ def test_login_delay_is_saved_and_a_bad_range_is_refused(ui):
     assert _saved(app)["login_delay"]["min_seconds"] == 2.0
 
 
+def test_action_delay_is_saved_from_the_account_page(ui):
+    """GRAZI-175 : la pause entre actions se règle dans Compte et univers, sans toucher au conteneur."""
+    page, _, app = ui
+    _edit(page, lambda: (page.fill("#action-delay-min", "0.2"), page.fill("#action-delay-max", "0.7")))
+    assert _saved(app)["action_delay"] == {"min_seconds": 0.2, "max_seconds": 0.7}
+    page.fill("#action-delay-min", "5")
+    page.wait_for_function("document.querySelector('#save-msg').className.includes('error')", timeout=5000)
+    assert _saved(app)["action_delay"]["min_seconds"] == 0.2
+
+
 def test_entering_the_account_makes_the_bot_connect_by_itself(settings, game):
     """Comme TBot : identifiants saisis sur l'Accueil + univers de l'instance, et le bot se connecte tout seul."""
     from dataclasses import replace as _replace
@@ -937,12 +947,19 @@ def test_errants_probe_section_saves_the_settings_lists_the_retained_errants_and
     rows = page.locator("#probe-body tr")
     assert rows.count() == 1  # seul l'Errant au-dessus d'un minimum est listé (Ann reste connue, pour ne pas être resondée)
     cells = rows.nth(0).locator("td").all_text_contents()
-    assert cells[:2] == ["Kairo", "Noctes"] and cells[2].startswith("Kairo 7 — M69 34 68") and "5" in cells[3] and cells[6:] == ["06/12/2026 09:54", "Sonde"]
+    assert cells[:2] == ["Kairo", "Noctes"] and cells[2].startswith("Kairo 7 — M69 34 68") and "5" in cells[3] and cells[6:] == ["06/12/2026 09:54", "Sonde", "Attaqué"]
     assert rows.nth(0).locator("td.over").all_text_contents() == [cells[3]]  # seul le Fer dépasse son minimum
     assert "Errants retenus (1)" in page.text_content("#probe-retained-title") and "Séances effectuées (1)" in page.text_content("#probe-sessions-title")
     assert page.locator("#probe-sessions tr").nth(0).locator("td").all_text_contents()[:6] == ["06/12/2026", "09:50:01", "Colonie 1", "Sonde", "2", "1"]
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     rows.nth(0).locator("button.copy-coords").click()
+    # « Attaqué » (GRAZI-175) : la ligne est barrée, le bouton devient « Rétablir », et la marque est gardée par le bot
+    rows.nth(0).get_by_role("button", name="Attaqué").click()
+    page.wait_for_function("document.querySelector('#probe-body tr.attacked') !== null")
+    assert rows.nth(0).locator("td").first.evaluate("e => getComputedStyle(e).textDecorationLine") == "line-through"
+    assert rows.nth(0).get_by_role("button", name="Rétablir").count() == 1 and bot.probes.retained()[0]["attacked"] is True
+    rows.nth(0).get_by_role("button", name="Rétablir").click()
+    page.wait_for_function("document.querySelector('#probe-body tr.attacked') === null")
     page.wait_for_function("document.querySelector('#probe-body button.copy-coords').textContent.startsWith('Copié')")
     assert page.evaluate("navigator.clipboard.readText()") == "M69 34 68"
     page.select_option("#probe-planet", "Colonie 1")

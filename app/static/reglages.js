@@ -1,4 +1,4 @@
-// Page Réglages : délai de connexion, moteur de lecture, scan des planètes.
+// Page Réglages : délai de connexion, pause entre les actions, moteur de lecture, scan des planètes.
 const { el, fmt, table, help } = window.ui;
 const $ = (id) => document.getElementById(id);
 document.querySelectorAll("[data-help-text]").forEach((node) => node.replaceWith(help(node.dataset.helpText)));
@@ -16,6 +16,7 @@ async function savePreferences() {
   const body = {
     engine: $("engine").value,
     login_delay: { min_seconds: Number($("login-delay-min").value), max_seconds: Number($("login-delay-max").value) },
+    action_delay: { min_seconds: Number($("action-delay-min").value), max_seconds: Number($("action-delay-max").value) },
   };
   try {
     const res = await fetch("/api/preferences", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -35,9 +36,11 @@ async function loadPreferences() {
     if (document.activeElement !== $("engine") && [...$("engine").options].some((o) => o.value === p.engine)) $("engine").value = p.engine;
     if (document.activeElement !== $("login-delay-min")) $("login-delay-min").value = p.login_delay.min_seconds;
     if (document.activeElement !== $("login-delay-max")) $("login-delay-max").value = p.login_delay.max_seconds;
+    if (document.activeElement !== $("action-delay-min")) $("action-delay-min").value = p.action_delay.min_seconds;
+    if (document.activeElement !== $("action-delay-max")) $("action-delay-max").value = p.action_delay.max_seconds;
   } catch { /* le bot redémarre : on réessaie */ }
 }
-["engine", "login-delay-min", "login-delay-max"].forEach((id) => {
+["engine", "login-delay-min", "login-delay-max", "action-delay-min", "action-delay-max"].forEach((id) => {
   $(id).addEventListener($(id).type === "number" ? "input" : "change", () => {
     if ($(id).value === "" && $(id).type === "number") return;
     scheduleSave();

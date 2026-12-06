@@ -96,6 +96,7 @@ class PreferencesRequest(BaseModel):
     universe: str | None = Field(default=None, max_length=MAX_UNIVERSE_LENGTH)
     engine: str | None = Field(default=None, max_length=20)  # moteur de l'instance (voir engine.py)
     login_delay: dict | None = None
+    action_delay: dict | None = None  # pause entre deux actions dans le jeu
 
 
 class FeatureRequest(BaseModel):
