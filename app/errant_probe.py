@@ -27,6 +27,7 @@ from .ruin_pages import RuinPages
 from .spy import CLOSED_RE, read_amount
 from .spy_clicks import COUNT_MESSAGES_JS, DIALOG_OPEN_JS, OUTCOME_JS, REPORT_JS, SpyClicks
 from .spying import RESOURCES
+from .step_clock import StepClock, lap
 
 BATCH_SIZE = 10  # Sondes lancées avant d'aller lire leurs rapports (la Messagerie n'est ouverte qu'une fois par lot)
 COLLECT_SECONDS = 900.0  # temps laissé à un lot de Sondes pour arriver (le trajet dépend de la distance)
@@ -201,14 +202,17 @@ class ProbeCampaign(SpyClicks, RuinPages):
     # ------------------------------------------------------------------ une planète d'Errant
     async def _one(self, target: dict, settings: dict) -> None:
         method = settings["method"]
+        clock = StepClock()
         await self._messages_gone()  # un message du jeu encore affiché peut masquer la recherche, et un identique ne serait pas répété
+        lap(clock, "message précédent")
         try:
-            await self.search_ruin(target["address"], submit=False)  # sans Entrée : voir RuinPages.search_ruin
+            await self.search_ruin(target["address"], submit=False, clock=clock)  # sans Entrée : voir RuinPages.search_ruin
         except GameUiError as exc:
             self._miss(target, str(exc))
             return
         self._misses = 0
         state = await self._wait_row(target["address"], LABELS[method])
+        lap(clock, "ligne de la planète")
         if state != "ok":
             self._unusable(target, method, state)
             return
@@ -219,10 +223,12 @@ class ProbeCampaign(SpyClicks, RuinPages):
             await human.click(self.page, self.page.locator(f"[{MARK}]").first, self.settings)
         finally:
             await self.page.evaluate(CLEAR_JS, MARK)
+        lap(clock, f"clic {LABELS[method]}")
         if method == "pilier":
-            await self._after_drone(target, settings, before)
+            await self._after_drone(target, settings, before, clock)
         else:
             await self._after_sonde(target, before, launched)
+        self.bot.log(f"Sondage des Errants : durées de {target['address']} — {clock.summary()}.")
 
     def _miss(self, target: dict, why: str) -> None:
         self._misses += 1
@@ -257,8 +263,9 @@ class ProbeCampaign(SpyClicks, RuinPages):
             await human.click(self.page, tab.first, self.settings)
 
     # ------------------------------------------------------------------ réponse du jeu
-    async def _after_drone(self, target: dict, settings: dict, before: int) -> None:
+    async def _after_drone(self, target: dict, settings: dict, before: int, clock: StepClock) -> None:
         outcome = await self._outcome(before)
+        lap(clock, "réponse du jeu")
         if outcome is None:
             self._status["errors"] += 1
             self.bot.log(f"Sondage des Errants : aucune réponse du jeu pour {target['name']} ({target['address']}).", "warn", event=True)
@@ -266,7 +273,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
             self._refused(target, settings["method"], outcome["text"])
         else:
             self._refusals = 0
-            await self._read_drone(target, settings)
+            await self._read_drone(target, settings, clock)
 
     async def _after_sonde(self, target: dict, before: int, launched: datetime) -> None:
         end = time.monotonic() + ACK_SECONDS
@@ -295,10 +302,11 @@ class ProbeCampaign(SpyClicks, RuinPages):
         if self._refusals >= REFUSAL_LIMIT:
             raise Interrupted(f"{REFUSAL_LIMIT} refus de suite (dernier message : « {text} »)")
 
-    async def _read_drone(self, target: dict, settings: dict) -> None:
+    async def _read_drone(self, target: dict, settings: dict, clock: StepClock) -> None:
         raw = await self.page.evaluate(REPORT_JS, list(RESOURCES)) or {}
         amounts = {r: read_amount(raw.get(r)) for r in RESOURCES}
-        await self._close_report("Fermer le message")  # le rapport n'est jamais supprimé
+        lap(clock, "lecture du rapport")
+        await self._close_report("Fermer le message", clock)  # le rapport n'est jamais supprimé
         if any(v is None for v in amounts.values()):
             self._status["errors"] += 1
             self.bot.log(f"Sondage des Errants : rapport de {target['name']} ({target['address']}) illisible, planète à retenter.", "warn", event=True)

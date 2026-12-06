@@ -22,6 +22,7 @@ from . import human
 from .builder import ConstructionPass
 from .planets import GameUiError
 from .ruins import parse_address, parse_expire, parse_maximum, parse_rules, parse_travel
+from .step_clock import StepClock, lap
 
 PAGE_WAIT_SECONDS = 10.0
 DIALOG_WAIT_SECONDS = 8.0
@@ -275,24 +276,31 @@ class RuinPages(ConstructionPass):
             pass
 
     # ------------------------------------------------------------------ une ruine : recherche, infobulle, fenêtre de mission
-    async def search_ruin(self, address: str, submit: bool = True) -> None:
+    async def search_ruin(self, address: str, submit: bool = True, clock: StepClock | None = None) -> None:
         """Tape l'adresse dans « Coordonnées ou pseudo » et choisit le résultat : la carte se recentre sur la ruine.
 
         `submit=False` : pas de touche Entrée. Vu sur le vrai jeu (2026-12-03, Asterion) : Entrée choisit tout de suite le premier
-        résultat quand la liste est déjà affichée ; la liste disparaît alors et le bot ne retrouvait plus le bouton à cliquer."""
+        résultat quand la liste est déjà affichée ; la liste disparaît alors et le bot ne retrouvait plus le bouton à cliquer.
+
+        `clock` : chronomètre facultatif (GRAZI-176), une étape notée à chaque temps fort de la recherche."""
         page = self.page
         await self._ensure_galaxy()
         field = page.locator(SEARCH_INPUT).first
         await self._guard()
+        lap(clock, "page galaxie")
         await human.click(page, field, self.settings)
+        lap(clock, "clic champ")
         await page.keyboard.press("Control+a")
         await human.type_text(page, address, self.settings)
+        lap(clock, "frappe adresse")
         if submit:
             await page.keyboard.press("Enter")
         end = time.monotonic() + PAGE_WAIT_SECONDS / 2
         while time.monotonic() < end:
             if await self._mark_click(MARK_BY_TEXT_JS, ['ul[aria-label="Résultats de recherche"] button', address, MARK]):
+                lap(clock, "résultat cliqué")
                 await asyncio.sleep(1.0)
+                lap(clock, "pause après résultat")
                 return
             await asyncio.sleep(0.25)
         raise GameUiError(f"l'adresse {address} ne donne aucun résultat sur la carte")

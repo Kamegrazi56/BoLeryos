@@ -202,6 +202,19 @@ def test_a_pillar_session_probes_in_ranking_order_keeps_every_report_and_lists_t
     assert game_client.get("/api/errants/probe").json()["bot_on"] is False
 
 
+def test_each_probed_planet_gets_a_line_with_the_time_of_every_step(game_client, game):
+    """GRAZI-176 : le journal donne, par planète, la durée de chaque étape (pour savoir où le temps se perd)."""
+    _prepare(game_client, game, [_row(1), _row(2)])
+    _put(game_client)
+    _start(game_client)
+    _wait_end(game_client)
+    lines = [e["msg"] for e in game_client.app.state.bot.logs(200) if "durées de" in e["msg"]]
+    assert len(lines) == 2, lines
+    for step in ("message précédent", "frappe adresse", "ligne de la planète", "clic Drone", "réponse du jeu", "lecture du rapport",
+                 "fermeture du rapport", "total"):
+        assert step in lines[0], lines[0]
+
+
 def test_the_number_of_targets_counts_reports_and_a_second_session_goes_on_with_the_next_ones(game_client, game):
     _prepare(game_client, game, [_row(n) for n in range(1, 7)])
     _put(game_client, count=2)

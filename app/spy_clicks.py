@@ -12,6 +12,7 @@ import time
 
 from . import human
 from .planets import GameUiError
+from .step_clock import StepClock, lap
 
 OUTCOME_SECONDS = 8.0  # attente du rapport ou du message après le clic sur Drone
 DIALOG_GONE_SECONDS = 3.0
@@ -82,16 +83,18 @@ class SpyClicks:
             await asyncio.sleep(0.2)
         return None
 
-    async def _close_report(self, button_label: str) -> None:
+    async def _close_report(self, button_label: str, clock: StepClock | None = None) -> None:
         page = self.page
         button = page.locator(f'[role=dialog][aria-label="Espionnage"] button[aria-label="{button_label}"]')
         if not await button.count():
             raise GameUiError(f"bouton « {button_label} » du rapport introuvable")
         await self._guard()
         await human.click(page, button.first, self.settings)
+        lap(clock, "clic fermer")
         end = time.monotonic() + DIALOG_GONE_SECONDS
         while time.monotonic() < end:
             if not await page.evaluate(DIALOG_OPEN_JS):
+                lap(clock, "fermeture du rapport")
                 return
             await asyncio.sleep(0.2)
         raise GameUiError("le rapport d'espionnage ne se ferme pas")
