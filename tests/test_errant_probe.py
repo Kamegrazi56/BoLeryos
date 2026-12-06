@@ -210,9 +210,26 @@ def test_each_probed_planet_gets_a_line_with_the_time_of_every_step(game_client,
     _wait_end(game_client)
     lines = [e["msg"] for e in game_client.app.state.bot.logs(200) if "durées de" in e["msg"]]
     assert len(lines) == 2, lines
-    for step in ("message précédent", "frappe adresse", "ligne de la planète", "clic Drone", "réponse du jeu", "lecture du rapport",
-                 "fermeture du rapport", "total"):
+    for step in ("message précédent", "collage adresse", "ligne de la planète", "clic Drone", "réponse du jeu", "lecture du rapport",
+                 "clic : déplacement souris", "fermeture du rapport", "total"):
         assert step in lines[0], lines[0]
+    assert "frappe adresse" not in lines[0] and "pause après résultat" not in lines[0], lines[0]  # collée d'un coup, sans pause
+
+
+def test_an_address_the_game_ignores_when_pasted_is_typed_key_by_key(game_client, game, monkeypatch):
+    """GRAZI-176 : si le collage ne fait rien dans le vrai jeu, le bot retape l'adresse comme avant."""
+    async def nothing(page, text):
+        return None
+
+    monkeypatch.setattr("app.human.paste_text", nothing)
+    monkeypatch.setattr("app.ruin_pages.PASTE_WAIT_SECONDS", 0.5)
+    _prepare(game_client, game, [_row(1)])
+    _put(game_client)
+    _start(game_client)
+    body = _wait_end(game_client)
+    assert body["status"]["probed"] == 1 and body["status"]["errors"] == 0, body["status"]
+    lines = [e["msg"] for e in game_client.app.state.bot.logs(200) if "durées de" in e["msg"]]
+    assert "collage sans effet" in lines[0] and "frappe adresse" in lines[0], lines
 
 
 def test_the_number_of_targets_counts_reports_and_a_second_session_goes_on_with_the_next_ones(game_client, game):

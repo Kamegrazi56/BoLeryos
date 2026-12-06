@@ -206,7 +206,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
         await self._messages_gone()  # un message du jeu encore affiché peut masquer la recherche, et un identique ne serait pas répété
         lap(clock, "message précédent")
         try:
-            await self.search_ruin(target["address"], submit=False, clock=clock)  # sans Entrée : voir RuinPages.search_ruin
+            await self.search_ruin(target["address"], submit=False, clock=clock, fast=True)  # sans Entrée : voir RuinPages.search_ruin
         except GameUiError as exc:
             self._miss(target, str(exc))
             return

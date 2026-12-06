@@ -12,6 +12,7 @@ from playwright.async_api import Locator, Page
 
 from . import interruptions
 from .config import Settings
+from .step_clock import StepClock, lap
 
 
 # Pause entre deux actions choisie par instance dans Réglages › Compte et univers (clé : dossier de données de l'instance).
@@ -61,19 +62,24 @@ async def _reachable_point(locator: Locator, box: dict) -> tuple[float, float] |
     return None
 
 
-async def click(page: Page, locator: Locator, s: Settings) -> None:
+async def click(page: Page, locator: Locator, s: Settings, clock: StepClock | None = None) -> None:
     """Déplace la souris progressivement vers un point aléatoire de l'élément, puis clique.
 
     Ferme d'abord une éventuelle fenêtre du jeu (ex. « Journal de développement ») qui intercepterait le clic.
     Si un autre élément du jeu masque tout l'élément (barre d'outils flottante, barre du bas…), le clic tomberait à côté :
-    dans ce cas, un bouton est activé au clavier (focus puis Entrée), comme le ferait un utilisateur qui tabule jusqu'à lui."""
+    dans ce cas, un bouton est activé au clavier (focus puis Entrée), comme le ferait un utilisateur qui tabule jusqu'à lui.
+
+    `clock` : chronomètre facultatif (GRAZI-176) pour voir où passent les secondes d'un clic."""
     await interruptions.dismiss(page)
+    lap(clock, "clic : fenêtres gênantes")
     await locator.scroll_into_view_if_needed()
+    lap(clock, "clic : défilement")
     box = await locator.bounding_box()
     if box is None:
         await locator.click()
         return
     point = await _reachable_point(locator, box)
+    lap(clock, "clic : point atteignable")
     if point is None:
         await micro(s)
         await locator.focus()
@@ -82,8 +88,10 @@ async def click(page: Page, locator: Locator, s: Settings) -> None:
         return
     x, y = point
     await page.mouse.move(x, y, steps=random.randint(10, 25))
+    lap(clock, "clic : déplacement souris")
     await micro(s)
     await page.mouse.click(x, y, delay=random.randint(40, 120))
+    lap(clock, "clic : clic")
 
 
 async def type_text(page: Page, text: str, s: Settings) -> None:
@@ -96,3 +104,9 @@ async def type_text(page: Page, text: str, s: Settings) -> None:
             if random.random() < 0.06:  # hésitation occasionnelle
                 delay += random.uniform(0.2, 0.5)
             await asyncio.sleep(delay)
+
+
+async def paste_text(page: Page, text: str) -> None:
+    """Colle le texte d'un coup (comme un copier-coller) au lieu de le taper touche par touche."""
+    await interruptions.dismiss(page)
+    await page.keyboard.insert_text(text)

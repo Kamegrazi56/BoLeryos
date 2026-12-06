@@ -89,8 +89,8 @@ class SpyClicks:
         if not await button.count():
             raise GameUiError(f"bouton « {button_label} » du rapport introuvable")
         await self._guard()
-        await human.click(page, button.first, self.settings)
-        lap(clock, "clic fermer")
+        lap(clock, "bouton fermer cherché")
+        await human.click(page, button.first, self.settings, clock)
         end = time.monotonic() + DIALOG_GONE_SECONDS
         while time.monotonic() < end:
             if not await page.evaluate(DIALOG_OPEN_JS):

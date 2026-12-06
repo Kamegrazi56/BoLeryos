@@ -25,6 +25,7 @@ from .ruins import parse_address, parse_expire, parse_maximum, parse_rules, pars
 from .step_clock import StepClock, lap
 
 PAGE_WAIT_SECONDS = 10.0
+PASTE_WAIT_SECONDS = 4.0  # le résultat d'une adresse collée doit venir vite, sinon on retape l'adresse
 DIALOG_WAIT_SECONDS = 8.0
 LAUNCH_CONFIRM_SECONDS = 15.0
 LIST_SETTLE_SECONDS = 4.0
@@ -276,13 +277,15 @@ class RuinPages(ConstructionPass):
             pass
 
     # ------------------------------------------------------------------ une ruine : recherche, infobulle, fenêtre de mission
-    async def search_ruin(self, address: str, submit: bool = True, clock: StepClock | None = None) -> None:
+    async def search_ruin(self, address: str, submit: bool = True, clock: StepClock | None = None, fast: bool = False) -> None:
         """Tape l'adresse dans « Coordonnées ou pseudo » et choisit le résultat : la carte se recentre sur la ruine.
 
         `submit=False` : pas de touche Entrée. Vu sur le vrai jeu (2026-12-03, Asterion) : Entrée choisit tout de suite le premier
         résultat quand la liste est déjà affichée ; la liste disparaît alors et le bot ne retrouvait plus le bouton à cliquer.
 
-        `clock` : chronomètre facultatif (GRAZI-176), une étape notée à chaque temps fort de la recherche."""
+        `clock` : chronomètre facultatif (GRAZI-176), une étape notée à chaque temps fort de la recherche.
+        `fast` (GRAZI-176) : adresse collée d'un coup (la frappe touche par touche prenait ~3,6 s sur Asterion) et pas de pause après
+        le clic sur le résultat ; si le jeu ne réagit pas au collage, l'adresse est retapée touche par touche."""
         page = self.page
         await self._ensure_galaxy()
         field = page.locator(SEARCH_INPUT).first
@@ -291,19 +294,33 @@ class RuinPages(ConstructionPass):
         await human.click(page, field, self.settings)
         lap(clock, "clic champ")
         await page.keyboard.press("Control+a")
+        settle = 0.0 if fast else 1.0
+        if fast:
+            await human.paste_text(page, address)
+            lap(clock, "collage adresse")
+            if await self._click_result(address, PASTE_WAIT_SECONDS, clock, settle):
+                return
+            lap(clock, "collage sans effet")
+            await page.keyboard.press("Control+a")
         await human.type_text(page, address, self.settings)
         lap(clock, "frappe adresse")
         if submit:
             await page.keyboard.press("Enter")
-        end = time.monotonic() + PAGE_WAIT_SECONDS / 2
+        if not await self._click_result(address, PAGE_WAIT_SECONDS / 2, clock, settle):
+            raise GameUiError(f"l'adresse {address} ne donne aucun résultat sur la carte")
+
+    async def _click_result(self, address: str, seconds: float, clock: StepClock | None, settle: float) -> bool:
+        """Clique le résultat de recherche de l'adresse dès qu'il apparaît (au plus `seconds`) ; faux s'il n'est pas venu."""
+        end = time.monotonic() + seconds
         while time.monotonic() < end:
             if await self._mark_click(MARK_BY_TEXT_JS, ['ul[aria-label="Résultats de recherche"] button', address, MARK]):
                 lap(clock, "résultat cliqué")
-                await asyncio.sleep(1.0)
-                lap(clock, "pause après résultat")
-                return
+                if settle:
+                    await asyncio.sleep(settle)
+                    lap(clock, "pause après résultat")
+                return True
             await asyncio.sleep(0.25)
-        raise GameUiError(f"l'adresse {address} ne donne aucun résultat sur la carte")
+        return False
 
     async def read_ruin_info(self) -> dict:
         """« Expire dans … » et « Maximum : N recycleurs » : survol du repère de la ruine, au centre de la carte recentrée."""
