@@ -110,8 +110,8 @@ class GameHandle:
         """Active l'événement du faux jeu : ruins, recyclers, recycle_travel, recycle_blocked, wave_popup, ruins_rules."""
         httpx.post(self.url + "/api/_ruins", json=values, timeout=5).raise_for_status()
 
-    def set_errants(self, rows: list[dict], expire: bool = False) -> None:
-        """Errants de la carte du faux jeu : {owner, faction, planet, address, points} ; `expire` : « consultation expirée » au premier affichage."""
+    def set_errants(self, rows: list[dict], expire: bool | str = False) -> None:
+        """Errants de la carte du faux jeu : {owner, faction, planet, address, points} ; `expire` : « consultation expirée » au premier affichage (`"retour"` : aussi à chaque retour sur « Secteurs »)."""
         httpx.post(self.url + "/api/_errants", json={"rows": rows, "expire": expire}, timeout=5).raise_for_status()
 
     def set_hack(self, **values) -> None:

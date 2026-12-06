@@ -99,6 +99,7 @@ class ErrantScan(Calibration):
         self._timer: asyncio.Task | None = None
         self._cancel = False
         self._failures = 0
+        self._why = ""  # pourquoi la dernière lecture de points a raté (pour le journal)
         self._tried: set[str] = set()  # Errants dont la lecture des points a déjà été tentée pendant ce scan
         self._refusal_day = ""  # jour où le refus du scan planifié a été noté (une ligne par jour, pas une par tick)
 
@@ -311,7 +312,8 @@ class ErrantScan(Calibration):
             if entry["points"] is None:
                 self._status["errors"] += 1
                 self._failures += 1
-                self.bot.log(f"Scan des Errants : points de {row['name']} illisibles ({row['address']}).", "warn", event=True)
+                why = f" : {self._why}" if self._why else ""
+                self.bot.log(f"Scan des Errants : points de {row['name']} illisibles ({row['address']}){why}.", "warn", event=True)
                 if self._failures >= READ_FAILURES_LIMIT:
                     raise GameUiError(f"{READ_FAILURES_LIMIT} lectures de points ratées de suite")
             else:
@@ -321,21 +323,27 @@ class ErrantScan(Calibration):
 
     async def _read_points(self, row: dict) -> int | None:
         """Ouvre « Planète sélectionnée » depuis la ligne, lit les points, puis revient à la liste des secteurs."""
+        self._why = ""
         try:
             for _ in range(2):  # vu sur le vrai jeu : le premier clic ramène parfois sur « Ensemble » ; un second ouvre la fiche
                 if not await self._click_line(row["address"]):
                     return None
                 panel = await self._wait_panel(row)
                 if panel:
-                    return parse_points(panel["points"])
+                    points = parse_points(panel["points"])
+                    self._why = "" if points is not None else "nombre de points illisible dans la fiche"
+                    return points
+                self._why = "fiche non affichée (délai dépassé)"
             return None
         finally:
             await self._back_to_sectors()
 
     async def _click_line(self, address: str) -> bool:
-        """Clique sur « Planète · Adresse » ; la liste étant revenue à ses 25 premières lignes, « Afficher la suite » au besoin."""
+        """Clique sur « Planète · Adresse » ; la liste étant revenue à ses 25 premières lignes, « Afficher la suite » au besoin.
+        Si la consultation du secteur a expiré entre deux lectures (vu sur Kael, GRAZI-157), « Recharger » la rouvre."""
         page = self.page
         more = page.get_by_role("button", name=MORE_LABEL, exact=True)
+        reloads = 0
         for _ in range(MAX_MORE_CLICKS):
             if await page.evaluate(MARK_LINE_JS, [address, MARK]):
                 try:
@@ -344,11 +352,18 @@ class ErrantScan(Calibration):
                 finally:
                     await page.evaluate(CLEAR_JS, MARK)
                 return True
-            if not await more.count() or not await more.first.is_visible():
+            if await more.count() and await more.first.is_visible():
+                await self._guard()
+                await human.click(page, more.first, self.settings)
+                await asyncio.sleep(0.5)
+            elif reloads < MAX_RELOADS and await self._reload_if_expired():
+                reloads += 1
+                await self._list_settled()
+            else:
+                # Au second essai, la fiche déjà ouverte masque la liste : on garde la raison du premier échec.
+                self._why = self._why or ("consultation expirée, rechargement sans effet" if reloads else "ligne absente de la liste")
                 return False
-            await self._guard()
-            await human.click(page, more.first, self.settings)
-            await asyncio.sleep(0.5)
+        self._why = self._why or "ligne introuvable après tous les « Afficher la suite »"
         return False
 
     async def _wait_panel(self, row: dict) -> dict | None:

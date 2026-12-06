@@ -243,6 +243,28 @@ def test_an_expired_sector_view_is_reloaded_and_the_scan_goes_on(game_client, ga
     assert [e["name"] for e in body["result"]["errants"]] == ["Kairo-Vigie-378", "Bryn-Socle-176", "Torek", "Lyra-Voile-12"]
 
 
+def test_a_view_that_expires_between_two_point_readings_is_reloaded(game_client, game, monkeypatch):
+    """GRAZI-157 : sur Kael, la consultation expirait pendant la lecture des points ; la ligne n'était plus là et la lecture ratait."""
+    _short_map(monkeypatch)
+    game.set_errants(_map(many=3), expire="retour")
+    _start(game_client)
+    body = _wait_end(game_client)
+    status = body["status"]
+    assert status["message"] == "terminé" and status["errors"] == 0, status
+    assert status["points_read"] == status["errants"] == 7, status
+    assert all(e["points"] is not None for e in body["result"]["errants"])
+
+
+def test_an_unreadable_point_says_why_in_the_journal(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+    game.set_errants(_map(many=3))
+    monkeypatch.setattr(errant_scan.ErrantScan, "_wait_panel", lambda self, row: _none())
+    _start(game_client)
+    _wait_end(game_client)
+    lines = [e["msg"] for e in _bot(game_client).events(100) if "illisibles" in e["msg"]]
+    assert lines and all("fiche non affichée" in line for line in lines), lines
+
+
 def test_a_second_scan_is_refused_while_one_is_running(game_client, game, monkeypatch):
     _short_map(monkeypatch)
     game.set_errants(_map(many=30))

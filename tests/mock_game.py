@@ -994,7 +994,11 @@ function ruinTip(event) {
 function wireRuins() {
   if (!state.ruins_on) return;
   const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-  document.querySelectorAll('.rtab').forEach((b) => b.onclick = () => { ui.ruinTab = b.dataset.t; ui.errShown = 25; render(); });
+  document.querySelectorAll('.rtab').forEach((b) => b.onclick = () => {
+    ui.ruinTab = b.dataset.t; ui.errShown = 25;
+    if (state.errant_expire === 'retour' && b.dataset.t === 'Secteurs') ui.errFresh = {};  // vrai jeu : la consultation expire aussi entre deux lectures
+    render();
+  });
   document.querySelectorAll('.err-line').forEach((b) => b.onclick = () => { ui.errSel = b.dataset.a; ui.ruinTab = 'Planète sélectionnée'; render(); });
   document.querySelectorAll('.err-name').forEach((b) => b.onclick = () => post('/api/_forbidden', {what: 'fiche du joueur : ' + b.textContent}));
   const errMore = document.getElementById('errmore'); if (errMore) errMore.onclick = () => { ui.errShown = (ui.errShown || 25) + 25; render(); };
@@ -1529,7 +1533,7 @@ def create_mock_game() -> FastAPI:
         """Crochet de test : Errants de la carte {owner, faction, planet, address, points}, consultation expirée au premier affichage."""
         body, g = await request.json(), app.state.game
         g["ruins_on"] = True  # le panneau Galaxie (onglets, filtres, secteurs) est celui de l'événement
-        g["errant_expire"] = bool(body.get("expire", False))
+        g["errant_expire"] = body.get("expire", False) or False  # vrai : expirée au premier affichage ; « retour » : aussi à chaque retour sur « Secteurs »
         g["galaxy"] = []  # la liste de base n'est pas affichée en même temps que celle des secteurs (vrai jeu : une seule liste)
         g["errant_rows"] = [{**r, "points_text": f"{r['points']:,}".replace(",", "\u202f")} for r in body.get("rows", [])]
         return {"ok": True}
