@@ -722,3 +722,9 @@ button.icon { width: 30px; height: 26px; padding: 0; }
 .tr-checks legend { color: var(--muted); font-size: 13px; padding: 0 6px; }
 .tr-check { display: inline-flex; align-items: center; gap: 6px; }
 .tr-check input[type=number] { width: 90px; }
+
+/* Menu des Réglages : onglets déplaçables dans leur section (GRAZI-177) */
+.side-nav button[draggable="true"] { cursor: grab; }
+.side-nav button.dragging { opacity: 0.45; }
+.side-nav button.drop-before { box-shadow: 0 -2px 0 var(--accent); }
+.side-nav button.drop-after { box-shadow: 0 2px 0 var(--accent); }

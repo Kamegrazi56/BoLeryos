@@ -603,8 +603,8 @@ def test_slots_panel_saves_the_places_kept_free_and_the_priority(ui):
 def test_settings_page_has_twenty_tabs_and_only_one_panel_shows_at_a_time(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages")
-    # ordre du menu latéral : Bot, Économie, Opérations, Alliance
-    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "ruins", "spying", "errants", "alliance"]
+    # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines), Alliance
+    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "spying", "errants", "ruins", "alliance"]
     assert page.locator("[role=tab]").count() == 20
     for tab in ids:
         page.click(f"#tab-{tab}")
@@ -618,6 +618,35 @@ def test_settings_page_has_twenty_tabs_and_only_one_panel_shows_at_a_time(ui):
         assert page.locator(f"#panel-{following}").is_visible(), following
     page.press("#tab-account", "ArrowUp")
     assert page.locator("#panel-alliance").is_visible()
+    assert errors == []
+
+
+def _menu_ids(page):
+    return page.eval_on_selector_all(".side-nav [role=tab]", "els => els.map(e => e.dataset.tab)")
+
+
+def test_settings_menu_tabs_can_be_reordered_inside_their_section_and_the_order_is_kept(ui):
+    page, errors, app = ui
+    page.goto(page.base + "/reglages")
+    before = _menu_ids(page)
+    # glisser « Recherches » sous « Population » (même section Économie)
+    page.drag_and_drop("#tab-researches", "#tab-populations", target_position={"x": 20, "y": 30})
+    page.wait_for_function("document.getElementById('save-msg').textContent === 'Ordre du menu enregistré.'", timeout=5000)
+    after = _menu_ids(page)
+    assert after.index("populations") < after.index("researches")
+    assert app.state.bot.supervisor.prefs.get()["menu_order"] == after
+    # un onglet ne change pas de section : « Errants » (Opérations) lâché sur « Jetons d'alliance » reste en place
+    page.drag_and_drop("#tab-errants", "#tab-alliance")
+    assert _menu_ids(page) == after
+    # Alt + flèche du haut : « Compte et univers » est déjà en tête de sa section, « Planning » monte d'un cran
+    page.focus("#tab-planning")
+    page.keyboard.press("Alt+ArrowUp")
+    assert _menu_ids(page).index("planning") < after.index("planning")
+    # l'ordre revient après rechargement ; les titres de section n'ont pas bougé
+    page.reload()
+    page.wait_for_function("document.querySelector('.side-nav [role=tab]').dataset.tab === 'account'", timeout=5000)
+    assert _menu_ids(page) != before
+    assert page.locator(".side-group").all_text_contents() == ["Bot", "Économie", "Opérations", "Événement", "Alliance"]
     assert errors == []
 
 

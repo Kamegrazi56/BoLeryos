@@ -32,7 +32,7 @@ from .transports import TransportError
 from .populations import POPULATIONS, PopulationError
 from .researches import RESEARCHES, ResearchError
 from .features import FeaturesError
-from .preferences import MAX_UNIVERSE_LENGTH, PreferencesError
+from .preferences import MAX_MENU_ENTRIES, MAX_UNIVERSE_LENGTH, PreferencesError
 from .quantities import LineError
 from .explorations import METHODS, PILLAR_UNITS, ExplorationError
 from .excavations import DURATIONS as EXCAVATION_DURATIONS
@@ -97,6 +97,7 @@ class PreferencesRequest(BaseModel):
     engine: str | None = Field(default=None, max_length=20)  # moteur de l'instance (voir engine.py)
     login_delay: dict | None = None
     action_delay: dict | None = None  # pause entre deux actions dans le jeu
+    menu_order: list[str] | None = Field(default=None, max_length=MAX_MENU_ENTRIES)  # ordre des onglets des Réglages
 
 
 class FeatureRequest(BaseModel):

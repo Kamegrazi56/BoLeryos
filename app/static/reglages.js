@@ -101,8 +101,10 @@ setInterval(refreshAccount, 8000);
 setInterval(refreshScan, 5000);
 
 // ------------------------------------------------------------------------------------ onglets
-// Ordre du menu latéral (familles Bot, Économie, Opérations, Alliance).
-const TABS = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "ruins", "spying", "errants", "alliance"];
+// Onglets connus (familles Bot, Économie, Opérations, Événement, Alliance). L'ordre affiché est celui du menu,
+// que l'utilisateur peut changer (menu-order.js) : la navigation aux flèches suit donc l'ordre à l'écran.
+const TABS = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "spying", "errants", "ruins", "alliance"];
+const shownTabs = () => [...document.querySelectorAll(".side-nav [role=tab]")].map((b) => b.dataset.tab);
 function setTab(id) {
   if (!TABS.includes(id)) id = "account";
   TABS.forEach((t) => {
@@ -116,9 +118,10 @@ function setTab(id) {
 TABS.forEach((t) => {
   $("tab-" + t).addEventListener("click", () => setTab(t));
   $("tab-" + t).addEventListener("keydown", (e) => {
-    const i = TABS.indexOf(t);
+    if (e.altKey) return; // Alt + flèche : déplacement de l'onglet (menu-order.js)
+    const order = shownTabs(), i = order.indexOf(t);
     const forward = e.key === "ArrowDown" || e.key === "ArrowRight", backward = e.key === "ArrowUp" || e.key === "ArrowLeft";
-    const next = forward ? TABS[(i + 1) % TABS.length] : backward ? TABS[(i + TABS.length - 1) % TABS.length] : null;
+    const next = forward ? order[(i + 1) % order.length] : backward ? order[(i + order.length - 1) % order.length] : null;
     if (next) { e.preventDefault(); setTab(next); $("tab-" + next).focus(); }
   });
 });

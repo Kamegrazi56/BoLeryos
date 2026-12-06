@@ -28,7 +28,7 @@
   <main class="settings-layout">
     <!-- Menu latéral : une entrée par page, regroupées par famille ; la pastille dit si la fonctionnalité est active. -->
     <aside class="side">
-      <div class="tabs side-nav" role="tablist" aria-label="Sections des réglages" aria-orientation="vertical">
+      <div class="tabs side-nav" role="tablist" aria-label="Sections des réglages" aria-orientation="vertical" title="Glissez un onglet pour le déplacer dans sa section (ou Alt + flèche haut/bas au clavier)">
         <p class="side-group" aria-hidden="true">Bot</p>
         <button role="tab" id="tab-account" data-tab="account" aria-controls="panel-account">Compte et univers</button>
         <button role="tab" id="tab-features" data-tab="features" aria-controls="panel-features">Fonctionnalités</button>
@@ -48,9 +48,10 @@
         <button role="tab" id="tab-minings" data-tab="minings" aria-controls="panel-minings">Forages<span class="dot" data-dot="minings" aria-hidden="true"></span></button>
         <button role="tab" id="tab-pillars" data-tab="pillars" aria-controls="panel-pillars">Piliers<span class="dot" data-dot="pillars" aria-hidden="true"></span></button>
         <button role="tab" id="tab-fleets" data-tab="fleets" aria-controls="panel-fleets">Flottes<span class="dot" data-dot="fleets" aria-hidden="true"></span></button>
-        <button role="tab" id="tab-ruins" data-tab="ruins" aria-controls="panel-ruins">Ruines (événement)<span class="dot" data-dot="ruins" aria-hidden="true"></span></button>
         <button role="tab" id="tab-spying" data-tab="spying" aria-controls="panel-spying">Espionnage</button>
         <button role="tab" id="tab-errants" data-tab="errants" aria-controls="panel-errants">Errants</button>
+        <p class="side-group" aria-hidden="true">Événement</p>
+        <button role="tab" id="tab-ruins" data-tab="ruins" aria-controls="panel-ruins">Ruines<span class="dot" data-dot="ruins" aria-hidden="true"></span></button>
         <p class="side-group" aria-hidden="true">Alliance</p>
         <button role="tab" id="tab-alliance" data-tab="alliance" aria-controls="panel-alliance">Jetons d'alliance<span class="dot" data-dot="alliance" aria-hidden="true"></span></button>
       </div>
@@ -373,7 +374,7 @@
 
     <section class="tabpanel card" id="panel-ruins" role="tabpanel" aria-labelledby="tab-ruins" hidden>
       <header class="panel-head">
-        <div><p class="eyebrow">Opérations · Événement</p><h2 id="ruin-title">Recyclage des ruines</h2><p class="lede">Envoie des recycleurs sur les champs de ruines de l'événement « Ruée de Ruines ».</p></div>
+        <div><p class="eyebrow">Événement</p><h2 id="ruin-title">Recyclage des ruines</h2><p class="lede">Envoie des recycleurs sur les champs de ruines de l'événement « Ruée de Ruines ».</p></div>
         <div class="fhead-slot" data-feature-head="ruins"></div>
       </header>
       <details class="help-box">
@@ -680,5 +681,6 @@
   <script src="/static/fleets.js"></script>
   <script src="/static/slots.js"></script>
   <script src="/static/hours.js"></script>
+  <script src="/static/menu-order.js"></script>
 </body>
 </html>

@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -18,6 +19,8 @@ from .engine import DEFAULT_ENGINE, ENGINES
 MAX_UNIVERSE_LENGTH = 60
 MAX_DELAY_SECONDS = 60.0
 MAX_SUGGESTIONS = 200
+MAX_MENU_ENTRIES = 40
+MENU_ENTRY = re.compile(r"[a-z][a-z0-9_-]{0,29}")
 CATALOG_KINDS = ("universes", "planets", "models")
 
 DEFAULTS: dict = {
@@ -25,6 +28,7 @@ DEFAULTS: dict = {
     "engine": DEFAULT_ENGINE,  # moteur de l'instance : « browser » (Chromium piloté) ; voir engine.py
     "login_delay": {"min_seconds": 0.4, "max_seconds": 1.4},  # pause avant chaque clic ou saisie de la connexion
     "action_delay": {"min_seconds": 0.4, "max_seconds": 1.4},  # pause « humaine » entre deux actions dans le jeu (GRAZI-175)
+    "menu_order": [],  # ordre choisi des onglets du menu des Réglages (identifiants) ; vide = ordre d'origine (GRAZI-177)
     "catalog": {"universes": [], "planets": [], "models": []},  # suggestions, entretenues par le bot
 }
 
@@ -53,6 +57,16 @@ def _delay_pair(delay, label: str, errors: list[str]) -> dict | None:
     return {"min_seconds": low, "max_seconds": high}
 
 
+def _valid_menu_order(order) -> bool:
+    """Liste d'identifiants d'onglets plausibles et uniques ; la page ignore ceux qu'elle ne connaît pas."""
+    return (
+        isinstance(order, list)
+        and len(order) <= MAX_MENU_ENTRIES
+        and all(isinstance(i, str) and MENU_ENTRY.fullmatch(i) for i in order)
+        and len(set(order)) == len(order)
+    )
+
+
 def validate(data: dict) -> dict:
     """Préférences complètes et valides à partir de `data` (les clés absentes gardent leur valeur par défaut)."""
     errors: list[str] = []
@@ -71,6 +85,11 @@ def validate(data: dict) -> dict:
         pair = _delay_pair(data.get(key, merged[key]), label, errors)
         if pair:
             merged[key] = pair
+    order = data.get("menu_order", merged["menu_order"])
+    if not _valid_menu_order(order):
+        errors.append("Menu : liste d'identifiants d'onglets, sans doublon.")
+    else:
+        merged["menu_order"] = list(order)
     if errors:
         raise PreferencesError(errors)
     return merged
@@ -120,7 +139,7 @@ class Preferences:
     def update(self, data: dict) -> dict:
         """Les clés absentes de `data` restent inchangées : la page n'envoie que ce qu'elle modifie."""
         merged = self.get()
-        for key in ("universe", "engine", "login_delay", "action_delay"):
+        for key in ("universe", "engine", "login_delay", "action_delay", "menu_order"):
             if key in data:
                 merged[key] = {**merged[key], **data[key]} if isinstance(data[key], dict) else data[key]
         cleaned = validate(merged)
