@@ -203,6 +203,31 @@ def test_pillars_with_a_hold_that_ignores_the_selection_use_the_stock_to_find_it
     assert set(sent["units"]) == {"Grand Transporteur"} and sent["cargo"]["Fer"] == 143_765_000 + DISPLAY_SLACK
 
 
+def _two_transporter_types_with_a_static_hold(game_client, game) -> None:
+    """Kael (06/12, Colonie 2) : la page des Piliers ne donne pas la soute d'un seul type (capacité figée, deux types en stock)."""
+    _scan(game_client)
+    assert game_client.put("/api/constructions", json={"planets": [], "queue": [MINE_CONCORDE]}).status_code == 200
+    game.set_pillars(static_capacity=True, units={EGIDE: {"Petit Transporteur": 5}})
+    _set(game_client)
+
+
+def test_pillars_use_the_hold_read_on_the_fleet_page_when_the_pillar_page_cannot_give_it(game_client, game):
+    _two_transporter_types_with_a_static_hold(game_client, game)
+    _bot(game_client).transport_ships.set_planet(EGIDE, [{"name": "Grand Transporteur", "available": 43025, "cargo": 10**7, "free": 10**7 - 480}])
+    _run(game_client)
+    [sent] = _transports(game)
+    assert {n for n, q in sent["units"].items() if int(q or 0)} == {"Grand Transporteur"}  # le Petit, soute inconnue, reste au sol
+    assert sent["cargo"]["Fer"] == 143_765_000 + DISPLAY_SLACK
+
+
+def test_an_unreadable_pillar_hold_says_what_the_page_showed(game_client, game):
+    _two_transporter_types_with_a_static_hold(game_client, game)
+    _run(game_client)
+    assert _transports(game) == []
+    events = " ".join(e["msg"] for e in game_client.get("/api/events").json())
+    assert "soute des transporteurs illisible" in events and "Grand Transporteur : 43025" in events and "capacité «" in events
+
+
 def test_a_donor_without_any_transporter_says_so_instead_of_asking_for_a_model(game_client, game):
     _scan(game_client)
     assert game_client.put("/api/constructions", json={"planets": [], "queue": [MINE_CONCORDE]}).status_code == 200

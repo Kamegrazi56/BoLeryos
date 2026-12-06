@@ -278,16 +278,25 @@ class TransportPass(ExplorationPass):
         names = transporters(available)
         if not names:
             return {}, "aucun petit ni grand transporteur sur la planète donneuse"
-        hold = {name: await self._pillar_hold(name, available, names) or 0 for name in names}
+        hold = {name: await self._pillar_hold(name, available, names) or self.bot.transport_ships.hold_of(name) or 0
+                for name in names}
         counts, room = pick_ships(names, available, hold, sum(wanted.values()))
         if not counts:
-            return {}, "soute des transporteurs illisible sur la page des Piliers"
+            return {}, await self._unreadable_hold_reason(names, available)
         return await self._load(counts, room, wanted, go)
+
+    async def _unreadable_hold_reason(self, names: list[str], available: dict[str, int]) -> str:
+        """Raison d'échec avec ce que la page affichait vraiment : sans cela, un journal ne dit pas pourquoi la soute est illisible."""
+        seen = await self.page.evaluate(HOLD_JS)
+        stock = ", ".join(f"{n} : {available.get(n, 0)}" for n in names)
+        return (f"soute des transporteurs illisible sur la page des Piliers (stock {stock} ; capacité « {seen['capacity']} », "
+                f"espace libre « {seen['free']} » ; aucune soute connue par un relevé des vaisseaux)")
 
     async def _pillar_hold(self, name: str, available: dict[str, int], names: list[str]) -> int | None:
         """Soute utilisable d'UNE unité. La page lit « Capacité de soute » ; si elle ne bouge pas quand on saisit 1 (cas du vrai
         jeu le 05/12 : capacité de tout le stock, 139 000 m³ par Grand Transporteur), elle est divisée par le stock quand un seul
-        type de transporteur existe. Sinon inconnue : le type est sauté plutôt que deviné."""
+        type de transporteur existe. Sinon inconnue ici : `_compose_pillars` se rabat sur la soute relevée sur la page Flotte
+        (même modèle de vaisseau), à défaut le type est sauté plutôt que deviné."""
         before = await self.page.evaluate(HOLD_JS)
         cargo, free = await self._measure_ship(name)
         if cargo != parse_volume(before["capacity"]):
