@@ -236,7 +236,7 @@ def test_a_pillar_session_probes_in_ranking_order_keeps_every_report_and_lists_t
     assert [a["planet"] for a in _of(game, "drone")] == ["Errant-1 1", "Errant-2 1", "Errant-4 1"]  # dans l'ordre du classement
     assert _of(game, "spy_delete") == [] and _of(game, "sonde") == []  # aucun rapport supprimé, aucune sonde
     assert [(r["name"], r["resources"]["Fer"]) for r in body["retained"]] == [("Errant-1", 5_000_000)]
-    assert body["counts"] == {"classified": 4, "available": 0, "probed": 2, "retained": 1}  # 2 refus récents mémorisés : plus rien à tenter
+    assert body["counts"] == {"classified": 4, "in_factions": 4, "available": 0, "probed": 2, "retained": 1}  # 2 refus récents mémorisés : plus rien à tenter
     assert body["sessions"][0]["probed"] == 2 and body["sessions"][0]["method"] == "pilier"
     assert game_client.get("/api/errants/probe").json()["bot_on"] is False
 
@@ -388,3 +388,24 @@ def test_the_attacked_route_marks_a_line_and_refuses_an_unknown_one(game_client,
     res = game_client.post("/api/errants/probe/attacked", json={"address": retained[0]["address"], "attacked": True})
     assert res.status_code == 200 and res.json()["retained"][0]["attacked"] is True
     assert game_client.post("/api/errants/probe/attacked", json={"address": "M00 00 00", "attacked": True}).status_code == 404
+
+
+def test_an_unchecked_faction_gets_neither_drone_nor_probe_and_the_count_ignores_it(game_client, game):
+    rows = [_row(1, faction="noctes"), _row(2, faction="veyrs"), _row(3, faction="haldens"), _row(4, faction="veyrs")]
+    _prepare(game_client, game, rows)
+    assert _put(game_client, factions=["veyrs", "haldens"])["settings"]["factions"] == ["veyrs", "haldens"]
+    assert game_client.put("/api/errants/probe", json={**SETTINGS, "factions": []}).status_code == 422
+    assert game_client.get("/api/errants/probe").json()["counts"]["in_factions"] == 3
+    _start(game_client)
+    body = _wait_end(game_client)
+    assert body["status"]["message"] == "terminé", body["status"]
+    assert [a["planet"] for a in _of(game, "drone")] == ["Errant-2 1", "Errant-3 1", "Errant-4 1"]  # Errant-1 (Noctes) : aucun Drone
+    assert body["counts"]["probed"] == 3
+
+
+def test_a_session_is_refused_when_no_errant_has_a_checked_faction(game_client, game):
+    _prepare(game_client, game, [_row(1, faction="noctes"), _row(2, faction="noctes")])
+    _put(game_client, factions=["haldens"])
+    refused = game_client.post("/api/errants/probe/start")
+    assert refused.status_code == 409 and "faction cochée" in refused.json()["detail"]
+    assert _of(game, "drone") == []

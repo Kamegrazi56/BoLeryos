@@ -998,7 +998,19 @@ def test_errants_probe_section_saves_the_settings_lists_the_retained_errants_and
     page.click("#probe-save")
     page.wait_for_function("document.getElementById('probe-msg').textContent === 'Enregistré.'")
     assert bot.probes.settings() == {"planet": "Colonie 1", "count": 20, "method": "sonde", "delay_hours": 24,
-                                     "minimums": {"Fer": 1_000_000, "Cristal": 500, "Éther": 0}}
+                                     "minimums": {"Fer": 1_000_000, "Cristal": 500, "Éther": 0}, "factions": ["noctes", "veyrs", "haldens"]}
+    # Factions (GRAZI-183) : une case par faction, toutes cochées au départ ; décocher les Veyrs est enregistré, tout décocher est refusé
+    boxes = page.locator("#probe-factions input[data-faction]")
+    assert boxes.count() == 3 and page.locator("#probe-factions input:checked").count() == 3
+    boxes.nth(1).uncheck()
+    page.click("#probe-save")
+    page.wait_for_function("document.getElementById('probe-msg').textContent === 'Enregistré.'")
+    assert bot.probes.settings()["factions"] == ["noctes", "haldens"]
+    for i in range(3):
+        boxes.nth(i).uncheck()
+    page.click("#probe-save")
+    page.wait_for_function("document.getElementById('probe-msg').textContent.includes('au moins une faction')")
+    boxes.nth(0).check()
     bot.errant_probe.start = lambda reuse=False: "aucun Errant classé pour cette planète"  # refus simulé : pas de vraie séance ici
     page.click("#probe-start")
     page.wait_for_function("document.getElementById('probe-msg').textContent.includes('aucun Errant classé')")
