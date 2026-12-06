@@ -120,6 +120,8 @@ table.errants td.errant-places { white-space: normal; background: rgba(255, 255,
 table.errants button.copy-coords { margin-left: 8px; padding: 2px 8px; font-size: 12px; text-transform: none; letter-spacing: 0; }
 table.errants td.errant-places ul { margin: 0; padding-left: 18px; }
 table.errants td.over { color: var(--ok); font-weight: 700; }
+/* Errant déjà attaqué : texte barré et atténué (la dernière cellule, avec le bouton, reste lisible). */
+table.errants tr.attacked td:not(:last-child) { text-decoration: line-through; opacity: 0.5; }
 /* Constructions : tableau bâtiments × planètes affiché en entier (ni hauteur maximale ; défilement horizontal seulement si l'écran est trop étroit) */
 .cons-wrap { border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }
 table.cons-levels th, table.cons-levels td { padding: 4px 3px; text-align: center; white-space: normal; vertical-align: middle; }

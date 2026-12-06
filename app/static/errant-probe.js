@@ -39,16 +39,33 @@
     return el("tr", {}, ...cells.map((text, i) => el("td", { className: i >= 4 && i <= 7 ? "num" : "", textContent: text })));
   }
 
+  // Barre (ou débarre) la ligne d'un Errant déjà attaqué ; la marque est gardée par le bot, donc retrouvée après rechargement.
+  async function toggleAttacked(r) {
+    try {
+      const { ok, body } = await send(api + "/attacked", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: r.address, attacked: !r.attacked }) });
+      if (!ok) { say(errorText(body), "error"); return; }
+      data = body;
+      render();
+    } catch { say("Le bot ne répond pas.", "error"); }
+  }
+
+  function attackedButton(r) {
+    const btn = el("button", { type: "button", className: "secondary small", textContent: r.attacked ? "Rétablir" : "Attaqué" });
+    btn.title = r.attacked ? `Retirer la marque « attaqué » de ${r.name}` : `Barrer la ligne de ${r.name} (déjà attaqué)`;
+    btn.addEventListener("click", () => toggleAttacked(r));
+    return btn;
+  }
+
   function retainedRow(r) {
     const minimums = data.settings.minimums;
     const amounts = data.resources.map((name) => el("td", { className: "num" + (minimums[name] > 0 && r.resources[name] >= minimums[name] ? " over" : ""), textContent: number(r.resources[name]) }));
-    return el("tr", {}, el("td", { textContent: r.name }), el("td", { textContent: data.factions[r.faction] || "inconnue" }),
+    return el("tr", { className: r.attacked ? "attacked" : "" }, el("td", { textContent: r.name }), el("td", { textContent: data.factions[r.faction] || "inconnue" }),
       el("td", {}, el("span", { textContent: `${r.planet} — ${r.address} ` }), window.errantCopyButton(r.address)),
-      ...amounts, el("td", { textContent: r.report_at || stamp(r.at) }), el("td", { textContent: methodLabel(r.method) }));
+      ...amounts, el("td", { textContent: r.report_at || stamp(r.at) }), el("td", { textContent: methodLabel(r.method) }), el("td", {}, attackedButton(r)));
   }
 
   function renderTables() {
-    const signature = JSON.stringify([data.retained.map((r) => [r.address, r.at, r.over]), data.sessions.length, data.settings.minimums, data.status.running, data.status.message]);
+    const signature = JSON.stringify([data.retained.map((r) => [r.address, r.at, r.over, !!r.attacked]), data.sessions.length, data.settings.minimums, data.status.running, data.status.message]);
     $("probe-sessions-title").textContent = `Séances effectuées (${data.sessions.length})`;
     $("probe-retained-title").textContent = `Errants retenus (${data.counts.retained})`;
     $("probe-retained-note").textContent = data.counts.retained

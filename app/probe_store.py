@@ -163,6 +163,16 @@ class ProbeStore:
                                   "resources": resources, "over": over and status == DONE, "report_at": report_at}
         self._write()
 
+    def set_attacked(self, address: str, attacked: bool) -> bool:
+        """Marque (ou démarque) un Errant retenu comme « déjà attaqué » : la ligne est barrée à l'écran. Faux si la planète est inconnue.
+        Un nouveau sondage de la planète remplace le rapport, donc efface la marque (les ressources ont pu changer)."""
+        record = self._records.get(address)
+        if record is None or record["status"] != DONE:
+            return False
+        record["attacked"] = bool(attacked)
+        self._write()
+        return True
+
     def add_session(self, session: dict) -> None:
         self._sessions = (self._sessions + [copy.deepcopy(session)])[-MAX_SESSIONS:]
         self._write()

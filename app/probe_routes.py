@@ -28,6 +28,11 @@ class ProbeStartRequest(BaseModel):
     reuse: bool = False  # vrai : reprend aussi les cibles déjà sondées pendant le délai
 
 
+class AttackedRequest(BaseModel):
+    address: str = Field(max_length=100)
+    attacked: bool = True
+
+
 def probe_payload(bot, known_planets: list[str]) -> dict:
     settings = bot.probes.settings()
     entries = bot.errant_probe.entries(settings["planet"]) if settings["planet"] else []
@@ -69,4 +74,11 @@ def install_probes(app: FastAPI, bot, check_origin: Callable[[Request], None], k
     async def api_probe_stop(request: Request):
         check_origin(request)
         bot.errant_probe.stop()
+        return payload()
+
+    @app.post("/api/errants/probe/attacked")
+    async def api_probe_attacked(body: AttackedRequest, request: Request):
+        check_origin(request)
+        if not bot.probes.set_attacked(body.address, body.attacked):
+            raise HTTPException(404, detail="Errant inconnu : il n'a pas été sondé.")
         return payload()

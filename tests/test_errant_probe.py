@@ -285,3 +285,36 @@ def test_a_second_launch_is_refused_while_one_runs(game_client, game):
     again = game_client.post("/api/errants/probe/start")
     assert again.status_code == 409 and "déjà" in again.json()["detail"]
     _wait_end(game_client)
+
+
+# ------------------------------------------------------------------ marque « attaqué » (GRAZI-175)
+def test_an_errant_can_be_marked_as_attacked_and_the_mark_is_kept(tmp_path):
+    store = ProbeStore(str(tmp_path))
+    store.record("M69 01 10", _entry(1), "done", "pilier", {"Fer": 5_000_000, "Cristal": 1, "Éther": 1}, True, "")
+    store.record("M69 03 10", _entry(3), "closed", "pilier")
+    assert store.set_attacked("M69 01 10", True) is True
+    assert store.set_attacked("M69 03 10", True) is False  # jamais sondée avec succès : rien à barrer
+    assert store.set_attacked("inconnue", True) is False
+    assert ProbeStore(str(tmp_path)).retained()[0]["attacked"] is True  # retrouvée après redémarrage
+    store.set_attacked("M69 01 10", False)
+    assert store.retained()[0]["attacked"] is False
+
+
+def test_a_new_probe_clears_the_attacked_mark(tmp_path):
+    store = ProbeStore(str(tmp_path))
+    store.record("M69 01 10", _entry(1), "done", "pilier", {"Fer": 5_000_000, "Cristal": 1, "Éther": 1}, True, "")
+    store.set_attacked("M69 01 10", True)
+    store.record("M69 01 10", _entry(1), "done", "pilier", {"Fer": 6_000_000, "Cristal": 1, "Éther": 1}, True, "")
+    assert not store.retained()[0].get("attacked")
+
+
+def test_the_attacked_route_marks_a_line_and_refuses_an_unknown_one(game_client, game):
+    _prepare(game_client, game, [_row(n, spy={"Fer": 5_000_000, "Cristal": 10, "Éther": 10}) for n in range(1, 4)])
+    _put(game_client)
+    _start(game_client)
+    _wait_end(game_client)
+    retained = game_client.get("/api/errants/probe").json()["retained"]
+    assert retained
+    res = game_client.post("/api/errants/probe/attacked", json={"address": retained[0]["address"], "attacked": True})
+    assert res.status_code == 200 and res.json()["retained"][0]["attacked"] is True
+    assert game_client.post("/api/errants/probe/attacked", json={"address": "M00 00 00", "attacked": True}).status_code == 404
