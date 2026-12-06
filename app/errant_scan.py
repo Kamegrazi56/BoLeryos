@@ -34,6 +34,8 @@ PANEL_WAIT_SECONDS = 4.0
 READ_FAILURES_LIMIT = 5  # lectures de points ratées de suite : le jeu ne répond plus comme prévu, le scan s'arrête
 MARK = "data-bot-errant"
 TIMER_SECONDS = 20.0
+GAME_WAIT_SECONDS = 300.0  # hors planning : temps laissé au jeu pour se rouvrir (session gardée, parfois reconnexion)
+GAME_POLL_SECONDS = 2.0
 
 # Lignes d'Errants de la liste (nom, ligne « Planète · Adresse », faction d'après l'avatar) et titre « N éléments visibles ».
 ROWS_JS = r"""() => {
@@ -114,8 +116,8 @@ class ErrantScan(Calibration):
         if self.running:
             return "un scan des Errants est déjà en cours"
         reason = self.bot.supervisor.game_blocker()
-        if reason:
-            return reason
+        if reason and not (self.bot.planning_closed() and not self.bot._manual):
+            return reason  # hors planning le jeu est fermé : ce n'est pas un refus, le scan le rouvre (`_wait_for_game`)
         self._cancel = False
         self._failures = 0
         self._tried = set()
@@ -173,6 +175,7 @@ class ErrantScan(Calibration):
         errants: dict[str, dict] = {}
         complete = False
         try:
+            await self._wait_for_game()
             async with self.bot.work:  # jamais en même temps qu'un passage de fonctionnalité
                 await self.bot.claim_bonus()
                 self.bot.log(f"Scan des Errants lancé ({source}).", event=True)
@@ -189,6 +192,19 @@ class ErrantScan(Calibration):
             self.bot.log(f"Scan des Errants : erreur imprévue ({type(exc).__name__}).", "error", event=True)
         finally:
             self._finish(errants, source, complete)
+
+    async def _wait_for_game(self) -> None:
+        """Hors planning, la page du jeu est fermée : tant que le scan tourne, la supervision la rouvre (session gardée)."""
+        deadline = time.monotonic() + GAME_WAIT_SECONDS
+        while self.bot.supervisor.game_blocker():
+            if self.bot._manual:
+                raise Interrupted("contrôle manuel activé")
+            if self._cancel:
+                raise Interrupted("arrêté par l'utilisateur")
+            if time.monotonic() > deadline:
+                raise GameUiError("le jeu ne s'est pas rouvert à temps")
+            self._status["message"] = "ouverture du jeu (hors planning)"
+            await asyncio.sleep(GAME_POLL_SECONDS)
 
     def _finish(self, errants: dict[str, dict], source: str, complete: bool) -> None:
         s = self._status

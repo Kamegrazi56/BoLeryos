@@ -292,9 +292,13 @@ class BotSession:
         """Hors planning : rien ne tourne et la page du jeu est fermée (None : le jeu reste ouvert). Le jeu reste aussi
         ouvert tant qu'une fonctionnalité activée a la case « Fonctionner hors planning » : elle seule travaille alors."""
         reason = self._planning_off()
-        if reason and self.scheduler.store.any_ignores_planning():
-            return None
+        if reason and (self.scheduler.store.any_ignores_planning() or self.errant_scan.running):
+            return None  # un scan des Errants en cours garde le jeu ouvert (il le rouvre s'il était fermé) puis le rend
         return reason
+
+    def planning_closed(self) -> bool:
+        """Vrai si le planning a fermé la page du jeu (le scan des Errants peut alors la rouvrir de lui-même)."""
+        return self.planning_pause() is not None
 
     def _feature_blocker(self) -> str | None:
         return self.planning_pause() or self.supervisor.game_blocker()

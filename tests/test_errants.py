@@ -318,6 +318,82 @@ def test_the_chosen_time_waits_when_the_game_is_not_available(client, monkeypatc
     assert sum("le scan attend" in m["msg"] for m in bot.logs()) == 1  # une seule ligne dans le journal par jour
 
 
+# ------------------------------------------------------------------ scan hors planning
+def _close_by_planning(client):
+    """Bot sur ON sans aucune plage : la supervision ferme la page du jeu (comme à la fin d'une plage)."""
+    bot = _bot(client)
+    bot.planning.replace({"enabled": True, "days": {}, "offset_min": 0, "offset_max": 0})
+    bot.scheduler._on = True  # ON sans lancer la boucle : le test pilote lui-même la supervision
+    assert client.portal.call(bot.supervisor.ensure_ready) == "hors planning — aucune plage prévue"
+    assert bot._page.url == "about:blank"
+    return bot
+
+
+async def _supervise_until_scan_ends(bot) -> None:
+    """Ce que fait la boucle du bot : la supervision tourne pendant le scan, puis une dernière fois quand il est fini."""
+    while bot.errant_scan.running:
+        await bot.supervisor.ensure_ready()
+        await asyncio.sleep(0.2)
+    await bot.supervisor.ensure_ready()
+
+
+def test_a_manual_scan_outside_the_planning_reopens_the_game_then_closes_it(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+    game.set_errants(_map())
+    bot = _close_by_planning(game_client)
+    try:
+        assert _start(game_client)["status"]["running"] is True  # plus de refus « pas dans une partie »
+        game_client.portal.call(_supervise_until_scan_ends, bot)
+        body = _wait_end(game_client)
+        assert body["status"]["complete"] is True and body["status"]["message"] == "terminé", body["status"]
+        assert [e["name"] for e in body["result"]["errants"]][:2] == ["Kairo-Vigie-378", "Bryn-Socle-176"]
+        assert bot._page.url == "about:blank"  # le planning reprend la main : le jeu est refermé
+        assert bot.planning_pause() == "hors planning — aucune plage prévue"
+    finally:
+        bot.scheduler._on = False
+
+
+def test_the_chosen_time_starts_the_scan_outside_the_planning(game_client, game, monkeypatch):
+    _short_map(monkeypatch)
+    game.set_errants(_map())
+    bot = _close_by_planning(game_client)
+    monkeypatch.setattr(bot.errants, "auto_due", lambda: True)
+    try:
+        async def tick_and_supervise():
+            bot.errant_scan.tick()
+            await _supervise_until_scan_ends(bot)
+
+        game_client.portal.call(tick_and_supervise)
+        body = _wait_end(game_client)
+        assert body["status"]["source"] == "planifié" and body["status"]["complete"] is True, body["status"]
+        assert bot.errants._state["last_auto_day"] == errants.local_date()
+    finally:
+        bot.scheduler._on = False
+
+
+def test_a_scan_outside_the_planning_is_still_refused_under_manual_control(game_client):
+    bot = _close_by_planning(game_client)
+    try:
+        bot._manual = True
+        res = game_client.post("/api/errants/start")
+        assert res.status_code == 409 and "manuel" in res.json()["detail"]
+    finally:
+        bot._manual = False
+        bot.scheduler._on = False
+
+
+def test_a_scan_outside_the_planning_gives_up_when_the_game_does_not_reopen(game_client, monkeypatch):
+    bot = _close_by_planning(game_client)
+    monkeypatch.setattr(errant_scan, "GAME_WAIT_SECONDS", 0.5)  # personne ne supervise : le jeu reste fermé
+    monkeypatch.setattr(errant_scan, "GAME_POLL_SECONDS", 0.1)
+    try:
+        _start(game_client)
+        body = _wait_end(game_client)
+        assert body["status"]["complete"] is False and "pas rouvert" in body["status"]["message"], body["status"]
+    finally:
+        bot.scheduler._on = False
+
+
 # ------------------------------------------------------------------ regroupement par planète
 TRUE_SCALE = (5.2, -4.4)
 TRUE_ORIGINS = {"M": (1000.0, 200.0), "B": (-9000.0, 3000.0), "A": (-4000.0, -6000.0)}
