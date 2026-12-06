@@ -187,7 +187,7 @@ class TransportPass(ExplorationPass):
             room, why = await self._room()
             if room <= 0:
                 return {}, f"plus de place de mission ({why})"
-        frets = await self._pillar_frets(donor) if method == "PILLARS" else {}
+        frets = await self._pillar_frets() if method == "PILLARS" else {}
         await self._open_transport(method)
         await self._select_planet(donor)
         await self._settle(donor)
@@ -296,12 +296,13 @@ class TransportPass(ExplorationPass):
         return (f"soute des transporteurs illisible sur la page des Piliers (stock {stock} ; capacité « {seen['capacity']} », "
                 f"espace libre « {seen['free']} » ; fret lu sur Appareils spécialisés : {fret})")
 
-    async def _pillar_frets(self, donor: str) -> dict[str, int]:
+    async def _pillar_frets(self) -> dict[str, int]:
         """Soute d'UNE unité de chaque appareil, lue sur Appareils spécialisés (champ « FRET » de la carte). Lecture seule ;
-        jamais d'exception : une page qui ne répond pas donne {} et on retombe sur la lecture de la page des Piliers."""
+        jamais d'exception : une page qui ne répond pas donne {} et on retombe sur la lecture de la page des Piliers.
+        Aucune planète n'est choisie ici : le FRET est le même pour toutes, et sur le vrai jeu (Kael, 06/12) le sélecteur de
+        planète n'existe pas encore juste après l'ouverture de la page (« sélecteur de planète introuvable »)."""
         try:
             await self._goto("specialized")
-            await self._select_planet(donor)
             end = time.monotonic() + PAGE_WAIT_SECONDS
             while time.monotonic() < end:
                 found = parse_frets(await self.page.evaluate(FRET_JS))
