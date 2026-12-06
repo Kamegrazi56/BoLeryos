@@ -544,6 +544,45 @@
         <thead><tr><th>Rang</th><th>Errant</th><th>Faction</th><th>Points</th><th>Planètes</th></tr></thead>
         <tbody id="err-body"></tbody>
       </table></div>
+
+      <hr>
+      <h3 id="probe-title">Sondage des Errants classés</h3>
+      <p class="lede">Le bot sonde, à la demande, les Errants du classement « Par planète » de la planète de départ, puis vous montre ceux qui ont assez de ressources.</p>
+      <details class="help-box">
+        <summary>Comment ça marche ?</summary>
+        <p>Choisissez une <strong>planète de départ</strong>, un <strong>nombre</strong> de planètes d'Errants à sonder, le <strong>moyen</strong> (Pilier = Drone, ou Sonde) et un <strong>minimum</strong> pour une ou plusieurs ressources (0 = ressource ignorée). Le bouton « Lancer le sondage » met le bot sur <strong>OFF</strong> : toutes les autres fonctionnalités s'arrêtent jusqu'à ce que vous les relanciez. Il n'y a <strong>aucune automatisation</strong>.</p>
+        <p>Le bot prend les Errants dans l'<strong>ordre du classement par points</strong> (onglet « Par planète » de la planète choisie, d'après le dernier scan), les sonde l'un après l'autre et lit chaque rapport (fenêtre du Drone, ou Messagerie pour la Sonde). Une planète d'Errant est sondée séparément : le nombre compte des <strong>planètes</strong>. Un Errant est <strong>retenu</strong> si <strong>au moins une</strong> des ressources réglées atteint son minimum. Les rapports ne sont <strong>jamais supprimés</strong> dans le jeu.</p>
+        <p><strong>Pas deux fois les mêmes</strong> : le bot retient la date de sondage de chaque planète. Pendant le délai choisi (24 h par défaut), une nouvelle séance saute les planètes déjà sondées : après 50, une autre séance de 50 prend les 50 suivantes. Pour refaire aussi les premières (par exemple 100 dans la journée), cochez « Reprendre aussi les cibles déjà sondées » : les nouveaux rapports remplacent les anciens. Les planètes que le jeu refuse (hors du ratio ×2, piliers fermés) ne sont pas retentées pendant le délai avec le même moyen.</p>
+      </details>
+      <div class="row">
+        <label>Planète de départ <select id="probe-planet" aria-label="Planète de départ du sondage"></select></label>
+        <label>Moyen <select id="probe-method" aria-label="Moyen de sondage"></select></label>
+        <label>Nombre de planètes <input id="probe-count" type="number" min="1" max="2000" step="1" aria-label="Nombre de planètes à sonder"></label>
+        <label>Ne pas resonder avant <input id="probe-delay" type="number" min="1" max="720" step="1" aria-label="Délai en heures avant de resonder une planète"> h</label>
+      </div>
+      <div id="probe-minimums" class="row"></div>
+      <div class="row actions"><button id="probe-save" type="button" class="secondary">Enregistrer</button><p id="probe-msg" class="msg" role="status" aria-live="polite"></p></div>
+      <div class="launch-box">
+        <div class="row">
+          <label class="switch"><input id="probe-reuse" type="checkbox" aria-label="Reprendre aussi les cibles déjà sondées"> Reprendre aussi les cibles déjà sondées</label>
+          <button id="probe-start" type="button">Lancer le sondage</button>
+          <button id="probe-stop" type="button" class="danger" hidden>Arrêter</button>
+        </div>
+        <p id="probe-preview" class="hint"></p>
+        <p id="probe-status" class="status-line" role="status" aria-live="polite">Aucun sondage lancé.</p>
+      </div>
+      <details><summary id="probe-sessions-title">Séances effectuées</summary>
+        <div class="inv-wrap"><table class="inv errants" aria-label="Séances de sondage">
+          <thead><tr><th>Date</th><th>Heure</th><th>Planète de départ</th><th>Moyen</th><th>Sondées</th><th>Retenues</th><th>Écartées</th><th>Erreurs</th><th>Fin</th></tr></thead>
+          <tbody id="probe-sessions"></tbody>
+        </table></div>
+      </details>
+      <h4 id="probe-retained-title">Errants retenus</h4>
+      <p id="probe-retained-note" class="hint"></p>
+      <div class="inv-wrap"><table class="inv errants" id="probe-table" aria-label="Errants retenus par le sondage">
+        <thead><tr><th>Errant</th><th>Faction</th><th>Position</th><th>Fer</th><th>Cristal</th><th>Éther</th><th>Rapport du</th><th>Moyen</th></tr></thead>
+        <tbody id="probe-body"></tbody>
+      </table></div>
     </section>
 
     <section class="tabpanel card" id="panel-planning" role="tabpanel" aria-labelledby="tab-planning" hidden>
@@ -627,6 +666,7 @@
   <script src="/static/ruins.js"></script>
   <script src="/static/spying.js"></script>
   <script src="/static/errants.js"></script>
+  <script src="/static/errant-probe.js"></script>
   <script src="/static/week-grid.js"></script>
   <script src="/static/planning.js"></script>
   <script src="/static/alliance.js"></script>

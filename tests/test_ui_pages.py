@@ -922,6 +922,47 @@ def test_errants_panel_switches_between_the_ranking_and_the_groups_by_planet(ui)
     assert errors == []
 
 
+def test_errants_probe_section_saves_the_settings_lists_the_retained_errants_and_copies_a_position(ui):
+    page, errors, app = ui
+    bot = app.state.bot
+    bot.supervisor.scanned_planets = [{"name": "Colonie 1", "coords": "M69 40 10"}]
+    bot.probes.replace_settings({"planet": "", "count": 50, "method": "pilier", "minimums": {"Fer": 1_000_000, "Cristal": 0, "Éther": 0}, "delay_hours": 24})
+    rich = {"name": "Kairo", "planet": "Kairo 7", "faction": "noctes", "points": 5}
+    bot.probes.record("M69 34 68", rich, "done", "sonde", {"Fer": 5_000_000, "Cristal": 12, "Éther": 3}, True, "06/12/2026 09:54")
+    bot.probes.record("B05 10 20", {**rich, "name": "Ann", "planet": "Ann 1", "faction": "haldens"}, "done", "pilier", {"Fer": 10, "Cristal": 1, "Éther": 1}, False, "")
+    bot.probes.add_session({"day": "06/12/2026", "started": "09:50:01", "planet": "Colonie 1", "method": "sonde", "count": 50, "probed": 2, "over": 1,
+                            "skipped": 3, "errors": 0, "message": "terminé"})
+    page.goto(page.base + "/reglages#errants")
+    page.wait_for_selector("#probe-body tr")
+    rows = page.locator("#probe-body tr")
+    assert rows.count() == 1  # seul l'Errant au-dessus d'un minimum est listé (Ann reste connue, pour ne pas être resondée)
+    cells = rows.nth(0).locator("td").all_text_contents()
+    assert cells[:2] == ["Kairo", "Noctes"] and cells[2].startswith("Kairo 7 — M69 34 68") and "5" in cells[3] and cells[6:] == ["06/12/2026 09:54", "Sonde"]
+    assert rows.nth(0).locator("td.over").all_text_contents() == [cells[3]]  # seul le Fer dépasse son minimum
+    assert "Errants retenus (1)" in page.text_content("#probe-retained-title") and "Séances effectuées (1)" in page.text_content("#probe-sessions-title")
+    assert page.locator("#probe-sessions tr").nth(0).locator("td").all_text_contents()[:6] == ["06/12/2026", "09:50:01", "Colonie 1", "Sonde", "2", "1"]
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    rows.nth(0).locator("button.copy-coords").click()
+    page.wait_for_function("document.querySelector('#probe-body button.copy-coords').textContent.startsWith('Copié')")
+    assert page.evaluate("navigator.clipboard.readText()") == "M69 34 68"
+    page.select_option("#probe-planet", "Colonie 1")
+    page.select_option("#probe-method", "sonde")
+    page.fill("#probe-count", "20")
+    page.fill("#probe-minimums input[aria-label='Minimum Cristal']", "500")
+    page.click("#probe-save")
+    page.wait_for_function("document.getElementById('probe-msg').textContent === 'Enregistré.'")
+    assert bot.probes.settings() == {"planet": "Colonie 1", "count": 20, "method": "sonde", "delay_hours": 24,
+                                     "minimums": {"Fer": 1_000_000, "Cristal": 500, "Éther": 0}}
+    bot.errant_probe.start = lambda reuse=False: "aucun Errant classé pour cette planète"  # refus simulé : pas de vraie séance ici
+    page.click("#probe-start")
+    page.wait_for_function("document.getElementById('probe-msg').textContent.includes('aucun Errant classé')")
+    assert "error" in page.get_attribute("#probe-msg", "class") and page.text_content("#probe-status") == "Aucun sondage lancé."
+    page.fill("#probe-count", "0")
+    page.click("#probe-save")  # refusé par le bot, en français
+    page.wait_for_function("document.getElementById('probe-msg').textContent.includes('Nombre de cibles')")
+    assert errors == []
+
+
 def test_spying_panel_saves_the_minimums_and_refuses_a_launch_without_planet(ui):
     page, errors, app = ui
     page.goto(page.base + "/reglages#spying")

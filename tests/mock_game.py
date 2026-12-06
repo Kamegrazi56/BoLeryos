@@ -343,7 +343,7 @@ function galaxyMain() {
   const report = rep ? `<div role="dialog" aria-label="Espionnage"><div><span>Rapport de drone : ${rep.planet}</span>`
     + '<button type="button" id="rclose" aria-label="Fermer le message">x</button><button type="button" id="rdel" aria-label="Supprimer le message">d</button></div>'
     + Object.entries(rep.resources).map(([k, v]) => `<div><span>${k}</span><span>${int(v)}</span></div>`).join('') + '</div>' : '';
-  return '<h2>Galaxie</h2><input aria-label="Recherche de destination">' + zoom + `<section class="continuous-inspector__list" ${ui.paged ? 'style="overflow-y:auto;height:60px"' : ''}>` + rows + breaches + free + more + '</section>' + toast + report + ruinPanel();
+  return '<h2>Galaxie</h2><input aria-label="Recherche de destination">' + zoom + `<section class="continuous-inspector__list" ${ui.paged ? 'style="overflow-y:auto;height:60px"' : ''}>` + rows + breaches + free + more + '</section>' + toast + report + ruinPanel() + mailModal();
 }
 // Opérations › Exploration : cible, modèles, unités, copies, durée, lancement (structure du vrai jeu).
 const METHOD = () => (ui.way === 'Flotte' ? 'FLEET' : 'PILLARS');
@@ -659,6 +659,7 @@ function render() {
     + '<div class="launcher"><button id="open-planets"><span class="sr-only">Planètes / Favoris / Piliers</span></button><button hidden><span class="sr-only">Planètes</span></button><button id="open-sensors"><span class="sr-only">Capteurs</span><span class="game-utility-badge game-utility-badge--fleet">' + state.movements.length + '</span></button>'
     + '<button><span class="sr-only">Chat</span></button><button><span class="sr-only">Favoris</span></button></div>'
     + `<div class="planet"><span>${p.name}</span><span>${p.coords}</span></div>`
+    + (state.ruins_on ? '<button type="button" id="mail-btn" aria-label="Messagerie"></button>' : '')
     + `<button type="button" id="planet-btn" aria-label="Sélectionner la planète active"><span>${p.name}</span><span>${p.coords}</span></button>`
     + `<div id="navlist" ${navOpen ? '' : 'hidden'}><span>Navigation</span>${state.planets.map((pl, i) => `<${rowTag} class="npl" data-i="${i}"><span>${pl.name}</span><span>${pl.coords}</span></${rowTag}>`).join('')}</div>`
     + `<div class="res"><div aria-label="FER : ${big(p.stocks.Fer)}"><span>${big(p.stocks.Fer)}</span><span>FER</span></div><div aria-label="CRISTAL : ${big(p.stocks.Cristal)}"><span>${big(p.stocks.Cristal)}</span><span>CRISTAL</span></div>`
@@ -929,6 +930,59 @@ function errDetail() {
     + `<button type="button" class="continuous-inspector__profile-name"><strong>${r.owner} [AI]</strong></button>`
     + `<div class="continuous-inspector__rankings"><button type="button" class="continuous-inspector__points"><span><small>Points du joueur</small><strong>${r.points_text}</strong></span></button></div></section>`;
 }
+
+// --- Sondage des Errants classés (GRAZI-166) : ligne d'Errant avec Flotte / Piliers / Sonde / Drone, Messagerie et rapports de sonde ---
+const searchPool = () => [...state.ruins, ...(state.errant_rows || [])];
+const errByAddress = (a) => (state.errant_rows || []).find((r) => r.address === a);
+function probeRow(r) {
+  const off = (flag) => (flag ? 'disabled' : '');
+  return `<div class="continuous-inspector__list-row"><button type="button" class="continuous-inspector__list-avatar"></button>`
+    + `<button type="button" class="err-name">${r.owner} [AI]</button><button type="button" class="err-line" data-a="${r.address}">${r.planet} · ${r.address}</button>`
+    + '<button type="button" aria-label="Flotte"></button><button type="button" aria-label="Piliers"></button>'
+    + `<button type="button" aria-label="Sonde" class="probe-sonde" data-a="${r.address}" ${off(r.sonde_off)}></button>`
+    + `<button type="button" aria-label="Drone" class="probe-drone" data-a="${r.address}" ${off(r.drone_off)}></button></div>`;
+}
+function parisParts(ms) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('fr-FR', {timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false}).formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+  return {short: `${parts.day}/${parts.month} ${parts.hour}:${parts.minute}`, full: `${parts.day}/${parts.month}/${parts.year} ${parts.hour}:${parts.minute}`};
+}
+function mailModal() {
+  if (!ui.mailOpen) return '';
+  const msgs = (state.messages || []).filter((m) => m.ready_at <= Date.now() / 1000).sort((a, b) => b.ready_at - a.ready_at);
+  const rows = msgs.map((m) => `<div class="message-inbox-row"><div class="message-inbox-line"><button type="button" class="message-inbox-open" data-id="${m.id}">${m.owner}</button>`
+    + `<span class="message-inbox-target">${m.planet}</span><span class="message-inbox-coordinates"><button type="button">${m.address}</button></span>`
+    + `<time>${parisParts(m.ready_at * 1000).short}</time><span class="sr-only">Espionnage : ${m.planet} ${m.address}</span></div></div>`).join('');
+  const sel = msgs.find((m) => m.id === ui.mailSel);
+  const lines = sel ? ['Fer', 'Cristal', 'Éther'].map((k) => `<div><dt>${k}</dt><dd>${int(sel.resources[k])}</dd></div>`).join('') : '';
+  const reader = sel ? `<header class="message-reader-header"><h1 class="message-reader-subject">Rapport de sonde : ${sel.planet}</h1>`
+    + `<div class="message-reader-identifiers"><span><span>Message</span><code>m-${sel.id}</code></span><span><span>Rapport</span><code>r-${sel.id}</code></span></div>`
+    + `<div class="message-reader-date"><time>${parisParts(sel.ready_at * 1000).full}</time></div></header><dl class="message-report-resources">${lines}</dl>` : '';
+  return '<div class="mail"><h2 class="message-banner-title"><span>Communication</span><button type="button" aria-label="Fermer" id="mail-close">x</button></h2>'
+    + `<div role="tablist">${['Tout', 'Espionnage'].map((t) => `<button type="button" role="tab" class="mtab" aria-selected="${(ui.mailTab || 'Tout') === t}">${t}</button>`).join('')}</div>${rows}${reader}</div>`;
+}
+function wireProbes() {
+  const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const toast = (text) => {  // même comportement que les refus du Drone de la Galaxie : empilés, 3 s chacun, un identique n'est pas répété
+    if (ui.toasts.some((x) => x.text === text)) return;
+    const t = {text};
+    ui.toasts.push(t);
+    setTimeout(() => { ui.toasts = ui.toasts.filter((x) => x !== t); render(); }, 3000);
+  };
+  document.querySelectorAll('.probe-drone').forEach((b) => b.onclick = async () => {
+    const r = await (await post('/map/continuous/destination', {coords: b.dataset.a, action: 'DRONE'})).json();
+    if (r.refused) toast(r.refused); else ui.report = r.report;
+    render();
+  });
+  document.querySelectorAll('.probe-sonde').forEach((b) => b.onclick = async () => {
+    const r = await (await post('/map/continuous/destination', {coords: b.dataset.a, action: 'SONDE'})).json();
+    if (r.refused) toast(r.refused);
+    render();
+  });
+  const mb = document.getElementById('mail-btn'); if (mb) mb.onclick = async () => { await load(); ui.mailOpen = true; render(); };
+  const mc = document.getElementById('mail-close'); if (mc) mc.onclick = () => { ui.mailOpen = false; render(); };
+  document.querySelectorAll('.mtab').forEach((t) => t.onclick = () => { ui.mailTab = t.textContent; render(); });
+  document.querySelectorAll('.message-inbox-open').forEach((b) => b.onclick = () => { ui.mailSel = +b.dataset.id; render(); });
+}
 function ruinPanel() {
   if (!state.ruins_on) return '';
   const tabs = ((state.errant_rows || []).length ? ['Ensemble', 'Planète sélectionnée', 'Secteurs'] : ['Ensemble', 'Secteurs']).map((n) => `<button type="button" role="tab" class="rtab" data-t="${n}" aria-selected="${(ui.ruinTab || 'Ensemble') === n}">${n}</button>`).join('');
@@ -942,9 +996,9 @@ function ruinPanel() {
       + `<select aria-label="Sous-zone" id="rzone">${[1, 2, 3, 4, 5].map((z) => `<option value="${z}" ${String(z) === zone ? 'selected' : ''}>${z} · ${(z - 1) * 20}-${z * 20 - 1}</option>`).join('')}</select></div>`
       + (f['Ruines'] ? state.ruins.filter((r) => r.address[0] === sector && ruinZoneOf(r.address) === zone).map((r) => ruinRow(r.address)).join('') : '') + errList(sector, zone, f)
     : ui.ruinTab === 'Planète sélectionnée' ? errDetail()
-    : (ui.ruinSelected ? ruinRow(ui.ruinSelected) : '');
+    : (ui.ruinSelected ? (errByAddress(ui.ruinSelected) ? probeRow(errByAddress(ui.ruinSelected)) : ruinRow(ui.ruinSelected)) : '');
   const typed = (ui.ruinSearch || '').replace(/ /g, '').toUpperCase();
-  const results = typed ? state.ruins.filter((r) => r.address.replace(/ /g, '').startsWith(typed)).map((r) => `<li><button type="button" class="gres" data-a="${r.address}">${r.address}</button></li>`).join('') : '';
+  const results = typed ? searchPool().filter((r) => r.address.replace(/ /g, '').startsWith(typed)).map((r) => `<li><button type="button" class="gres" data-a="${r.address}">${r.address}</button></li>`).join('') : '';
   return `<div role="tablist">${tabs}</div><button type="button" id="rfilters">Filtres${changed ? ' ' + changed : ''}</button>${menu}<ul aria-label="Résultats de recherche" id="gresults">${results}</ul>${secteurs}`;
 }
 function ruinDialog() {
@@ -993,6 +1047,7 @@ function ruinTip(event) {
 }
 function wireRuins() {
   if (!state.ruins_on) return;
+  wireProbes();
   const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   document.querySelectorAll('.rtab').forEach((b) => b.onclick = () => {
     ui.ruinTab = b.dataset.t; ui.errShown = 25;
@@ -1012,7 +1067,7 @@ function wireRuins() {
   if (search) {
     search.value = ui.ruinSearch || '';
     search.oninput = () => { ui.ruinSearch = search.value; const typed = search.value.replace(/ /g, '').toUpperCase();
-      document.getElementById('gresults').innerHTML = typed ? state.ruins.filter((r) => r.address.replace(/ /g, '').startsWith(typed)).map((r) => `<li><button type="button" class="gres" data-a="${r.address}">${r.address}</button></li>`).join('') : '';
+      document.getElementById('gresults').innerHTML = typed ? searchPool().filter((r) => r.address.replace(/ /g, '').startsWith(typed)).map((r) => `<li><button type="button" class="gres" data-a="${r.address}">${r.address}</button></li>`).join('') : '';
       document.querySelectorAll('.gres').forEach((b) => b.onclick = pickResult); };
   }
   const pickResult = (e) => { ui.ruinSelected = e.currentTarget.dataset.a; ui.ruinSearch = ''; ui.ruinTab = 'Ensemble'; render(); };
@@ -1348,15 +1403,26 @@ def create_mock_game() -> FastAPI:
 
     @app.post("/map/continuous/destination")
     async def destination(request: Request):
-        """Clic sur Drone d'une ligne de la Galaxie : message (piliers fermés, refus) ou rapport de drone."""
+        """Clic sur Drone ou Sonde d'une ligne de la Galaxie : message (piliers fermés, refus), rapport de drone, ou envoi d'une sonde
+        dont le rapport arrive dans la Messagerie (`sonde_delay` secondes plus tard)."""
         g, body = app.state.game, await request.json()
-        row = next(r for r in g["galaxy"] if r["coords"] == body["coords"])
-        g["actions"].append({"kind": "drone", "target": row["coords"], "planet": row["planet"]})
-        if row.get("closed"):
+        row = next((r for r in g["galaxy"] if r["coords"] == body["coords"]), None)
+        if row is None:  # planète d'Errant du scan (liste « Ensemble » après une recherche d'adresse)
+            found = next(r for r in g["errant_rows"] if r["address"] == body["coords"])
+            row = {**found, "coords": found["address"]}
+        sonde = body.get("action") == "SONDE"
+        g["actions"].append({"kind": "sonde" if sonde else "drone", "target": row["coords"], "planet": row["planet"]})
+        if row.get("closed") and not sonde:
             return {"refused": "Impossible d'atteindre la cible : les piliers de la colonie de destination sont désactivés."}
         if row.get("refuse"):
             return {"refused": row["refuse"]}
-        return {"report": {"planet": row["planet"], "resources": row.get("spy") or {"Fer": 0, "Cristal": 0, "Éther": 0}}}
+        resources = row.get("spy") or {"Fer": 0, "Cristal": 0, "Éther": 0}
+        if sonde:
+            mails = g.setdefault("messages", [])
+            mails.append({"id": len(mails) + 1, "owner": row.get("owner") or row.get("player", ""), "planet": row["planet"], "address": row["coords"],
+                          "resources": resources, "ready_at": time.time() + row.get("sonde_delay", 0)})
+            return {"launched": True}
+        return {"report": {"planet": row["planet"], "resources": resources}}
 
     @app.post("/api/_spy_delete")
     async def spy_delete(request: Request):

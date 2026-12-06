@@ -1,0 +1,395 @@
+"""Sondage automatique des Errants classés (GRAZI-166) : à la demande, jamais en boucle, le bot reprend la liste « Par planète » du scan des
+Errants pour la planète de départ choisie, envoie un Drone (Pilier) ou une Sonde sur chaque planète d'Errant dans l'ordre du classement,
+lit le rapport et note l'Errant. Les rapports ne sont jamais supprimés dans le jeu.
+
+Relevé sur le vrai jeu (Asterion, 2026-12-06) :
+  - recherche d'une adresse dans « Coordonnées ou pseudo » puis clic sur le résultat : la liste « Ensemble » met la planète en première
+    ligne (`.continuous-inspector__list-row`, « Nom [AI] », « Planète · Adresse ») avec les boutons Flotte, Piliers, Sonde, Drone ;
+  - Drone : la fenêtre « Rapport de drone » s'ouvre tout de suite ; Sonde : la flotte part sans fenêtre (« Capteurs » compte un vol), le
+    rapport arrive dans la Messagerie, onglet « Espionnage » (voir probe_reports.py) ; un bouton grisé = hors du ratio ×2 de points.
+Un lancement met le bot sur OFF : les autres fonctionnalités restent arrêtées jusqu'à ce que l'utilisateur les relance.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import datetime
+
+from . import human
+from .planets import GameUiError, Interrupted
+from .planning import TIMEZONE
+from .probe_reports import (INBOX_JS, MAIL_BUTTON, MAIL_TAB, MARK_MAIL_CLOSE_JS, MARK_ROW_JS, READER_JS, fresh_rows, parse_full_time,
+                            read_resources, subject_planet)
+from .probe_store import CLOSED, DONE, METHODS, OUT_OF_RANGE, REFUSED, ProbeStore, exceeds, idle_session, pick_targets
+from .ruin_pages import MARK as RUIN_MARK
+from .ruin_pages import RuinPages
+from .spy import CLOSED_RE, read_amount
+from .spy_clicks import COUNT_MESSAGES_JS, DIALOG_OPEN_JS, OUTCOME_JS, REPORT_JS, SpyClicks
+from .spying import RESOURCES
+
+BATCH_SIZE = 10  # Sondes lancées avant d'aller lire leurs rapports (la Messagerie n'est ouverte qu'une fois par lot)
+COLLECT_SECONDS = 900.0  # temps laissé à un lot de Sondes pour arriver (le trajet dépend de la distance)
+POLL_SECONDS = 15
+ROW_WAIT_SECONDS = 6.0
+ACK_SECONDS = 2.5  # un refus du jeu (« Impossible … ») apparaît en moins de 2 s
+MAIL_WAIT_SECONDS = 6.0
+REFUSAL_LIMIT = 3  # refus de suite (autres que les piliers fermés) : le jeu n'a plus de drones ou de sondes, on s'arrête
+MISS_LIMIT = 3  # recherches de suite sans résultat
+MARK = "data-bot-probe"
+LABELS = {"pilier": "Drone", "sonde": "Sonde"}
+
+# Bouton d'action de la ligne de la planète : « missing » (ligne absente), « disabled » (grisé : hors du ratio ×2) ou « ok » (marqué).
+ROW_BUTTON_JS = r"""([address, label, attribute]) => {
+  const text = (e) => (e.textContent || '').replace(/\s+/g, ' ').trim();
+  document.querySelectorAll('[' + attribute + ']').forEach((e) => e.removeAttribute(attribute));
+  for (const row of document.querySelectorAll('.continuous-inspector__list-row')) {
+    if (!row.getClientRects().length) continue;
+    const t = text(row);
+    if (!/\[AI\]/.test(t) || !t.includes('· ' + address)) continue;
+    const b = row.querySelector('button[aria-label="' + label + '"]');
+    if (!b) return 'missing';
+    if (b.disabled || b.getAttribute('aria-disabled') === 'true') return 'disabled';
+    b.setAttribute(attribute, '1');
+    return 'ok';
+  }
+  return 'missing';
+}"""
+MAIL_OPEN_JS = "() => [...document.querySelectorAll('.message-banner-title')].some((h) => h.getClientRects().length > 0)"
+CLEAR_JS = "(attribute) => document.querySelectorAll('[' + attribute + ']').forEach((e) => e.removeAttribute(attribute))"
+
+
+def _now() -> datetime:
+    return datetime.now(TIMEZONE)
+
+
+def _clock() -> str:
+    return _now().strftime("%H:%M:%S")
+
+
+def idle_status() -> dict:
+    return {**idle_session(), "running": False, "sent": 0, "reuse": False}
+
+
+class ProbeCampaign(SpyClicks, RuinPages):
+    """Un Drone ou une Sonde sur chaque planète d'Errant du classement de la planète de départ, jusqu'au nombre demandé."""
+
+    feature_id = "errant_probe"
+
+    def __init__(self, bot, store: ProbeStore) -> None:
+        super().__init__(bot)
+        self.store = store
+        self._status = idle_status()
+        self._task: asyncio.Task | None = None
+        self._cancel = False
+        self._refusals = 0
+        self._misses = 0
+        self._batch: list[tuple[dict, datetime]] = []  # (planète d'Errant, heure du lancement) : Sondes en vol
+        self._seen: set[str] = set()  # identifiants des rapports déjà lus pendant la séance
+
+    # ------------------------------------------------------------------ commandes
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    def status(self) -> dict:
+        return dict(self._status)
+
+    def entries(self, planet: str) -> list[dict]:
+        """Planètes d'Errants rangées sous cette planète du joueur dans le scan, dans l'ordre du classement."""
+        groups = self.bot.errants.groups(self.bot.supervisor.scanned_planets)["planets"]
+        return next((g["entries"] for g in groups if g["planet"] == planet), [])
+
+    def start(self, reuse: bool = False) -> str | None:
+        """Lance la séance en tâche de fond ; renvoie la raison du refus, ou None. Le bot passe sur OFF."""
+        if self.running:
+            return "un sondage est déjà en cours"
+        settings = self.store.settings()
+        refused = self._refusal(settings, reuse)
+        if refused:
+            return refused
+        reason = self.bot.supervisor.game_blocker()
+        if reason:
+            return reason
+        self.bot.scheduler.stop()  # les autres automatismes restent arrêtés jusqu'à ce que l'utilisateur les relance
+        self._cancel, self._refusals, self._misses, self._batch, self._seen = False, 0, 0, [], set()
+        self._status = {**idle_status(), "running": True, "started": _clock(), "planet": settings["planet"],
+                        "method": settings["method"], "count": settings["count"], "reuse": reuse,
+                        "message": "en attente de la fin du passage en cours"}
+        self._task = asyncio.create_task(self._run(settings, reuse))
+        return None
+
+    def _refusal(self, settings: dict, reuse: bool) -> str | None:
+        if not settings["planet"]:
+            return "choisissez d'abord la planète de départ"
+        if not any(v > 0 for v in settings["minimums"].values()):
+            return "réglez au moins un minimum (Fer, Cristal ou Éther) : sinon aucun Errant ne serait retenu"
+        entries = self.entries(settings["planet"])
+        if not entries:
+            return "aucun Errant classé pour cette planète : lancez d'abord un scan des Errants (avec le calibrage)"
+        if not self._targets(settings, reuse):
+            return (f"toutes les cibles de cette planète ont été sondées depuis moins de {settings['delay_hours']} h "
+                    "(cochez « Reprendre aussi les cibles déjà sondées » pour les refaire)")
+        return None
+
+    def _targets(self, settings: dict, reuse: bool) -> list[dict]:
+        return pick_targets(self.entries(settings["planet"]), self.store.records(), settings["method"], settings["delay_hours"], _now(), reuse)
+
+    def stop(self) -> None:
+        if self.running:
+            self._cancel = True
+            self._status["message"] = "arrêt demandé"
+
+    async def shutdown(self) -> None:
+        task, self._task = self._task, None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def _guard(self) -> None:
+        if self._cancel:
+            raise Interrupted("arrêté par l'utilisateur")
+        await super()._guard()
+
+    # ------------------------------------------------------------------ séance
+    async def _run(self, settings: dict, reuse: bool) -> None:
+        try:
+            async with self.bot.work:  # jamais en même temps qu'un passage de fonctionnalité
+                await self.bot.claim_bonus()
+                self.bot.log(f"Sondage des Errants : séance lancée autour de {settings['planet']} ({METHODS[settings['method']]}, "
+                             f"{settings['count']} cible(s), bot sur OFF).", event=True)
+                await self._session(settings, self._targets(settings, reuse))
+                self._status["message"] = "terminé"
+        except Interrupted as exc:
+            self._status["message"] = f"interrompu ({exc})"
+        except GameUiError as exc:
+            self._status["message"] = f"arrêté ({exc})"
+            self.bot.log(f"Sondage des Errants : {exc}.", "warn", event=True)
+        except Exception as exc:  # noqa: BLE001 — une erreur imprévue ne doit pas laisser l'état « en cours »
+            self._status["message"] = f"erreur ({type(exc).__name__})"
+            self.bot.log(f"Sondage des Errants : erreur imprévue ({type(exc).__name__}).", "error", event=True)
+        finally:
+            self._finish()
+
+    def _finish(self) -> None:
+        s = self._status
+        s["running"], s["finished"] = False, _clock()
+        self.store.add_session({k: s[k] for k in idle_session()} | {"day": _now().strftime("%d/%m/%Y")})
+        self.bot.log(f"Sondage des Errants : {s['message']} — {s['probed']} planète(s) sondée(s), {s['over']} au-dessus d'un minimum, "
+                     f"{s['skipped']} écartée(s), {s['errors']} erreur(s).", event=True)
+
+    async def _session(self, settings: dict, targets: list[dict]) -> None:
+        await self._open_start(settings["planet"])
+        self._status["message"] = "sondage en cours"
+        for target in targets:
+            if self._status["sent"] >= settings["count"]:
+                break
+            await self._guard()
+            await self._one(target, settings)
+            if len(self._batch) >= BATCH_SIZE:
+                await self._collect(settings)
+            await human.think(self.settings)
+        await self._collect(settings)
+
+    async def _open_start(self, planet: str) -> None:
+        """Galaxie ouverte et planète de départ active : c'est d'elle que partent les Drones et les Sondes."""
+        await self._ensure_galaxy()
+        await self._select_planet(planet)
+        await self._settle(planet)
+        await self._remember(planet)
+
+    # ------------------------------------------------------------------ une planète d'Errant
+    async def _one(self, target: dict, settings: dict) -> None:
+        method = settings["method"]
+        await self._messages_gone()  # un message du jeu encore affiché peut masquer la recherche, et un identique ne serait pas répété
+        try:
+            await self.search_ruin(target["address"], submit=False)  # sans Entrée : voir RuinPages.search_ruin
+        except GameUiError as exc:
+            self._miss(target, str(exc))
+            return
+        self._misses = 0
+        state = await self._wait_row(target["address"], LABELS[method])
+        if state != "ok":
+            self._unusable(target, method, state)
+            return
+        before = await self.page.evaluate(COUNT_MESSAGES_JS)
+        launched = _now()  # avant le clic : le jeu date le rapport à la minute, une heure prise après l'attente serait trop tardive
+        try:
+            await self._guard()
+            await human.click(self.page, self.page.locator(f"[{MARK}]").first, self.settings)
+        finally:
+            await self.page.evaluate(CLEAR_JS, MARK)
+        if method == "pilier":
+            await self._after_drone(target, settings, before)
+        else:
+            await self._after_sonde(target, before, launched)
+
+    def _miss(self, target: dict, why: str) -> None:
+        self._misses += 1
+        self._status["errors"] += 1
+        self.bot.log(f"Sondage des Errants : {target['name']} ({target['address']}) — {why}.", "warn", event=True)
+        if self._misses >= MISS_LIMIT:
+            raise GameUiError(f"{MISS_LIMIT} recherches de suite sans résultat")
+
+    def _unusable(self, target: dict, method: str, state: str) -> None:
+        if state == "disabled":  # grisé : hors du ratio ×2 de points ; inutile de redemander à la prochaine séance
+            self._status["skipped"] += 1
+            self.store.record(target["address"], target, OUT_OF_RANGE, method)
+            return
+        self._status["errors"] += 1
+        self.bot.log(f"Sondage des Errants : {target['name']} ({target['address']}) — ligne ou bouton « {LABELS[method]} » introuvable.",
+                     "warn", event=True)
+
+    async def _wait_row(self, address: str, label: str) -> str:
+        """Attend la ligne de la planète dans « Ensemble » ; marque son bouton. Renvoie « ok », « disabled » ou « missing »."""
+        await self._show_overview()
+        end = time.monotonic() + ROW_WAIT_SECONDS
+        while True:
+            state = await self.page.evaluate(ROW_BUTTON_JS, [address, label, MARK])
+            if state != "missing" or time.monotonic() >= end:
+                return state
+            await asyncio.sleep(0.3)
+
+    async def _show_overview(self) -> None:
+        tab = self.page.get_by_role("tab", name="Ensemble", exact=True)
+        if await tab.count() and await tab.first.get_attribute("aria-selected") != "true":
+            await self._guard()
+            await human.click(self.page, tab.first, self.settings)
+
+    # ------------------------------------------------------------------ réponse du jeu
+    async def _after_drone(self, target: dict, settings: dict, before: int) -> None:
+        outcome = await self._outcome(before)
+        if outcome is None:
+            self._status["errors"] += 1
+            self.bot.log(f"Sondage des Errants : aucune réponse du jeu pour {target['name']} ({target['address']}).", "warn", event=True)
+        elif outcome["kind"] == "refused":
+            self._refused(target, settings["method"], outcome["text"])
+        else:
+            self._refusals = 0
+            await self._read_drone(target, settings)
+
+    async def _after_sonde(self, target: dict, before: int, launched: datetime) -> None:
+        end = time.monotonic() + ACK_SECONDS
+        while time.monotonic() < end:
+            outcome = await self.page.evaluate(OUTCOME_JS, before)
+            if outcome and outcome["kind"] == "refused":
+                self._refused(target, "sonde", outcome["text"])
+                return
+            await asyncio.sleep(0.2)
+        if await self.page.evaluate(DIALOG_OPEN_JS):  # une fenêtre de rapport inattendue masquerait la liste
+            await self._close_report("Fermer le message")
+        self._refusals = 0
+        self._status["sent"] += 1
+        self._batch.append((target, launched))
+
+    def _refused(self, target: dict, method: str, text: str) -> None:
+        if CLOSED_RE.search(text):
+            self._refusals = 0
+            self._status["skipped"] += 1
+            self.store.record(target["address"], target, CLOSED, method)
+            return
+        self._refusals += 1
+        self._status["errors"] += 1
+        self.store.record(target["address"], target, REFUSED, method)
+        self.bot.log(f"Sondage des Errants : {target['name']} ({target['address']}) refusé : « {text} ».", "warn", event=True)
+        if self._refusals >= REFUSAL_LIMIT:
+            raise Interrupted(f"{REFUSAL_LIMIT} refus de suite (dernier message : « {text} »)")
+
+    async def _read_drone(self, target: dict, settings: dict) -> None:
+        raw = await self.page.evaluate(REPORT_JS, list(RESOURCES)) or {}
+        amounts = {r: read_amount(raw.get(r)) for r in RESOURCES}
+        await self._close_report("Fermer le message")  # le rapport n'est jamais supprimé
+        if any(v is None for v in amounts.values()):
+            self._status["errors"] += 1
+            self.bot.log(f"Sondage des Errants : rapport de {target['name']} ({target['address']}) illisible, planète à retenter.", "warn", event=True)
+            return
+        self._status["sent"] += 1
+        self._keep(target, settings, {r: int(v) for r, v in amounts.items()}, "drone", "")
+
+    def _keep(self, target: dict, settings: dict, resources: dict, method: str, report_at: str) -> None:
+        over = exceeds(resources, settings["minimums"])
+        self.store.record(target["address"], target, DONE, method, resources, over, report_at)
+        self._status["probed"] += 1
+        self._status["over"] += int(over)
+        if over:
+            details = ", ".join(f"{r} {resources[r]:,}".replace(",", " ") for r in RESOURCES)
+            self.bot.log(f"Sondage des Errants : {target['name']} ({target['address']}) retenu — {details}.", event=True, kind="launch")
+
+    # ------------------------------------------------------------------ rapports de sonde (Messagerie)
+    async def _collect(self, settings: dict) -> None:
+        """Lit dans la Messagerie les rapports des Sondes en vol ; ceux qui n'arrivent pas dans le délai sont comptés en erreur."""
+        pending, self._batch = list(self._batch), []
+        end = time.monotonic() + COLLECT_SECONDS
+        while pending:
+            self._status["message"] = f"attente de {len(pending)} rapport(s) de sonde"
+            pending = await self._read_mail(pending, settings)
+            if not pending or time.monotonic() >= end:
+                break
+            for _ in range(POLL_SECONDS):
+                await self._guard()
+                await asyncio.sleep(1)
+        for target, _launched in pending:
+            self._status["errors"] += 1
+            self.bot.log(f"Sondage des Errants : pas de rapport reçu de {target['name']} ({target['address']}) à temps.", "warn", event=True)
+        self._status["message"] = "sondage en cours"
+
+    async def _read_mail(self, pending: list[tuple[dict, datetime]], settings: dict) -> list[tuple[dict, datetime]]:
+        await self._open_mail()
+        try:
+            rows = await self.page.evaluate(INBOX_JS)
+            left = []
+            for target, launched in pending:
+                if not await self._take(target, launched, rows, settings):
+                    left.append((target, launched))
+            return left
+        finally:
+            await self._close_mail()
+
+    async def _take(self, target: dict, launched: datetime, rows: list[dict], settings: dict) -> bool:
+        for index in fresh_rows(rows, target["address"], launched, _now()):
+            await self._guard()
+            if not await self._mark_click(MARK_ROW_JS, [index, RUIN_MARK]):  # la marque de RuinPages : c'est elle que `_mark_click` clique
+                continue
+            await asyncio.sleep(0.6)
+            report = await self.page.evaluate(READER_JS)
+            if not report or report["report"] in self._seen or subject_planet(report["subject"]) != target["planet"]:
+                continue
+            resources = read_resources(report["lines"], read_amount)
+            self._seen.add(report["report"])
+            if resources is None:
+                self._status["errors"] += 1
+                self.bot.log(f"Sondage des Errants : rapport de {target['name']} illisible, planète à retenter.", "warn", event=True)
+            else:
+                self._keep(target, settings, resources, "sonde", report["date"] if parse_full_time(report["date"]) else "")
+            return True
+        return False
+
+    async def _open_mail(self) -> None:
+        page = self.page
+        button = page.get_by_role("button", name=MAIL_BUTTON, exact=True)
+        if not await button.count():
+            raise GameUiError("bouton « Messagerie » introuvable")
+        await self._guard()
+        await human.click(page, button.first, self.settings)
+        end = time.monotonic() + MAIL_WAIT_SECONDS
+        while time.monotonic() < end and not await page.evaluate(MAIL_OPEN_JS):
+            await asyncio.sleep(0.25)
+        if not await page.evaluate(MAIL_OPEN_JS):
+            raise GameUiError("la Messagerie ne s'ouvre pas")
+        tab = page.get_by_role("tab", name=MAIL_TAB, exact=True)
+        if await tab.count():
+            await human.click(page, tab.first, self.settings)
+        await asyncio.sleep(1.0)  # la liste des rapports se charge après l'ouverture
+
+    async def _close_mail(self) -> None:
+        page = self.page
+        if not await page.evaluate(MAIL_OPEN_JS):
+            return
+        if await page.evaluate(MARK_MAIL_CLOSE_JS, MARK):
+            try:
+                await human.click(page, page.locator(f"[{MARK}]").first, self.settings)
+            finally:
+                await page.evaluate(CLEAR_JS, MARK)
+        else:
+            await page.keyboard.press("Escape")
+        await asyncio.sleep(0.5)

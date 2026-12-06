@@ -51,6 +51,8 @@
     return btn;
   }
 
+  window.errantCopyButton = copyButton; // réutilisé par le tableau des Errants retenus par le sondage (errant-probe.js)
+
   function statusLine(s) {
     const counts = `${s.errants} Errant(s), ${s.planets} planète(s), ${s.points_read} fiche(s) de points lue(s)${s.errors ? `, ${s.errors} erreur(s)` : ""}`;
     if (s.running) return `Scan en cours — ${s.message}${s.sector ? ` : secteur ${s.sector}, sous-zone ${s.zone_done}/${s.zone_total}` : ""} — ${counts}.`;

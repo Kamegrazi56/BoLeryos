@@ -23,6 +23,7 @@ from .builder import ConstructionPass
 from .numbers import parse_amount
 from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
+from .spy_clicks import DIALOG_OPEN_JS, REPORT_JS, SpyClicks
 from .spying import FACTIONS, RESOURCES, report_matches
 
 ZOOM = 17.5
@@ -31,9 +32,6 @@ PAGE_WAIT_SECONDS = 10.0
 LIST_WAIT_SECONDS = 2.0  # la liste se met à jour après le zoom
 MORE_LABEL = "Afficher la suite"
 MAX_MORE_CLICKS = 80  # 25 lignes par page : 2 000 lignes au plus
-OUTCOME_SECONDS = 8.0  # attente du rapport ou du message après le clic sur Drone
-DIALOG_GONE_SECONDS = 3.0
-MESSAGE_GONE_SECONDS = 8.0  # un message du jeu reste environ 3 s
 REFUSAL_LIMIT = 3  # refus de suite (autres que les piliers fermés) : drones ou ressources épuisés, la campagne s'arrête
 MARK = "data-bot-spy"
 CLOSED_RE = re.compile(r"piliers.*désactivés", re.I)
@@ -80,39 +78,6 @@ MARK_DRONE_JS = (
 }"""
 )
 
-_MESSAGES_JS = """const messages = () => [...document.querySelectorAll('body *')]
-  .filter((e) => !e.children.length && /^Impossible d/i.test((e.textContent || '').trim()))
-  .map((e) => e.textContent.replace(/\\s+/g, ' ').trim());"""
-
-# Messages « Impossible … » à l'écran avant le clic (un message encore affiché, même redessiné, n'est pas une réponse).
-COUNT_MESSAGES_JS = "() => {" + _MESSAGES_JS + " return messages().length; }"
-
-# Réponse au clic : rapport ouvert, ou un message « Impossible … » de plus qu'avant le clic.
-OUTCOME_JS = (
-    "(before) => {"
-    + _MESSAGES_JS
-    + """
-  const dialog = document.querySelector('[role=dialog][aria-label="Espionnage"]');
-  if (dialog && dialog.getClientRects().length) return { kind: 'report' };
-  const now = messages();
-  return now.length > before ? { kind: 'refused', text: now[now.length - 1] } : null;
-}"""
-)
-
-REPORT_JS = """(names) => {
-  const dialog = document.querySelector('[role=dialog][aria-label="Espionnage"]');
-  if (!dialog) return null;
-  const leaves = [...dialog.querySelectorAll('*')].filter((e) => !e.children.length).map((e) => (e.textContent || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
-  const out = { title: leaves.find((t) => /^Rapport/i.test(t)) || '' };
-  for (const name of names) {
-    const at = leaves.indexOf(name);
-    out[name] = at >= 0 ? (leaves.slice(at + 1).find((t) => /\\d/.test(t)) || null) : null;
-  }
-  return out;
-}"""
-
-DIALOG_OPEN_JS = "() => { const d = document.querySelector('[role=dialog][aria-label=\"Espionnage\"]'); return !!d && d.getClientRects().length > 0; }"
-
 SET_ZOOM_JS = """(value) => {
   const input = document.querySelector('input[type=range][aria-label="Niveau de zoom"]');
   if (!input) return false;
@@ -153,7 +118,7 @@ def skipped_text(status: dict) -> str:
     return f", écartés : {', '.join(parts)}" if parts else ""
 
 
-class SpyCampaign(ConstructionPass):
+class SpyCampaign(SpyClicks, ConstructionPass):
     """Un drone vers chaque Errant visible autour de la planète choisie ; rapports gardés ou supprimés selon les minimums."""
 
     feature_id = "spying"
@@ -315,25 +280,6 @@ class SpyCampaign(ConstructionPass):
         self._status["spied"] += 1
         await self._sort_report(label, target["address"], settings)
 
-    async def _messages_gone(self) -> int:
-        """Attend que le message « Impossible … » précédent disparaisse : tant qu'il est affiché, le jeu n'en ajoute pas
-        un identique (vu sur le vrai jeu : deux refus de suite, un seul message). Renvoie le nombre restant."""
-        end = time.monotonic() + MESSAGE_GONE_SECONDS
-        while True:
-            count = await self.page.evaluate(COUNT_MESSAGES_JS)
-            if not count or time.monotonic() >= end:
-                return count
-            await asyncio.sleep(0.25)
-
-    async def _outcome(self, before: int) -> dict | None:
-        end = time.monotonic() + OUTCOME_SECONDS
-        while time.monotonic() < end:
-            found = await self.page.evaluate(OUTCOME_JS, before)
-            if found:
-                return found
-            await asyncio.sleep(0.2)
-        return None
-
     def _refused(self, label: str, address: str, text: str) -> None:
         if CLOSED_RE.search(text):
             self._refusals = 0
@@ -362,17 +308,3 @@ class SpyCampaign(ConstructionPass):
         else:
             self._status["deleted"] += 1
             await self._close_report("Supprimer le message")
-
-    async def _close_report(self, button_label: str) -> None:
-        page = self.page
-        button = page.locator(f'[role=dialog][aria-label="Espionnage"] button[aria-label="{button_label}"]')
-        if not await button.count():
-            raise GameUiError(f"bouton « {button_label} » du rapport introuvable")
-        await self._guard()
-        await human.click(page, button.first, self.settings)
-        end = time.monotonic() + DIALOG_GONE_SECONDS
-        while time.monotonic() < end:
-            if not await page.evaluate(DIALOG_OPEN_JS):
-                return
-            await asyncio.sleep(0.2)
-        raise GameUiError("le rapport d'espionnage ne se ferme pas")
