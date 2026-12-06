@@ -62,19 +62,28 @@ async def _reachable_point(locator: Locator, box: dict) -> tuple[float, float] |
     return None
 
 
-# Clic « par le code du jeu » : l'élément reçoit un clic comme si on avait cliqué, sans déplacer la souris ; un champ reçoit aussi le focus.
-_CODE_CLICK_JS = "e => { e.click(); if (typeof e.focus === 'function') e.focus(); }"
+# Clic rapide en UN SEUL échange avec la page (GRAZI-184) : l'élément est cliqué seulement si un point de sa boîte le touche vraiment
+# (rien ne le masque). Avant, `bounding_box`, un test par point et le clic faisaient 3 à 8 échanges, ~0,6 s chacun sur un navigateur saturé.
+_FAST_CLICK_JS = """e => {
+  const r = e.getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.3], [0.75, 0.3], [0.25, 0.7], [0.75, 0.7]]) {
+    const t = document.elementFromPoint(r.x + r.width * fx, r.y + r.height * fy);
+    if (t && e.contains(t)) { e.click(); if (typeof e.focus === 'function') e.focus(); return true; }
+  }
+  return false;
+}"""
 
 
-async def _locate(locator: Locator, fast: bool, clock: StepClock | None) -> tuple[dict | None, tuple[float, float] | None]:
-    """Boîte de l'élément et point que la souris atteint. Mode rapide : si l'élément est déjà visible à l'écran (un point le touche
-    vraiment), on ne passe pas par le défilement de Playwright, qui attend que l'élément soit stable (0,8 s mesuré sur Asterion)."""
-    if fast:
-        box = await locator.bounding_box()
-        point = await _reachable_point(locator, box) if box else None
-        if point is not None:
-            lap(clock, "clic : point atteignable")
-            return box, point
+async def _click_by_code(locator: Locator, clock: StepClock | None) -> bool:
+    """Vrai si l'élément, visible et atteignable, a reçu son clic ; faux : l'appelant fait un clic normal à la souris."""
+    clicked = bool(await locator.evaluate(_FAST_CLICK_JS))
+    lap(clock, "clic : clic par le code" if clicked else "clic : élément non atteignable")
+    return clicked
+
+
+async def _locate(locator: Locator, clock: StepClock | None) -> tuple[dict | None, tuple[float, float] | None]:
+    """Boîte de l'élément (après défilement si besoin) et point que la souris atteint vraiment."""
     await locator.scroll_into_view_if_needed()
     lap(clock, "clic : défilement")
     box = await locator.bounding_box()
@@ -92,10 +101,14 @@ async def click(page: Page, locator: Locator, s: Settings, clock: StepClock | No
 
     `clock` : chronomètre facultatif (GRAZI-176) pour voir où passent les secondes d'un clic.
     `fast` (GRAZI-176) : le déplacement de la souris prenait ~2 s par clic sur Asterion. Si l'élément est déjà visible et atteignable,
-    le clic est envoyé directement à l'élément par le code de la page (`element.click()`), sans souris ni défilement ; sinon, clic normal."""
+    le clic est envoyé directement à l'élément par le code de la page (`element.click()`), sans souris ni défilement ; sinon, clic normal.
+    GRAZI-184 : ce clic rapide se fait en un seul échange avec la page (sur Kael, un clic prenait 6 à 25 s avec une dizaine d'échanges)."""
+    if fast:  # un élément atteignable n'est masqué par aucune fenêtre : inutile de les chercher avant
+        if await _click_by_code(locator, clock):
+            return  # sinon : masqué ou hors écran, clic normal ci-dessous (qui ferme d'abord les fenêtres gênantes)
     await interruptions.dismiss(page)
     lap(clock, "clic : fenêtres gênantes")
-    box, point = await _locate(locator, fast, clock)
+    box, point = await _locate(locator, clock)
     if box is None:
         await locator.click()
         return
@@ -104,10 +117,6 @@ async def click(page: Page, locator: Locator, s: Settings, clock: StepClock | No
         await locator.focus()
         if await locator.evaluate(_IS_BUTTON_JS):
             await page.keyboard.press("Enter")
-        return
-    if fast:  # le point atteignable prouve que rien ne masque l'élément
-        await locator.evaluate(_CODE_CLICK_JS)
-        lap(clock, "clic : clic par le code")
         return
     x, y = point
     await page.mouse.move(x, y, steps=random.randint(10, 25))

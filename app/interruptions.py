@@ -64,6 +64,9 @@ _FIND_ANY_JS = """(close) => {
 _ANY_GONE_JS = """([close, label]) => ![...document.querySelectorAll('[role="dialog"]')].some(
   (el) => el.getClientRects().length && (el.getAttribute('aria-label') || '') === label && el.querySelector(close)
 )"""
+# Vrai s'il existe au moins une fenêtre visible qui pourrait être traitée (GRAZI-184). Un seul échange avec la page remplace les
+# cinq lectures de `dismiss` quand il n'y a rien à fermer, cas de loin le plus fréquent : chaque échange coûtait ~0,6 s sur un navigateur saturé.
+_ANY_DIALOG_JS = "(sels) => sels.some((s) => [...document.querySelectorAll(s)].some((el) => el.getClientRects().length))"
 _IS_GONE_JS = "(dialog) => { const el = document.querySelector(dialog); return !el || !el.getClientRects().length; }"
 # Texte affiché par la fenêtre (null si elle n'est pas visible) : lu avant la fermeture quand quelqu'un en a besoin.
 _READ_TEXT_JS = """(dialog) => {
@@ -109,6 +112,9 @@ WAVE = Interruption(
     read=True,
 )
 INTERRUPTIONS: tuple[Interruption, ...] = (DEVLOG, STEAM, PACKS_EXPIRED, WAVE)
+
+# Toute fenêtre traitée par `dismiss` correspond à l'un de ces sélecteurs (les annonces non listées sont des `role="dialog"`).
+_DIALOG_SELECTORS = ['[role="dialog"]', *(item.dialog for item in INTERRUPTIONS)]
 
 # Rappel (journal du bot) enregistré par page ; la page disparaît, l'entrée aussi.
 _callbacks: weakref.WeakKeyDictionary[Page, Callable[[str], None]] = weakref.WeakKeyDictionary()
@@ -182,8 +188,18 @@ async def _close_any_transmission(page: Page) -> str | None:
     return name
 
 
+async def _dialog_visible(page: Page) -> bool:
+    """Faux seulement quand aucune fenêtre n'est affichée (ou que la page est fermée, en navigation…) : rien à fermer."""
+    try:
+        return bool(await page.evaluate(_ANY_DIALOG_JS, _DIALOG_SELECTORS))
+    except Exception:  # noqa: BLE001 - même règle que `_close` : jamais d'erreur, l'action du bot continue
+        return False
+
+
 async def dismiss(page: Page) -> list[str]:
     """Ferme les fenêtres gênantes visibles ; retourne les noms de celles qui ont été fermées. Ne lève jamais d'erreur."""
+    if not await _dialog_visible(page):
+        return []
     names = [item.name for item in INTERRUPTIONS if await _close(page, item)]
     for _ in range(MAX_PER_PASS):
         name = await _close_any_transmission(page)

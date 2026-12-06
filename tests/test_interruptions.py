@@ -275,3 +275,69 @@ def test_watch_and_action_never_click_twice_on_the_same_announcement(settings, m
     (hits, renewed), closed = _run(settings, scenario, PACKS_PAGE)
     assert (hits, renewed) == (0, False)
     assert closed == [PACKS_NAME]
+
+
+# --- GRAZI-184 : moins d'échanges avec le navigateur (chacun coûtait ~0,6 s sur un navigateur saturé) ---
+PLAIN_PAGE = """
+<button id="target" onclick="window.hits = (window.hits || 0) + 1">Cible</button>
+<div id="cover" style="position:fixed;top:0;left:0;width:100%;height:100%;z-index:50" hidden></div>
+"""
+
+
+def _count_evaluations(page) -> list[int]:
+    """Compte les échanges `page.evaluate` (les `locator.evaluate` n'y passent pas : ils sont comptés à part)."""
+    calls = [0]
+    original = page.evaluate
+
+    async def counted(*args, **kwargs):
+        calls[0] += 1
+        return await original(*args, **kwargs)
+
+    page.evaluate = counted
+    return calls
+
+
+def test_dismiss_without_any_dialog_asks_the_page_only_once(settings):
+    async def scenario(page, closed):
+        calls = _count_evaluations(page)
+        names = await interruptions.dismiss(page)
+        return names, calls[0]
+
+    names, calls = _run(settings, scenario, PLAIN_PAGE)
+    assert names == []
+    assert calls == 1  # avant : 5 lectures (4 fenêtres listées + les annonces non listées)
+
+
+def test_fast_click_is_a_single_exchange_and_does_not_look_for_dialogs(settings, monkeypatch):
+    async def scenario(page, closed):
+        calls = _count_evaluations(page)
+
+        async def forbidden(_page):
+            raise AssertionError("un clic rapide sur un élément atteignable ne cherche pas de fenêtre")
+
+        monkeypatch.setattr(interruptions, "dismiss", forbidden)
+        await human.click(page, page.locator("#target"), settings, fast=True)
+        return await page.evaluate("window.hits || 0"), calls[0]
+
+    hits, calls = _run(settings, scenario, PLAIN_PAGE)
+    assert hits == 1
+    assert calls == 1  # seulement la lecture de `hits` ci-dessus : le clic lui-même est passé par `locator.evaluate`
+
+
+def test_fast_click_falls_back_to_the_normal_click_when_something_covers_the_button(settings, monkeypatch):
+    searched: list[bool] = []
+    original = interruptions.dismiss
+
+    async def spy(page):
+        searched.append(True)
+        return await original(page)
+
+    async def scenario(page, closed):
+        await page.evaluate("document.getElementById('cover').hidden = false; document.getElementById('cover').onclick = () => { window.covered = true }; 0")
+        monkeypatch.setattr(interruptions, "dismiss", spy)
+        await human.click(page, page.locator("#target"), settings, fast=True)
+        return await page.evaluate("[window.hits || 0, window.covered || false]")
+
+    hits, covered = _run(settings, scenario, PLAIN_PAGE)
+    assert searched == [True]  # le clic normal a repris : il ferme d'abord les fenêtres gênantes
+    assert hits == 1 and covered is False  # bouton entièrement masqué : activé au clavier (comme avant), la couche n'a reçu aucun clic
