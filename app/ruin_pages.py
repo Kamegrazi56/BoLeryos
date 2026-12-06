@@ -160,6 +160,8 @@ RULES_JS = r"""() => {
 class RuinPages(ConstructionPass):
     """Accès au jeu pour le recyclage des ruines (la logique de la vague est dans `ruiner.py`)."""
 
+    fast_clicks = False  # vrai (sondage des Errants, GRAZI-176) : clics à la souris plus rapides, voir `human.click(fast=…)`
+
     async def _mark_click(self, script: str, args) -> bool:
         """Marque un élément avec `script`, clique dessus comme un joueur, puis retire la marque. Faux si introuvable."""
         page = self.page
@@ -167,7 +169,7 @@ class RuinPages(ConstructionPass):
             return False
         try:
             await self._guard()
-            await human.click(page, page.locator(f"[{MARK}]").first, self.settings)
+            await human.click(page, page.locator(f"[{MARK}]").first, self.settings, fast=self.fast_clicks)
         finally:
             await page.evaluate(CLEAR_MARK_JS, MARK)
         return True
@@ -291,7 +293,7 @@ class RuinPages(ConstructionPass):
         field = page.locator(SEARCH_INPUT).first
         await self._guard()
         lap(clock, "page galaxie")
-        await human.click(page, field, self.settings)
+        await human.click(page, field, self.settings, fast=self.fast_clicks)
         lap(clock, "clic champ")
         await page.keyboard.press("Control+a")
         settle = 0.0 if fast else 1.0

@@ -211,9 +211,10 @@ def test_each_probed_planet_gets_a_line_with_the_time_of_every_step(game_client,
     lines = [e["msg"] for e in game_client.app.state.bot.logs(200) if "durées de" in e["msg"]]
     assert len(lines) == 2, lines
     for step in ("message précédent", "collage adresse", "ligne de la planète", "clic Drone", "réponse du jeu", "lecture du rapport",
-                 "clic : déplacement souris", "fermeture du rapport", "total"):
+                 "clic : clic par le code", "fermeture du rapport", "total"):
         assert step in lines[0], lines[0]
     assert "frappe adresse" not in lines[0] and "pause après résultat" not in lines[0], lines[0]  # collée d'un coup, sans pause
+    assert "clic : défilement" not in lines[0] and "déplacement souris" not in lines[0], lines[0]  # clics envoyés par le code du jeu
 
 
 def test_an_address_the_game_ignores_when_pasted_is_typed_key_by_key(game_client, game, monkeypatch):

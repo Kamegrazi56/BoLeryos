@@ -76,6 +76,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
     """Un Drone ou une Sonde sur chaque planète d'Errant du classement de la planète de départ, jusqu'au nombre demandé."""
 
     feature_id = "errant_probe"
+    fast_clicks = True  # GRAZI-176 : le sondage clique plus vite (moins de pas de souris, pas de défilement inutile)
 
     def __init__(self, bot, store: ProbeStore) -> None:
         super().__init__(bot)
@@ -220,7 +221,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
         launched = _now()  # avant le clic : le jeu date le rapport à la minute, une heure prise après l'attente serait trop tardive
         try:
             await self._guard()
-            await human.click(self.page, self.page.locator(f"[{MARK}]").first, self.settings)
+            await human.click(self.page, self.page.locator(f"[{MARK}]").first, self.settings, fast=True)
         finally:
             await self.page.evaluate(CLEAR_JS, MARK)
         lap(clock, f"clic {LABELS[method]}")
@@ -260,7 +261,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
         tab = self.page.get_by_role("tab", name="Ensemble", exact=True)
         if await tab.count() and await tab.first.get_attribute("aria-selected") != "true":
             await self._guard()
-            await human.click(self.page, tab.first, self.settings)
+            await human.click(self.page, tab.first, self.settings, fast=True)
 
     # ------------------------------------------------------------------ réponse du jeu
     async def _after_drone(self, target: dict, settings: dict, before: int, clock: StepClock) -> None:
@@ -378,7 +379,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
         if not await button.count():
             raise GameUiError("bouton « Messagerie » introuvable")
         await self._guard()
-        await human.click(page, button.first, self.settings)
+        await human.click(page, button.first, self.settings, fast=True)
         end = time.monotonic() + MAIL_WAIT_SECONDS
         while time.monotonic() < end and not await page.evaluate(MAIL_OPEN_JS):
             await asyncio.sleep(0.25)
@@ -386,7 +387,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
             raise GameUiError("la Messagerie ne s'ouvre pas")
         tab = page.get_by_role("tab", name=MAIL_TAB, exact=True)
         if await tab.count():
-            await human.click(page, tab.first, self.settings)
+            await human.click(page, tab.first, self.settings, fast=True)
         await asyncio.sleep(1.0)  # la liste des rapports se charge après l'ouverture
 
     async def _close_mail(self) -> None:
@@ -395,7 +396,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
             return
         if await page.evaluate(MARK_MAIL_CLOSE_JS, MARK):
             try:
-                await human.click(page, page.locator(f"[{MARK}]").first, self.settings)
+                await human.click(page, page.locator(f"[{MARK}]").first, self.settings, fast=True)
             finally:
                 await page.evaluate(CLEAR_JS, MARK)
         else:

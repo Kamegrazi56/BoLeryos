@@ -64,6 +64,8 @@ DIALOG_OPEN_JS = "() => { const d = document.querySelector('[role=dialog][aria-l
 class SpyClicks:
     """Méthodes partagées : suppose `self.page`, `self.settings` et `self._guard()` (voir `builder.ConstructionPass`)."""
 
+    fast_clicks = False  # vrai pour le sondage des Errants (GRAZI-176) ; l'espionnage manuel garde ses clics lents
+
     async def _messages_gone(self) -> int:
         """Attend que le message « Impossible … » précédent disparaisse : tant qu'il est affiché, le jeu n'en ajoute pas
         un identique (vu sur le vrai jeu : deux refus de suite, un seul message). Renvoie le nombre restant."""
@@ -90,7 +92,7 @@ class SpyClicks:
             raise GameUiError(f"bouton « {button_label} » du rapport introuvable")
         await self._guard()
         lap(clock, "bouton fermer cherché")
-        await human.click(page, button.first, self.settings, clock)
+        await human.click(page, button.first, self.settings, clock, fast=self.fast_clicks)
         end = time.monotonic() + DIALOG_GONE_SECONDS
         while time.monotonic() < end:
             if not await page.evaluate(DIALOG_OPEN_JS):

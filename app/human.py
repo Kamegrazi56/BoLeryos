@@ -62,29 +62,52 @@ async def _reachable_point(locator: Locator, box: dict) -> tuple[float, float] |
     return None
 
 
-async def click(page: Page, locator: Locator, s: Settings, clock: StepClock | None = None) -> None:
+# Clic « par le code du jeu » : l'élément reçoit un clic comme si on avait cliqué, sans déplacer la souris ; un champ reçoit aussi le focus.
+_CODE_CLICK_JS = "e => { e.click(); if (typeof e.focus === 'function') e.focus(); }"
+
+
+async def _locate(locator: Locator, fast: bool, clock: StepClock | None) -> tuple[dict | None, tuple[float, float] | None]:
+    """Boîte de l'élément et point que la souris atteint. Mode rapide : si l'élément est déjà visible à l'écran (un point le touche
+    vraiment), on ne passe pas par le défilement de Playwright, qui attend que l'élément soit stable (0,8 s mesuré sur Asterion)."""
+    if fast:
+        box = await locator.bounding_box()
+        point = await _reachable_point(locator, box) if box else None
+        if point is not None:
+            lap(clock, "clic : point atteignable")
+            return box, point
+    await locator.scroll_into_view_if_needed()
+    lap(clock, "clic : défilement")
+    box = await locator.bounding_box()
+    point = await _reachable_point(locator, box) if box else None
+    lap(clock, "clic : point atteignable")
+    return box, point
+
+
+async def click(page: Page, locator: Locator, s: Settings, clock: StepClock | None = None, fast: bool = False) -> None:
     """Déplace la souris progressivement vers un point aléatoire de l'élément, puis clique.
 
     Ferme d'abord une éventuelle fenêtre du jeu (ex. « Journal de développement ») qui intercepterait le clic.
     Si un autre élément du jeu masque tout l'élément (barre d'outils flottante, barre du bas…), le clic tomberait à côté :
     dans ce cas, un bouton est activé au clavier (focus puis Entrée), comme le ferait un utilisateur qui tabule jusqu'à lui.
 
-    `clock` : chronomètre facultatif (GRAZI-176) pour voir où passent les secondes d'un clic."""
+    `clock` : chronomètre facultatif (GRAZI-176) pour voir où passent les secondes d'un clic.
+    `fast` (GRAZI-176) : le déplacement de la souris prenait ~2 s par clic sur Asterion. Si l'élément est déjà visible et atteignable,
+    le clic est envoyé directement à l'élément par le code de la page (`element.click()`), sans souris ni défilement ; sinon, clic normal."""
     await interruptions.dismiss(page)
     lap(clock, "clic : fenêtres gênantes")
-    await locator.scroll_into_view_if_needed()
-    lap(clock, "clic : défilement")
-    box = await locator.bounding_box()
+    box, point = await _locate(locator, fast, clock)
     if box is None:
         await locator.click()
         return
-    point = await _reachable_point(locator, box)
-    lap(clock, "clic : point atteignable")
     if point is None:
         await micro(s)
         await locator.focus()
         if await locator.evaluate(_IS_BUTTON_JS):
             await page.keyboard.press("Enter")
+        return
+    if fast:  # le point atteignable prouve que rien ne masque l'élément
+        await locator.evaluate(_CODE_CLICK_JS)
+        lap(clock, "clic : clic par le code")
         return
     x, y = point
     await page.mouse.move(x, y, steps=random.randint(10, 25))
