@@ -16,6 +16,7 @@ import json
 import os
 import re
 import tempfile
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -30,6 +31,15 @@ ROW_RE = re.compile(r"^(?P<planet>.*?)\s*·\s*(?P<address>[A-Z]\d{2} \d{2} \d{2}
 DEFAULT_SETTINGS: dict = {"time": ""}
 EMPTY_RESULT: dict = {"scanned_at": None, "source": "", "complete": False, "errants": []}
 EMPTY_STATE: dict = {"last_auto_day": ""}
+
+
+def describe_error(exc: BaseException) -> str:
+    """Erreur lisible pour le journal : son type, la dernière fonction du bot par où elle est passée et la première ligne de son
+    message (GRAZI-196 : « erreur (Error) » seul ne disait rien). Les messages du navigateur ne citent que des éléments de page."""
+    ours = [f for f in traceback.extract_tb(exc.__traceback__) if Path(f.filename).parent == Path(__file__).parent]
+    where = f" dans {ours[-1].name} (ligne {ours[-1].lineno})" if ours else ""
+    lines = str(exc).strip().splitlines()
+    return f"{type(exc).__name__}{where} : {lines[0][:200] if lines else 'sans message'}"
 
 
 class ErrantError(Exception):

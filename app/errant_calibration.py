@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 
 from .errant_geo import Geometry, fit, samples_from_objects, units
+from .errants import describe_error
 from .planets import GameUiError, Interrupted
 from .ruin_pages import RuinPages
 
@@ -69,7 +70,7 @@ class Calibration(RuinPages):
         except GameUiError as exc:
             self.bot.log(f"Scan des Errants : calibrage, {exc}.", "warn", event=True)
         except Exception as exc:  # noqa: BLE001 — une recherche ratée ne doit pas arrêter le scan
-            self.bot.log(f"Scan des Errants : calibrage, erreur imprévue ({type(exc).__name__}).", "warn", event=True)
+            self.bot.log(f"Scan des Errants : calibrage, erreur imprévue — {describe_error(exc)}.", "warn", event=True)
         return []
 
     async def _calibrate(self, errants: dict[str, dict]) -> None:

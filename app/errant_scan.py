@@ -19,9 +19,11 @@ import asyncio
 import time
 from datetime import datetime
 
+from playwright.async_api import Error as PlaywrightError
+
 from . import human
 from .errant_calibration import Calibration
-from .errants import add_row, parse_name, parse_points, parse_row
+from .errants import add_row, describe_error, parse_name, parse_points, parse_row
 from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
 
@@ -30,6 +32,8 @@ SECTOR_SELECT, SUBZONE_SELECT = "Secteur", "Sous-zone"
 MORE_LABEL, RELOAD_LABEL = "Afficher la suite", "Recharger"
 MAX_MORE_CLICKS = 80  # 25 lignes par page : 2 000 lignes au plus par sous-zone
 MAX_RELOADS = 3
+MAX_STEP_TRIES = 3  # essais d'une étape du scan (secteur, sous-zone) avant d'abandonner : un raté du navigateur n'arrête plus tout
+RECOVER_PAUSE_SECONDS = 3.0
 PANEL_WAIT_SECONDS = 4.0
 READ_FAILURES_LIMIT = 5  # lectures de points ratées de suite : le jeu ne répond plus comme prévu, le scan s'arrête
 MARK = "data-bot-errant"
@@ -190,7 +194,8 @@ class ErrantScan(Calibration):
             self.bot.log(f"Scan des Errants : {exc}.", "warn", event=True)
         except Exception as exc:  # noqa: BLE001 — une erreur imprévue ne doit pas laisser l'état « en cours »
             self._status["message"] = f"erreur ({type(exc).__name__})"
-            self.bot.log(f"Scan des Errants : erreur imprévue ({type(exc).__name__}).", "error", event=True)
+            # Le nom seul de l'erreur ne permettait pas de savoir ce qui avait lâché (GRAZI-196) : on note aussi où et pourquoi.
+            self.bot.log(f"Scan des Errants : erreur imprévue — {describe_error(exc)}.", "error", event=True)
         finally:
             self._finish(errants, source, complete)
 
@@ -244,18 +249,53 @@ class ErrantScan(Calibration):
         self._status["zone_total"] = len(sectors) * len(await self._options(SUBZONE_SELECT))
         self._status["message"] = "scan en cours"
         for sector in sectors:
-            await self._choose(SECTOR_SELECT, sector)
             self._status["sector"] = sector
-            for zone in await self._options(SUBZONE_SELECT):
-                await self._choose(SUBZONE_SELECT, zone)
-                rows = await self._zone_rows()
-                for row in rows:
-                    add_row(errants, row)
-                await self._read_new_points(errants, rows)
+            zones = await self._attempt(errants, sector, f"secteur {sector}", lambda: self._open_sector(sector))
+            for zone in zones:
+                await self._attempt(errants, sector, f"secteur {sector}, sous-zone {zone}", lambda: self._scan_zone(errants, zone))
                 self._status["zone_done"] += 1
                 self._status["errants"] = len(errants)
                 self._status["planets"] = sum(len(e["planets"]) for e in errants.values())
                 await self._guard()
+
+    async def _open_sector(self, sector: str) -> list[str]:
+        await self._choose(SECTOR_SELECT, sector)
+        return await self._options(SUBZONE_SELECT)
+
+    async def _scan_zone(self, errants: dict[str, dict], zone: str) -> None:
+        await self._choose(SUBZONE_SELECT, zone)
+        rows = await self._zone_rows()
+        for row in rows:
+            add_row(errants, row)
+        await self._read_new_points(errants, rows)
+
+    async def _attempt(self, errants: dict[str, dict], sector: str, label: str, step):
+        """Exécute une étape ; si le navigateur lâche (délai dépassé, page rechargée…), note pourquoi, remet la Galaxie en état
+        et recommence. Sans cela, une seule erreur passagère faisait perdre tout le scan (GRAZI-196, vu sur Kael)."""
+        for attempt in range(1, MAX_STEP_TRIES + 1):
+            try:
+                return await step()
+            except PlaywrightError as exc:
+                self._status["errors"] += 1
+                last = attempt == MAX_STEP_TRIES
+                self.bot.log(f"Scan des Errants : {label}, essai {attempt}/{MAX_STEP_TRIES} raté — {describe_error(exc)}"
+                             f"{'' if last else ' ; reprise.'}", "warn", event=True)
+                if last:
+                    raise
+                await self._recover(errants, sector)
+
+    async def _recover(self, errants: dict[str, dict], sector: str) -> None:
+        """Rouvre la Galaxie, remet le seul filtre « Planètes Errants » et le secteur en cours. Les Errants dont la lecture des
+        points a été coupée en route redeviennent lisibles ; un échec ici est noté, l'essai suivant dira s'il a suffi."""
+        self._tried = {name for name, entry in errants.items() if entry["points"] is not None}
+        try:
+            await asyncio.sleep(RECOVER_PAUSE_SECONDS)
+            await self._guard()
+            await self._open_sectors()
+            await self._filters([ERRANT_FILTER])
+            await self._choose(SECTOR_SELECT, sector)
+        except PlaywrightError as exc:
+            self.bot.log(f"Scan des Errants : remise en état impossible — {describe_error(exc)}.", "warn", event=True)
 
     # ------------------------------------------------------------------ une sous-zone
     async def _list_state(self) -> tuple:

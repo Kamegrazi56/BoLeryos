@@ -565,3 +565,58 @@ def test_the_probe_returns_nothing_when_the_map_is_only_a_summary(monkeypatch):
     summary = _Reply("https://x" + errant_calibration.WINDOW_PATH, {"projection": {"mode": "SUMMARY", "objects": []}})
     probe, _, _ = _probe_with([summary], monkeypatch)
     assert asyncio.run(probe._probe("M69 40 10")) == []
+
+
+# ------------------------------------------------------------------ GRAZI-196 : une erreur du navigateur n'arrête plus tout le scan
+def test_an_error_is_described_with_its_type_its_place_and_its_message():
+    from playwright.async_api import Error as PlaywrightError
+
+    try:
+        raise PlaywrightError("Locator.select_option: Timeout 30000ms exceeded.\nCall log:\n  - waiting for element")
+    except PlaywrightError as exc:
+        text = errants.describe_error(exc)
+    assert text.startswith("Error : ")  # aucune fonction du bot dans la trace : pas de « dans … »
+    assert "Timeout 30000ms exceeded." in text and "Call log" not in text
+    assert errants.describe_error(ValueError()) == "ValueError : sans message"
+
+
+def test_a_browser_error_during_one_step_is_retried_and_the_scan_finishes(game_client, game, monkeypatch):
+    from playwright.async_api import Error as PlaywrightError
+
+    _short_map(monkeypatch)
+    game.set_errants(_map(many=3))
+    original, failed = errant_scan.ErrantScan._choose, []
+
+    async def choose(self, label, value):
+        if label == errant_scan.SUBZONE_SELECT and not failed and self._status["sector"] == "C":
+            failed.append(value)
+            raise PlaywrightError("Execution context was destroyed")
+        await original(self, label, value)
+
+    monkeypatch.setattr(errant_scan.ErrantScan, "_choose", choose)
+    monkeypatch.setattr(errant_scan, "RECOVER_PAUSE_SECONDS", 0.1)
+    _start(game_client)
+    body = _wait_end(game_client)
+    status = body["status"]
+    assert failed and status["message"] == "terminé" and status["complete"] is True, status
+    assert status["errors"] == 1 and status["points_read"] == status["errants"] == 7, status
+    assert any("Execution context was destroyed" in e["msg"] and "reprise" in e["msg"] for e in _bot(game_client).events(50))
+
+
+def test_a_step_that_keeps_failing_stops_the_scan_and_says_why(game_client, game, monkeypatch):
+    from playwright.async_api import Error as PlaywrightError
+
+    _short_map(monkeypatch)
+    game.set_errants(_map())
+
+    async def choose(self, label, value):
+        raise PlaywrightError("Target closed")
+
+    monkeypatch.setattr(errant_scan.ErrantScan, "_choose", choose)
+    monkeypatch.setattr(errant_scan, "RECOVER_PAUSE_SECONDS", 0.1)
+    _start(game_client)
+    status = _wait_end(game_client)["status"]
+    assert status["message"] == "erreur (Error)" and status["complete"] is False, status
+    messages = [e["msg"] for e in _bot(game_client).events(50)]
+    assert sum("essai" in m and "Target closed" in m for m in messages) == errant_scan.MAX_STEP_TRIES
+    assert any("erreur imprévue — Error" in m and "Target closed" in m for m in messages), messages
