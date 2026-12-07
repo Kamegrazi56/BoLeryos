@@ -620,3 +620,36 @@ def test_a_step_that_keeps_failing_stops_the_scan_and_says_why(game_client, game
     messages = [e["msg"] for e in _bot(game_client).events(50)]
     assert sum("essai" in m and "Target closed" in m for m in messages) == errant_scan.MAX_STEP_TRIES
     assert any("erreur imprévue — Error" in m and "Target closed" in m for m in messages), messages
+
+
+def test_a_line_masked_for_the_fast_click_is_clicked_the_normal_way(game_client, game, monkeypatch):
+    """GRAZI-196 : si le clic rapide dit « masquée », le clic normal (souris) prend le relais et les points sont lus."""
+    _short_map(monkeypatch)
+    game.set_errants(_map(many=3))
+    monkeypatch.setattr(errant_scan, "CLICK_LINE_JS", "() => 'hidden'")
+    _start(game_client)
+    status = _wait_end(game_client)["status"]
+    assert status["message"] == "terminé" and status["errors"] == 0, status
+    assert status["points_read"] == status["errants"] == 7, status
+
+
+def test_a_line_that_vanishes_during_the_click_is_retried_without_stopping_the_scan(game_client, game, monkeypatch):
+    """GRAZI-196 : le jeu rafraîchit sa liste pendant le clic (« Element is not attached to the DOM ») : la lecture est refaite."""
+    from playwright.async_api import Error as PlaywrightError
+
+    _short_map(monkeypatch)
+    game.set_errants(_map(many=3))
+    monkeypatch.setattr(errant_scan, "CLICK_LINE_JS", "() => 'hidden'")
+    original, failed = errant_scan.human.click, []
+
+    async def click(page, locator, settings, *args, **kwargs):
+        if not failed and await locator.evaluate("e => e.hasAttribute('data-bot-errant')"):
+            failed.append(1)
+            raise PlaywrightError("Locator.scroll_into_view_if_needed: Element is not attached to the DOM")
+        await original(page, locator, settings, *args, **kwargs)
+
+    monkeypatch.setattr(errant_scan.human, "click", click)
+    _start(game_client)
+    status = _wait_end(game_client)["status"]
+    assert failed and status["message"] == "terminé" and status["errors"] == 0, status
+    assert status["points_read"] == status["errants"] == 7, status

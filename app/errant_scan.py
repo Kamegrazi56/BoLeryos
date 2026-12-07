@@ -69,6 +69,25 @@ MARK_LINE_JS = r"""([address, attribute]) => {
   return false;
 }"""
 
+# Clic sur « Planète · Adresse » en UN SEUL échange avec la page (GRAZI-196). Avant, la ligne était d'abord marquée puis cliquée en
+# plusieurs échanges : si le jeu rafraîchissait sa liste entre-temps, la ligne marquée disparaissait et le bot attendait 30 s avant
+# d'échouer (vu sur Kael : 17 fois en 47 min). Réponse : « clicked », « hidden » (ligne présente mais masquée) ou « absent ».
+CLICK_LINE_JS = r"""(address) => {
+  const text = (e) => (e.textContent || '').replace(/\s+/g, ' ').trim();
+  for (const row of document.querySelectorAll('.continuous-inspector__list-row')) {
+    const button = [...row.querySelectorAll('button')].find((b) => text(b).endsWith('· ' + address));
+    if (!button || !button.getClientRects().length) continue;
+    const r = button.getBoundingClientRect();
+    if (!r.width || !r.height) return 'hidden';
+    for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.3], [0.75, 0.3], [0.25, 0.7], [0.75, 0.7]]) {
+      const t = document.elementFromPoint(r.x + r.width * fx, r.y + r.height * fy);
+      if (t && button.contains(t)) { button.click(); return 'clicked'; }
+    }
+    return 'hidden';
+  }
+  return 'absent';
+}"""
+
 CLEAR_JS = "(attribute) => document.querySelectorAll('[' + attribute + ']').forEach((e) => e.removeAttribute(attribute))"
 
 # Fiche « Planète sélectionnée » : adresse, propriétaire et points du joueur.
@@ -319,7 +338,7 @@ class ErrantScan(Calibration):
         if not await button.count() or not await button.first.is_visible():
             return False
         await self._guard()
-        await human.click(self.page, button.first, self.settings)
+        await human.click(self.page, button.first, self.settings, fast=True)
         await asyncio.sleep(0.5)
         return True
 
@@ -329,7 +348,7 @@ class ErrantScan(Calibration):
             if not await more.count() or not await more.first.is_visible():
                 return
             await self._guard()
-            await human.click(self.page, more.first, self.settings)
+            await human.click(self.page, more.first, self.settings, fast=True)
             await asyncio.sleep(0.5)
         raise GameUiError("la liste des Errants ne finit pas de se charger")
 
@@ -383,18 +402,20 @@ class ErrantScan(Calibration):
         Si la consultation du secteur a expiré entre deux lectures (vu sur Kael, GRAZI-157), « Recharger » la rouvre."""
         page = self.page
         more = page.get_by_role("button", name=MORE_LABEL, exact=True)
-        reloads = 0
+        reloads = hidden = 0
         for _ in range(MAX_MORE_CLICKS):
-            if await page.evaluate(MARK_LINE_JS, [address, MARK]):
-                try:
-                    await self._guard()
-                    await human.click(page, page.locator(f"[{MARK}]").first, self.settings)
-                finally:
-                    await page.evaluate(CLEAR_JS, MARK)
+            await self._guard()
+            state = await page.evaluate(CLICK_LINE_JS, address)
+            if state == "clicked":
                 return True
+            if state == "hidden" and hidden < MAX_STEP_TRIES:  # ligne masquée (fenêtre, barre…) : clic normal, qui ferme d'abord ce qui gêne
+                hidden += 1
+                if await self._click_marked(address):
+                    return True
+                continue
             if await more.count() and await more.first.is_visible():
                 await self._guard()
-                await human.click(page, more.first, self.settings)
+                await human.click(page, more.first, self.settings, fast=True)
                 await asyncio.sleep(0.5)
             elif reloads < MAX_RELOADS and await self._reload_if_expired():
                 reloads += 1
@@ -405,6 +426,24 @@ class ErrantScan(Calibration):
                 return False
         self._why = self._why or "ligne introuvable après tous les « Afficher la suite »"
         return False
+
+    async def _click_marked(self, address: str) -> bool:
+        """Clic normal à la souris sur la ligne marquée ; faux si la liste a changé entre-temps (la ligne n'est plus là)."""
+        page = self.page
+        try:
+            if not await page.evaluate(MARK_LINE_JS, [address, MARK]):
+                return False
+            await human.click(page, page.locator(f"[{MARK}]").first, self.settings)
+            return True
+        except PlaywrightError as exc:
+            self._why = "ligne disparue pendant le clic"
+            self.bot.log(f"Scan des Errants : clic sur {address} raté — {describe_error(exc)}.", "warn")
+            return False
+        finally:
+            try:
+                await page.evaluate(CLEAR_JS, MARK)
+            except PlaywrightError:
+                pass  # page rechargée : la marque a disparu avec elle
 
     async def _wait_panel(self, row: dict) -> dict | None:
         end = time.monotonic() + PANEL_WAIT_SECONDS
@@ -425,5 +464,5 @@ class ErrantScan(Calibration):
         tab = page.get_by_role("tab", name="Secteurs", exact=True)
         if not await tab.count():
             raise GameUiError("onglet « Secteurs » introuvable")
-        await human.click(page, tab.first, self.settings)
+        await human.click(page, tab.first, self.settings, fast=True)
         await self._list_settled()
