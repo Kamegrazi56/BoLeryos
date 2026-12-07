@@ -88,6 +88,7 @@
     $("probe-method").value = s.method;
     $("probe-count").value = String(s.count);
     $("probe-delay").value = String(s.delay_hours);
+    $("probe-nearest").checked = !!s.nearest_first;
     $("probe-minimums").replaceChildren(...data.resources.map((r) => {
       const input = el("input", { type: "number", min: "0", step: "1", value: String(s.minimums[r] || 0), ariaLabel: `Minimum ${r}` });
       input.dataset.resource = r;
@@ -115,7 +116,7 @@
     document.querySelectorAll("#probe-minimums input[data-resource]").forEach((i) => { minimums[i.dataset.resource] = Number(i.value) || 0; });
     const factions = [...document.querySelectorAll("#probe-factions input[data-faction]:checked")].map((i) => i.dataset.faction);
     return { planet: $("probe-planet").value, method: $("probe-method").value, count: Number($("probe-count").value) || 0,
-             delay_hours: Number($("probe-delay").value) || 0, minimums, factions };
+             delay_hours: Number($("probe-delay").value) || 0, minimums, factions, nearest_first: $("probe-nearest").checked };
   }
 
   async function send(url, options) {
@@ -128,6 +129,7 @@
   ["probe-count", "probe-delay"].forEach((id) => $(id).addEventListener("input", () => { dirty = true; }));
   $("probe-minimums").addEventListener("input", () => { dirty = true; });
   $("probe-factions").addEventListener("change", () => { dirty = true; });
+  $("probe-nearest").addEventListener("change", () => { dirty = true; });
   $("probe-reuse").addEventListener("change", () => { if (data) $("probe-preview").textContent = previewLine(); });
 
   async function save() {

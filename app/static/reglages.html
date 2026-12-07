@@ -559,6 +559,7 @@
         <p>Le bot prend les Errants dans l'<strong>ordre du classement par points</strong> (onglet « Par planète » de la planète choisie, d'après le dernier scan), les sonde l'un après l'autre et lit chaque rapport (fenêtre du Drone, ou Messagerie pour la Sonde). Une planète d'Errant est sondée séparément : le nombre compte des <strong>planètes</strong>. Un Errant est <strong>retenu</strong> si <strong>au moins une</strong> des ressources réglées atteint son minimum. Les rapports ne sont <strong>jamais supprimés</strong> dans le jeu.</p>
         <p><strong>Pas deux fois les mêmes</strong> : le bot retient la date de sondage de chaque planète. Pendant le délai choisi (24 h par défaut), une nouvelle séance saute les planètes déjà sondées : après 50, une autre séance de 50 prend les 50 suivantes. Pour refaire aussi les premières (par exemple 100 dans la journée), cochez « Reprendre aussi les cibles déjà sondées » : les nouveaux rapports remplacent les anciens. Les planètes que le jeu refuse (hors du ratio ×2, piliers fermés) ne sont pas retentées pendant le délai avec le même moyen.</p>
         <p><strong>Factions</strong> : une case par faction (Noctes, Veyrs, Haldens). Une faction décochée n'est pas sondée : aucun Drone ni aucune Sonde ne part sur ses Errants, et ils ne comptent pas dans le nombre de planètes demandé. Au moins une faction doit rester cochée.</p>
+        <p><strong>Les plus proches d'abord</strong> : au lieu du classement par points, le bot sonde les planètes d'Errants de la <strong>plus proche à la plus lointaine</strong> de la planète de départ (distance affichée dans « Par planète »). Utile pour économiser les RT.</p>
       </details>
       <div class="row">
         <label>Planète de départ <select id="probe-planet" aria-label="Planète de départ du sondage"></select></label>
@@ -568,6 +569,7 @@
       </div>
       <div id="probe-minimums" class="row"></div>
       <fieldset id="probe-factions" class="row spy-factions"><legend>Factions à sonder</legend></fieldset>
+      <div class="row"><label class="switch"><input id="probe-nearest" type="checkbox" aria-label="Sonder d'abord les Errants les plus proches"> Les plus proches d'abord</label></div>
       <div class="row actions"><button id="probe-save" type="button" class="secondary">Enregistrer</button><p id="probe-msg" class="msg" role="status" aria-live="polite"></p></div>
       <div class="launch-box">
         <div class="row">

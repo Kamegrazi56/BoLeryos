@@ -26,7 +26,8 @@ from .probe_store import (CLOSED, DONE, METHODS, OUT_OF_RANGE, REFUSED, ProbeSto
 from .ruin_pages import MARK as RUIN_MARK
 from .ruin_pages import RuinPages
 from .spy import CLOSED_RE, read_amount
-from .spy_clicks import COUNT_MESSAGES_JS, DIALOG_OPEN_JS, OUTCOME_JS, REPORT_JS, SpyClicks
+from .spy_clicks import (CLICK_ACK_SECONDS, CLICK_RETRIES, CLICK_RETRY_PAUSE, COUNT_ACCEPTED_JS, COUNT_MESSAGES_JS, DIALOG_OPEN_JS, OUTCOME_JS,
+                        REPORT_JS, SpyClicks)
 from .spying import RESOURCES
 from .step_clock import StepClock, lap
 
@@ -139,7 +140,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
 
     def _targets(self, settings: dict, reuse: bool) -> list[dict]:
         return pick_targets(self.entries(settings["planet"]), self.store.records(), settings["method"], settings["delay_hours"], _now(), reuse,
-                            settings["factions"])
+                            settings["factions"], settings["nearest_first"])
 
     def stop(self) -> None:
         if self.running:
@@ -222,15 +223,12 @@ class ProbeCampaign(SpyClicks, RuinPages):
             self._unusable(target, method, state)
             return
         before = await self.page.evaluate(COUNT_MESSAGES_JS)
+        accepted_before = await self.page.evaluate(COUNT_ACCEPTED_JS)
         launched = _now()  # avant le clic : le jeu date le rapport à la minute, une heure prise après l'attente serait trop tardive
-        try:
-            await self._guard()
-            await human.click(self.page, self.page.locator(f"[{MARK}]").first, self.settings, fast=True)
-        finally:
-            await self.page.evaluate(CLEAR_JS, MARK)
+        await self._press_marked()
         lap(clock, f"clic {LABELS[method]}")
         if method == "pilier":
-            await self._after_drone(target, settings, before, clock)
+            await self._after_drone(target, settings, (before, accepted_before), clock)
         else:
             await self._after_sonde(target, before, launched)
         self.bot.log(f"Sondage des Errants : durées de {target['address']} — {clock.summary()}.")
@@ -268,12 +266,46 @@ class ProbeCampaign(SpyClicks, RuinPages):
             await human.click(self.page, tab.first, self.settings, fast=True)
 
     # ------------------------------------------------------------------ réponse du jeu
-    async def _after_drone(self, target: dict, settings: dict, before: int, clock: StepClock) -> None:
-        outcome = await self._outcome(before)
+    async def _press_marked(self) -> None:
+        """Clique le bouton marqué par `_wait_row`, puis retire la marque."""
+        try:
+            await self._guard()
+            await human.click(self.page, self.page.locator(f"[{MARK}]").first, self.settings, fast=True)
+        finally:
+            await self.page.evaluate(CLEAR_JS, MARK)
+
+    async def _answer(self, target: dict, counts: tuple[int, int]) -> dict | None:
+        """Réponse du jeu au clic sur Drone : « report », « refused », ou « sent » (bandeau vu, rapport pas ouvert) ; None si rien.
+
+        GRAZI-203 : le jeu ignore parfois le clic, sans rien afficher, tant que la carte se recharge après la recherche (relevé Kael :
+        1er clic ignoré, 2e accepté 8 s plus tard). Sans bandeau, rapport ni refus au bout de CLICK_ACK_SECONDS, on reclique ; un clic dont
+        le bandeau vert est apparu n'est jamais refait (le Drone est parti)."""
+        seen = None
+        for retry in range(CLICK_RETRIES + 1):
+            seen = await self._watch(*counts, CLICK_ACK_SECONDS)
+            if seen or retry == CLICK_RETRIES:
+                break
+            self.bot.log(f"Sondage des Errants : clic sur {LABELS['pilier']} ignoré par le jeu pour {target['name']} ({target['address']}), "
+                         f"nouvel essai ({retry + 1}/{CLICK_RETRIES}).", "warn", event=True)
+            await asyncio.sleep(CLICK_RETRY_PAUSE)
+            if await self._wait_row(target["address"], LABELS["pilier"]) != "ok":
+                return None
+            await self._press_marked()
+        if seen is None or seen["kind"] != "accepted":
+            return seen
+        return await self._outcome(counts[0]) or {"kind": "sent"}
+
+    async def _after_drone(self, target: dict, settings: dict, counts: tuple[int, int], clock: StepClock) -> None:
+        outcome = await self._answer(target, counts)
         lap(clock, "réponse du jeu")
         if outcome is None:
             self._status["errors"] += 1
-            self.bot.log(f"Sondage des Errants : aucune réponse du jeu pour {target['name']} ({target['address']}).", "warn", event=True)
+            self.bot.log(f"Sondage des Errants : aucune réponse du jeu pour {target['name']} ({target['address']}), même après "
+                         f"{CLICK_RETRIES} nouvel(s) essai(s).", "warn", event=True)
+        elif outcome["kind"] == "sent":
+            self._status["errors"] += 1
+            self.bot.log(f"Sondage des Errants : Drone parti vers {target['name']} ({target['address']}) mais son rapport ne s'est pas ouvert ; "
+                         "il est peut-être dans la Messagerie.", "warn", event=True)
         elif outcome["kind"] == "refused":
             self._refused(target, settings["method"], outcome["text"])
         else:

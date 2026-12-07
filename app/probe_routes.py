@@ -23,6 +23,7 @@ class ProbeRequest(BaseModel):
     minimums: dict[str, int] = Field(default_factory=dict, max_length=3)
     delay_hours: int = Field(default=24, ge=0, le=100_000)
     factions: list[str] = Field(default_factory=lambda: list(FACTIONS), max_length=10)
+    nearest_first: bool = False
 
 
 class ProbeStartRequest(BaseModel):

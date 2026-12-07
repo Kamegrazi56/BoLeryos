@@ -14,7 +14,7 @@ from app.spy import read_amount
 
 EGIDE = "6-79-Egide"
 SETTINGS = {"planet": EGIDE, "count": 50, "method": "pilier", "minimums": {"Fer": 1_000_000, "Cristal": 0, "Éther": 0}, "delay_hours": 24,
-            "factions": ["noctes", "veyrs", "haldens"]}
+            "factions": ["noctes", "veyrs", "haldens"], "nearest_first": False}
 SESSION_SECONDS = 120
 NOW = datetime(2026, 12, 6, 10, 0, tzinfo=TIMEZONE)
 

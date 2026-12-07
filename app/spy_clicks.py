@@ -15,6 +15,9 @@ from .planets import GameUiError
 from .step_clock import StepClock, lap
 
 OUTCOME_SECONDS = 8.0  # attente du rapport ou du message après le clic sur Drone
+CLICK_ACK_SECONDS = 4.0  # GRAZI-203 : un clic accepté montre le bandeau vert en moins de 1,5 s (relevé Kael) ; sans rien au bout de 4 s, il a été ignoré
+CLICK_RETRIES = 2  # reprises du clic ignoré, avant de compter une erreur
+CLICK_RETRY_PAUSE = 3.0  # le jeu ignore le clic tant que la carte se recharge après la recherche : on lui laisse le temps
 DIALOG_GONE_SECONDS = 3.0
 MESSAGE_GONE_SECONDS = 8.0  # un message du jeu reste environ 3 s
 
@@ -34,6 +37,28 @@ OUTCOME_JS = (
   if (dialog && dialog.getClientRects().length) return { kind: 'report' };
   const now = messages();
   return now.length > before ? { kind: 'refused', text: now[now.length - 1] } : null;
+}"""
+)
+
+# Bandeau vert du jeu quand une mission part : « Vortex généré. Mission d'espionnage en cours. » (relevé Kael 2026-12-07, GRAZI-203).
+_ACCEPTED_JS = """const accepted = () => [...document.querySelectorAll('body *')]
+  .filter((e) => !e.children.length && /^Vortex g[ée]n[ée]r[ée]/i.test((e.textContent || '').trim())).length;"""
+
+# Bandeaux « Vortex généré » à l'écran avant le clic (même idée que pour les messages « Impossible »).
+COUNT_ACCEPTED_JS = "() => {" + _ACCEPTED_JS + " return accepted(); }"
+
+# Ce que le jeu a montré depuis le clic, avec [messages « Impossible » avant, bandeaux « Vortex généré » avant] :
+# « report » (fenêtre ouverte), « refused » (message de refus de plus), « accepted » (bandeau vert de plus, le rapport suit) ou rien.
+WATCH_JS = (
+    "([before, acceptedBefore]) => {"
+    + _MESSAGES_JS
+    + _ACCEPTED_JS
+    + """
+  const dialog = document.querySelector('[role=dialog][aria-label="Espionnage"]');
+  if (dialog && dialog.getClientRects().length) return { kind: 'report' };
+  const now = messages();
+  if (now.length > before) return { kind: 'refused', text: now[now.length - 1] };
+  return accepted() > acceptedBefore ? { kind: 'accepted' } : null;
 }"""
 )
 
@@ -75,6 +100,15 @@ class SpyClicks:
             if not count or time.monotonic() >= end:
                 return count
             await asyncio.sleep(0.25)
+
+    async def _watch(self, before: int, accepted_before: int, seconds: float) -> dict | None:
+        """Attend jusqu'à `seconds` que le jeu montre quelque chose après le clic (voir WATCH_JS) ; None si rien n'apparaît."""
+        end = time.monotonic() + seconds
+        while True:
+            found = await self.page.evaluate(WATCH_JS, [before, accepted_before])
+            if found or time.monotonic() >= end:
+                return found or None
+            await asyncio.sleep(0.2)
 
     async def _outcome(self, before: int) -> dict | None:
         end = time.monotonic() + OUTCOME_SECONDS

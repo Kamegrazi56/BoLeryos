@@ -2,7 +2,7 @@
 
 Fichier `<data_dir>/errant_probes.json` : {"settings": {...}, "records": {adresse: {...}}, "sessions": [...]}.
   - réglages : planète de départ, nombre de cibles, moyen (Pilier = Drone, ou Sonde), minimum par ressource (0 = ressource ignorée),
-    délai (en heures) pendant lequel une planète déjà sondée n'est pas sondée de nouveau ;
+    délai (en heures) pendant lequel une planète déjà sondée n'est pas sondée de nouveau, factions, « les plus proches d'abord » ;
   - `records` : pour chaque planète d'Errant tentée, le dernier résultat (rapport lu, ou raison de l'échec) et l'heure ;
   - `sessions` : les dernières séances (heure, planète, moyen, cibles sondées, retenues).
 Le bot ne sonde jamais deux fois la même planète dans le délai choisi, sauf case « Reprendre aussi les cibles déjà sondées ».
@@ -29,7 +29,8 @@ STAMP = "%Y-%m-%d %H:%M:%S"
 # Statuts d'une planète tentée : « done » = rapport lu ; les autres = refus du jeu, propres au moyen utilisé.
 DONE, OUT_OF_RANGE, CLOSED, REFUSED = "done", "out_of_range", "closed", "refused"
 DEFAULT_SETTINGS: dict = {"planet": "", "count": 50, "method": "pilier", "minimums": {r: 0 for r in RESOURCES}, "delay_hours": 24,
-                          "factions": list(FACTIONS)}  # GRAZI-183 : toutes les factions cochées par défaut (comportement d'avant)
+                          "factions": list(FACTIONS),  # GRAZI-183 : toutes les factions cochées par défaut (comportement d'avant)
+                          "nearest_first": False}  # GRAZI-203 : faux = ordre du classement (comportement d'avant)
 
 
 class ProbeError(Exception):
@@ -75,6 +76,11 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
             else:
                 out["minimums"][r] = minimums.get(r, 0)
     _check_factions(data, out, errors)
+    nearest = data.get("nearest_first", out["nearest_first"])
+    if not isinstance(nearest, bool):
+        errors.append("Les plus proches d'abord : coché ou non.")
+    else:
+        out["nearest_first"] = nearest
     if errors:
         raise ProbeError(errors)
     return out
@@ -126,10 +132,14 @@ def wanted_faction(entry: dict, factions: list[str] | None) -> bool:
 
 
 def pick_targets(entries: list[dict], records: dict, method: str, delay_hours: int, now: datetime, reuse: bool = False,
-                 factions: list[str] | None = None) -> list[dict]:
-    """Planètes d'Errants à tenter, dans l'ordre du classement (celui de la planète de départ), sans celles déjà sondées
-    ni celles d'une faction non cochée (aucun Drone ni Sonde n'y part)."""
-    return [e for e in entries if wanted_faction(e, factions) and not is_fresh(records.get(e["address"]), method, delay_hours, now, reuse)]
+                 factions: list[str] | None = None, nearest_first: bool = False) -> list[dict]:
+    """Planètes d'Errants à tenter, dans l'ordre du classement (celui de la planète de départ) ou, avec `nearest_first` (GRAZI-203), de la
+    plus proche à la plus lointaine (un Drone ou une Sonde coûte des RT selon la distance) ; sans celles déjà sondées ni celles d'une
+    faction non cochée (aucun Drone ni Sonde n'y part)."""
+    left = [e for e in entries if wanted_faction(e, factions) and not is_fresh(records.get(e["address"]), method, delay_hours, now, reuse)]
+    if nearest_first:  # tri stable : à distance égale (ou inconnue, rejetée en fin), l'ordre du classement est gardé
+        left.sort(key=lambda e: e["distance"] if isinstance(e.get("distance"), (int, float)) else float("inf"))
+    return left
 
 
 def idle_session() -> dict:
