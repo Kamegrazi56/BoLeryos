@@ -81,13 +81,59 @@
       default: return { cls: "off", text: "À l'arrêt" };
     }
   }
+  // Défilement continu du texte trop long : deux copies bout à bout, décalées image par image.
+  const SCROLL_PX_PER_S = 40;
+  const reduceMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+  const marquee = { track: null, copy: null, offset: 0, last: 0, cycle: 0, frame: 0 };
+  /** Crée une fois la piste (texte + copie cachée) dans la pastille d'activité. */
+  function ensureTrack(node) {
+    if (marquee.track && node.contains(marquee.track)) return;
+    const first = window.ui.el("span", { className: "activity-text" });
+    const copy = window.ui.el("span", { className: "activity-text", hidden: true });
+    copy.setAttribute("aria-hidden", "true"); // le lecteur d'écran ne lit pas deux fois
+    marquee.track = window.ui.el("span", { className: "activity-track" }, first, copy);
+    marquee.copy = copy;
+    marquee.offset = 0;
+    node.textContent = "";
+    node.append(marquee.track);
+  }
+  function stepMarquee(now) {
+    marquee.frame = 0;
+    if (!marquee.track || marquee.copy.hidden || marquee.cycle <= 0) return;
+    marquee.offset = (marquee.offset + (Math.min(now - marquee.last, 100) / 1000) * SCROLL_PX_PER_S) % marquee.cycle;
+    marquee.last = now;
+    marquee.track.style.transform = `translateX(${-marquee.offset}px)`;
+    marquee.frame = requestAnimationFrame(stepMarquee);
+  }
+  /** Fait défiler le texte seulement s'il dépasse la longueur fixe de la pastille. */
+  function updateMarquee(node) {
+    const [first] = marquee.track.children;
+    const style = getComputedStyle(node);
+    const room = node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    marquee.copy.hidden = true; // on mesure le texte seul
+    const scrolling = !reduceMotion.matches && first.offsetWidth > room;
+    node.classList.toggle("scrolling", scrolling);
+    marquee.copy.hidden = !scrolling;
+    if (!scrolling) {
+      marquee.offset = 0;
+      marquee.track.style.transform = "";
+      marquee.cycle = 0;
+      return;
+    }
+    marquee.cycle = marquee.copy.offsetLeft; // largeur du texte + l'espace avant la copie
+    if (!marquee.frame) { marquee.last = performance.now(); marquee.frame = requestAnimationFrame(stepMarquee); }
+  }
   function paintActivity() {
     const node = document.getElementById("activity");
     if (!node) return;
     const d = describe(activity, Date.now() / 1000);
-    node.className = `activity ${d.cls}`;
-    node.textContent = d.text;
+    ensureTrack(node);
+    node.classList.remove("running", "blocked", "idle", "off");
+    node.classList.add("activity", d.cls);
     node.title = d.text;
+    const [first, copy] = marquee.track.children;
+    if (first.textContent !== d.text) { first.textContent = d.text; copy.textContent = d.text; }
+    updateMarquee(node);
   }
   function setActivity(act) {
     activity = act || { state: "off" };

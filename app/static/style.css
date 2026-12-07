@@ -20,6 +20,8 @@
   --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --header-h: 58px;
+  --chip-h: 32px; /* hauteur commune des boutons et pastilles du bandeau */
+  --chip-cut: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); /* forme du bouton Pause */
 }
 
 * { box-sizing: border-box; }
@@ -79,7 +81,9 @@ header.top nav a.active::after {
 }
 
 .badge {
-  padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em;
+  display: inline-flex; align-items: center; box-sizing: border-box; height: var(--chip-h);
+  padding: 0 14px; border-radius: 0; clip-path: var(--chip-cut);
+  font-size: 12px; font-weight: 600; letter-spacing: 0.04em;
   border: 1px solid var(--border); color: var(--muted); background: rgba(255, 255, 255, 0.03);
 }
 .badge.logged_in { color: var(--ok); border-color: rgba(52, 211, 153, 0.5); }
@@ -88,12 +92,12 @@ header.top nav a.active::after {
 
 /* Interrupteur ON / OFF du bot */
 button.power {
-  margin-left: auto; padding: 7px 18px; border-radius: 999px;
+  margin-left: auto; box-sizing: border-box; height: var(--chip-h); padding: 0 18px; border-radius: 0;
   font-family: var(--head); font-size: 14px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
-  border: 1px solid var(--border-strong); background: rgba(255, 255, 255, 0.03); color: var(--muted); box-shadow: none; clip-path: none;
+  border: 1px solid var(--border-strong); background: rgba(255, 255, 255, 0.03); color: var(--muted); box-shadow: none; clip-path: var(--chip-cut);
 }
-button.power.on { color: #03130c; background: linear-gradient(180deg, #5ef0b0, var(--ok)); border-color: var(--ok); box-shadow: 0 0 22px rgba(52, 211, 153, 0.55); }
-button.power.off:hover { color: var(--text); border-color: var(--accent); box-shadow: var(--glow); }
+button.power.on { color: #03130c; background: linear-gradient(180deg, #5ef0b0, var(--ok)); border-color: var(--ok); box-shadow: none; }
+button.power.off:hover { color: var(--text); border-color: var(--accent); box-shadow: none; background: rgba(79, 216, 255, 0.1); }
 button.power:disabled { opacity: 0.6; }
 
 /* Constructions › Niveaux actuels : tableau bâtiments × planètes (Empire › Inventaire) */
@@ -164,15 +168,23 @@ table.res-levels .group-toggle:focus-visible { outline: 2px solid var(--accent);
 
 /* Activité du bot, à côté du bouton ON/OFF : passage en cours, attente d'un minuteur, bloqué, à l'arrêt */
 .activity {
-  max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: 0.02em;
+  position: relative; display: inline-flex; align-items: center; box-sizing: border-box;
+  width: 24ch; flex: none; height: var(--chip-h); padding: 0 14px; overflow: hidden;
+  border-radius: 0; clip-path: var(--chip-cut);
+  font-size: 12px; font-weight: 600; letter-spacing: 0.02em; white-space: nowrap;
   border: 1px solid var(--border); color: var(--muted); background: rgba(255, 255, 255, 0.03);
 }
+/* Texte trop long : il défile en continu (deux copies mises bout à bout, décalées par shell.js) */
+.activity-track { display: inline-flex; flex: none; will-change: transform; }
+.activity-track > span { flex: none; }
+.activity-track > span + span { padding-left: 3em; }
+.activity-track > span + span[hidden] { display: none; }
+.activity:not(.scrolling) .activity-track > span { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .activity.running { color: var(--accent); border-color: var(--accent); background: rgba(79, 216, 255, 0.1); }
 .activity.blocked { color: var(--warn); border-color: rgba(251, 191, 36, 0.55); background: rgba(251, 191, 36, 0.08); }
 .activity.idle { color: var(--ok); border-color: rgba(52, 211, 153, 0.4); }
 /* Pause (barre du haut) : bouton + durée en minutes, à côté du bouton ON/OFF */
-.pause-btn { padding: 6px 14px; }
+.pause-btn { box-sizing: border-box; height: var(--chip-h); padding: 0 14px; }
 .pause-form { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .pause-form input.inline { width: 72px; margin: 0; }
 .pause-form[hidden] { display: none; }
