@@ -8,6 +8,7 @@ fermeture extérieure) et possède l'écran virtuel du mode « navigateur comple
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
 
@@ -15,6 +16,9 @@ from playwright.async_api import Browser, BrowserContext, Playwright, async_play
 
 from .config import Settings
 from .display import VirtualDisplay
+from .gpu import Candidat, EtatGpu, candidats, carte_valide, diagnostic_nvidia, erreur_candidat, erreurs_utiles, intel_possible, nvidia_attendue
+
+logger = logging.getLogger(__name__)
 
 MEMORY_CACHE_SECONDS = 5.0
 _memory_cache: tuple[float, float | None] = (0.0, None)
@@ -65,12 +69,43 @@ def chromium_memory_mb(proc_root: str = "/proc") -> float | None:
     return value
 
 
+_JS_CARTE = """() => { const g = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+  if (!g) return ''; const e = g.getExtension('WEBGL_debug_renderer_info');
+  return e ? String(g.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ''; }"""
+CARTE_DELAI_MS = 15000
+
+
+async def _carte_du_navigateur(browser: Browser) -> str:
+    """Nom de la carte avec laquelle Chromium dessine vraiment (WebGL), lu dans une page vide ; vide si WebGL est absent."""
+    context = await browser.new_context()
+    try:
+        page = await context.new_page()
+        return await asyncio.wait_for(page.evaluate(_JS_CARTE), CARTE_DELAI_MS / 1000)
+    finally:
+        await context.close()
+
+
+def _premiere_ligne(exc: Exception) -> str:
+    """Première ligne du message d'une exception (Playwright y met tout le journal de Chromium), sinon son type."""
+    lignes = str(exc).strip().splitlines()
+    return lignes[0][:300] if lignes else type(exc).__name__
+
+
+async def _fermer(browser: Browser | None) -> None:
+    if browser is not None:
+        try:
+            await browser.close()
+        except Exception:  # noqa: BLE001 - déjà fermé ou planté
+            pass
+
+
 class BrowserHost:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._lock = asyncio.Lock()
         self._pw: Playwright | None = None
         self._browser: Browser | None = None
+        self.gpu = EtatGpu()  # carte retenue au dernier lancement ; mise à jour par `_launch`
         # Navigateur complet : vraie fenêtre Chromium sur un écran virtuel affiché par noVNC (image Docker)
         self.display: VirtualDisplay | None = (
             VirtualDisplay(settings.vnc_display, settings.vnc_width, settings.vnc_height, settings.vnc_port)
@@ -116,25 +151,60 @@ class BrowserHost:
                 await self.display.stop()
 
     async def _launch(self) -> None:
+        """Lance Chromium avec la meilleure carte graphique qui marche vraiment (NVIDIA, Intel, puis processeur)."""
         s = self._settings
         self._pw = await async_playwright().start()
+        if self.display is not None:
+            await self.display.ensure()
+        liste = candidats(s.gpu, nvidia=nvidia_attendue(), intel=intel_possible())
+        etat = EtatGpu()
+        for candidat in liste:
+            browser = None
+            try:
+                browser = await self._launch_browser(candidat)
+                # Un seul candidat (pas de carte visible) : rien à vérifier, on garde le temps de démarrage d'avant
+                carte = await _carte_du_navigateur(browser) if len(liste) > 1 else ""
+            except Exception as exc:  # noqa: BLE001 - pilote cassé, bibliothèque absente, Chromium qui sort tout de suite
+                await _fermer(browser)
+                etat.erreurs.append(erreur_candidat(candidat, _premiere_ligne(exc)))
+                continue
+            if not carte_valide(candidat, carte):
+                await _fermer(browser)
+                etat.erreurs.append(erreur_candidat(candidat, f"le navigateur dessine avec « {carte or 'aucune carte'} » au lieu de cette carte"))
+                continue
+            etat.mode, etat.carte = candidat.nom, carte
+            self._browser = browser
+            break
+        else:
+            raise RuntimeError("Chromium n'a pu démarrer avec aucune carte graphique : " + " ; ".join(etat.erreurs))
+        if etat.mode != "nvidia" and any(e.startswith("NVIDIA") for e in etat.erreurs):
+            detail = await diagnostic_nvidia()
+            if detail:
+                etat.erreurs.append(detail)
+        if etat.erreurs:
+            logger.warning("Carte graphique du navigateur : %s (%s). Erreurs : %s", etat.mode, etat.carte, " | ".join(etat.erreurs))
+        etat.erreurs = erreurs_utiles(etat)
+        self.gpu = etat
+
+    async def _launch_browser(self, candidat: Candidat) -> Browser:
+        s = self._settings
+        assert self._pw is not None
         args = ["--no-sandbox"] if s.no_sandbox else []
         # Plusieurs instances partagent ce navigateur : celles dont la fenêtre est derrière une autre (ou sans écran ouvert)
         # ne doivent pas être ralenties, sans quoi leur bot attendrait trop longtemps le jeu.
         args += ["--disable-background-timer-throttling", "--disable-renderer-backgrounding",
-                 "--disable-backgrounding-occluded-windows"]
-        if self.display is not None:
-            # Vraie fenêtre (barre d'adresse, onglets) sur l'écran virtuel, à sa taille exacte
-            await self.display.ensure()
-            args += ["--window-position=0,0", f"--window-size={self.display.width},{self.display.height}",
-                     "--no-first-run", "--no-default-browser-check", "--lang=fr-FR"]
-            self._browser = await self._pw.chromium.launch(
-                headless=False, executable_path=s.chromium_path, args=args,
-                # langue de l'interface de Chromium = celle du jeu : pas de proposition de traduction
-                env={**os.environ, "DISPLAY": self.display.name, "LANGUAGE": "fr", "LANG": "fr_FR.UTF-8"},
-            )
-        else:
-            self._browser = await self._pw.chromium.launch(headless=s.headless, executable_path=s.chromium_path, args=args)
+                 "--disable-backgrounding-occluded-windows", *candidat.options]
+        if self.display is None:
+            return await self._pw.chromium.launch(
+                headless=s.headless, executable_path=s.chromium_path, args=args, env={**os.environ, **candidat.env})
+        # Vraie fenêtre (barre d'adresse, onglets) sur l'écran virtuel, à sa taille exacte
+        args += ["--window-position=0,0", f"--window-size={self.display.width},{self.display.height}",
+                 "--no-first-run", "--no-default-browser-check", "--lang=fr-FR"]
+        return await self._pw.chromium.launch(
+            headless=False, executable_path=s.chromium_path, args=args,
+            # langue de l'interface de Chromium = celle du jeu : pas de proposition de traduction
+            env={**os.environ, **candidat.env, "DISPLAY": self.display.name, "LANGUAGE": "fr", "LANG": "fr_FR.UTF-8"},
+        )
 
     async def _close_unlocked(self) -> None:
         browser, pw = self._browser, self._pw

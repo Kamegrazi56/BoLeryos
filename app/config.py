@@ -25,6 +25,12 @@ def _env_float(name: str, default: float) -> float:
     return float(raw)
 
 
+def _env_gpu(raw: str | None, default: str) -> str:
+    """Valeur de la variable GPU ; une valeur inconnue retombe sur « auto » (le bot démarre quand même)."""
+    value = (raw or "").strip().lower()
+    return value if value in ("auto", "nvidia", "intel", "logiciel") else default
+
+
 @dataclass(frozen=True)
 class Settings:
     # Page qui contient le formulaire de connexion (URL de test de l'éditeur
@@ -40,6 +46,8 @@ class Settings:
     headless: bool = True
     no_sandbox: bool = False
     chromium_path: str | None = None
+    # Carte graphique du navigateur : « auto » (NVIDIA, puis Intel, puis processeur), « nvidia », « intel » ou « logiciel » (processeur seul).
+    gpu: str = "auto"
     # Intervalle entre deux captures du navigateur pour l'affichage en direct (secondes).
     screenshot_interval: float = 0.4
     # Comportement humain : délais courts et aléatoires entre les actions.
@@ -87,6 +95,7 @@ def load_settings() -> Settings:
         headless=_env_bool("HEADLESS", defaults.headless),
         no_sandbox=_env_bool("CHROMIUM_NO_SANDBOX", defaults.no_sandbox),
         chromium_path=os.environ.get("CHROMIUM_PATH") or None,
+        gpu=_env_gpu(os.environ.get("GPU"), defaults.gpu),
         screenshot_interval=_env_float("SCREENSHOT_INTERVAL", defaults.screenshot_interval),
         human_mode=_env_bool("HUMAN_MODE", defaults.human_mode),
         human_delay_min=_env_float("HUMAN_DELAY_MIN", defaults.human_delay_min),

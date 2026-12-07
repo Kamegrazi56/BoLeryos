@@ -1,0 +1,28 @@
+# Conteneur d'ESSAI de la carte graphique (GRAZI-205) : séparé de la production (autre nom, autre port, autre volume).
+# À lancer par l'agent Docker depuis la racine du dépôt (l'image est construite sur place avec le code courant).
+# Pour tester le secours : GPU=intel (Intel seule), GPU=logiciel (processeur seul), ou sans la ligne nvidia.com/gpu (NVIDIA absente).
+# Cet essai doit démarrer avec EXACTEMENT les mêmes `devices` et `group_add` que la production.
+services:
+  boleryos-gpu-test:
+    build: .
+    image: boleryos-gpu-test:local
+    container_name: boleryos-gpu-test
+    ports:
+      - "7655:8000"
+    shm_size: "1gb"
+    environment:
+      GPU: "auto"
+      AUTOSTART: "false"
+    # Même cartes que docker-compose.yml (production) : NVIDIA par CDI, Intel par /dev/dri et groupe « render ».
+    # Pour simuler une NVIDIA absente : retirer la ligne nvidia.com/gpu=all.
+    devices:
+      - nvidia.com/gpu=all
+      - /dev/dri:/dev/dri
+    group_add:
+      - "991"
+    volumes:
+      - boleryos-gpu-test-data:/data
+
+volumes:
+  boleryos-gpu-test-data:
+    name: boleryos-gpu-test-data

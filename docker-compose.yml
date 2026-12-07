@@ -10,6 +10,17 @@ services:
     ports:
       - "7654:8000"
     shm_size: "1gb"
+    # Cartes graphiques du navigateur (GRAZI-205) : le bot essaie la NVIDIA, puis l'Intel, puis le processeur, et affiche
+    # sur l'Accueil la carte retenue ou le message d'erreur de celle qui a échoué.
+    # NVIDIA : description CDI générée par le kit NVIDIA sur la machine (/var/run/cdi/nvidia.yaml).
+    # Intel : /dev/dri (périphériques de rendu) et groupe « render » de la machine (991).
+    # Si la machine n'a plus ce fichier CDI (pilote NVIDIA absent), Docker refuse de démarrer le conteneur : retirer la ligne
+    # nvidia.com/gpu=all pour démarrer sans la NVIDIA.
+    devices:
+      - nvidia.com/gpu=all
+      - /dev/dri:/dev/dri
+    group_add:
+      - "991"
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped

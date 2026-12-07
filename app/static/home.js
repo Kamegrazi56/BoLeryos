@@ -153,6 +153,15 @@ function storageInfo(storage) {
   return `Données : volume « ${storage.volume} »${date}.`;
 }
 
+// Carte graphique du navigateur : une ligne d'information, et un bandeau avec le message d'erreur quand une carte a été écartée.
+function renderGpu(gpu) {
+  const box = $("gpu-warning");
+  const errors = gpu && gpu.erreurs ? gpu.erreurs : [];
+  box.hidden = errors.length === 0;
+  box.textContent = errors.length ? `Carte graphique du navigateur : ${gpu.libelle} utilisé à la place. ${errors.join(" — ")}` : "";
+  $("gpu-info").textContent = gpu && gpu.libelle ? `Dessin du navigateur : ${gpu.libelle}${gpu.carte ? ` (${gpu.carte})` : ""}.` : "";
+}
+
 function renderInstances(summary) {
   const rows = summary.instances.map((i) => instanceRow(i, summary));
   const t = el("table", {}, el("tr", {}, ...["Nom", "Serveur", "État", ""].map((h) => el("th", { textContent: h }))));
@@ -162,6 +171,7 @@ function renderInstances(summary) {
   const memory = summary.memory_mb ? ` Mémoire du navigateur : ${Math.round(summary.memory_mb)} Mo.` : "";
   $("instance-hint").textContent = `${summary.instances.length} / ${summary.max} instances, ${running} démarrée(s).${memory} Chaque instance démarrée ajoute environ 100 Mo au navigateur.`;
   renderStorage(summary.storage);
+  renderGpu(summary.gpu);
   renderServers(summary);
 }
 

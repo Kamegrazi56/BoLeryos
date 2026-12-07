@@ -412,6 +412,7 @@ class InstanceManager:
             "default": self.default_id,
             "max": self._settings.max_instances,
             "memory_mb": chromium_memory_mb(),
+            "gpu": self._host.gpu.to_dict(),
             "storage": storage_status(self._settings.data_dir),
             "instances": [self._describe(i) for i in self._infos],
             "universes": [{"name": n, "used": norm(n) in used} for n in self.universes],

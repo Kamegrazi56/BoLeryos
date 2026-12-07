@@ -59,6 +59,11 @@ def test_first_run_makes_one_instance_from_the_existing_files(settings, tmp_path
     assert (tmp_path / "instances.json").exists()
 
 
+def test_summary_tells_which_graphics_card_the_browser_uses(settings, tmp_path):
+    manager = _manager(settings, tmp_path)
+    assert manager.summary()["gpu"] == {"mode": "", "libelle": "", "carte": "", "erreurs": []}  # navigateur pas encore lancé
+
+
 def test_first_run_on_a_new_volume_has_no_instance(settings, tmp_path):
     manager = _manager(settings, tmp_path, legacy=False)
     assert manager.summary()["instances"] == [] and manager.default_id is None

@@ -33,6 +33,15 @@ Dans l'image Docker, le Chromium du bot tourne avec sa **vraie fenêtre** (ongle
 - Le bot travaille dans le premier onglet : un onglet ouvert à la main n'est pas vu par le bot.
 - Toute personne qui accède à l'interface peut agir sur le compte du jeu : protégez-la (`ui_user` / `ui_password`).
 
+### Carte graphique du navigateur (NVIDIA, Intel, processeur)
+
+Sans carte graphique, Chromium dessine la carte du jeu avec le **processeur** et occupe plusieurs cœurs en continu, même bot arrêté. À chaque lancement, le bot essaie donc les cartes **dans cet ordre** : **NVIDIA** (rendu EGL, puis Vulkan), **Intel** (Mesa), puis le **processeur** en dernier recours. Il **vérifie** ce que Chromium utilise vraiment (la carte annoncée par WebGL) : une carte qui ne dessine pas réellement est écartée.
+
+- **Accueil** : sous « Instances », la ligne « Dessin du navigateur : … » donne la carte retenue. Si une carte a été écartée, un **bandeau en haut de l'Accueil** affiche son message d'erreur (échec du lancement, carte non utilisée, réponse de `nvidia-smi`). Le journal du conteneur garde le détail complet.
+- **Réglage** `GPU` (variable d'environnement) : `auto` (défaut), `nvidia`, `intel` ou `logiciel` (processeur seul). Le processeur reste toujours le dernier secours : le bot démarre quoi qu'il arrive.
+- **Sans carte visible** dans le conteneur (tests, développement), un seul lancement, comme avant : aucun message.
+- **Côté Docker** (pour que le conteneur voie les cartes) : carte NVIDIA donnée par CDI (`nvidia.com/gpu=all`) ou runtime `nvidia`, et `/dev/dri` + groupe `render` pour l’Intel. `docker-compose.yml` (production) donne les deux cartes au conteneur ; `docker-compose.gpu-test.yml` en est la copie pour un conteneur d’**essai** séparé de la production. Si le fichier CDI de la NVIDIA disparaît de la machine, Docker refuse de démarrer : retirer alors la ligne `nvidia.com/gpu=all`. Avec Docker « rootless », l’Intel reste inaccessible (groupe `render` invisible) et le bot l’indique. Le secours du bot ne couvre que les échecs au dessin, pas l’absence totale du pilote.
+
 ### Vue par images (hors Docker)
 
 Sans écran virtuel (tests, développement), la page Écran affiche un flux d'images poussé par Chrome (CDP `Page.startScreencast`) avec un contrôle manuel simplifié ; les mouvements de souris en attente y sont fusionnés pour qu'un clic parte tout de suite.
@@ -216,6 +225,7 @@ Ils se modifient directement dans `app/config.py` (aucune donnée de joueur) :
 | `show_cursor` | Point rouge à l'endroit de la souris dans la vue en direct | `True` |
 | `screenshot_interval` | Intervalle entre deux images de la vue en direct (secondes) | `0.4` |
 | `login_timeout` | Attente maximale du résultat de la connexion, en secondes | `30` |
+| `gpu` (`GPU`) | Carte graphique du navigateur : `auto` (NVIDIA, puis Intel, puis processeur), `nvidia`, `intel`, `logiciel` | `auto` |
 | `max_instances` (`MAX_INSTANCES`) | Nombre maximal d'instances de jeu | `5` |
 | `autostart` (`AUTOSTART`) | Les instances qui tournaient reprennent au démarrage de l'application (`AUTOSTART=0` pour l'éviter) | `True` au lancement ; `False` dans les tests |
 | `email_selector`, `password_selector`, `submit_selector` | Sélecteurs du formulaire | relevés sur le site |
