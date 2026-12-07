@@ -68,6 +68,8 @@ REPORT_JS = """(names) => {
   const text = (e) => (e ? (e.textContent || '').replace(/\\s+/g, ' ').trim() : '');
   const leaves = [...dialog.querySelectorAll('*')].filter((e) => !e.children.length).map(text).filter(Boolean);
   const out = { title: leaves.find((t) => /^Rapport/i.test(t)) || '' };
+  // Vrai jeu (Kael, 2026-12-07) : un Errant mieux protégé donne « Accès : 0/6 » et « Données cryptées » partout, sans aucune ressource.
+  out.noAccess = [...dialog.querySelectorAll('*')].some((e) => text(e).length < 60 && /Acc[èe]s\\s*:\\s*0\\s*\\/\\s*\\d+/i.test(text(e)));
   // Vrai jeu (Asterion, 2026-12-06) : `dl.message-report-resources`, une ligne par ressource dans l'ordre Fer, Cristal, Éther ; l'étiquette
   // n'est qu'une icône. Si le jeu écrit un jour le nom, on le préfère à l'ordre.
   const lines = [...dialog.querySelectorAll('dl.message-report-resources > div')].map((d) => ({ label: text(d.querySelector('dt')), value: text(d.querySelector('dd')) }));

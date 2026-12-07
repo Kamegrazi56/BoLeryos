@@ -48,7 +48,8 @@ READER_JS = r"""() => {
   const ids = [...document.querySelectorAll('.message-reader-identifiers > span')].map((s) => [text(s.querySelector('span')), text(s.querySelector('code'))]);
   const report = ids.find(([label]) => /^Rapport$/i.test(label));
   const lines = [...document.querySelectorAll('dl.message-report-resources > div')].map((d) => ({ label: text(d.querySelector('dt')), value: text(d.querySelector('dd')) }));
-  return { subject: text(subject), date: text(document.querySelector('.message-reader-date time')), report: report ? report[1] : '', lines };
+  const noAccess = [...document.querySelectorAll('body *')].some((e) => e.getClientRects().length && text(e).length < 60 && /Acc[èe]s\s*:\s*0\s*\/\s*\d+/i.test(text(e)));
+  return { subject: text(subject), date: text(document.querySelector('.message-reader-date time')), report: report ? report[1] : '', lines, noAccess };
 }"""
 
 # Croix « Fermer » de la fenêtre « Communication » (cherchée à partir de son titre).

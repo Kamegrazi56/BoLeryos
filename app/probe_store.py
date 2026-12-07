@@ -26,8 +26,8 @@ MAX_COUNT = 2000
 MAX_DELAY_HOURS = 24 * 30
 MAX_SESSIONS = 30
 STAMP = "%Y-%m-%d %H:%M:%S"
-# Statuts d'une planète tentée : « done » = rapport lu ; les autres = refus du jeu, propres au moyen utilisé.
-DONE, OUT_OF_RANGE, CLOSED, REFUSED = "done", "out_of_range", "closed", "refused"
+# Statuts d'une planète tentée : « done » = rapport lu ; les autres = refus du jeu (ou rapport chiffré, GRAZI-203), propres au moyen utilisé.
+DONE, OUT_OF_RANGE, CLOSED, REFUSED, ENCRYPTED = "done", "out_of_range", "closed", "refused", "encrypted"
 DEFAULT_SETTINGS: dict = {"planet": "", "count": 50, "method": "pilier", "minimums": {r: 0 for r in RESOURCES}, "delay_hours": 24,
                           "factions": list(FACTIONS),  # GRAZI-183 : toutes les factions cochées par défaut (comportement d'avant)
                           "nearest_first": False}  # GRAZI-203 : faux = ordre du classement (comportement d'avant)

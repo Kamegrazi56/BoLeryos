@@ -21,7 +21,7 @@ from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
 from .probe_reports import (INBOX_JS, MAIL_BUTTON, MAIL_TAB, MARK_MAIL_CLOSE_JS, MARK_ROW_JS, READER_JS, fresh_rows, parse_full_time,
                             read_resources, subject_planet)
-from .probe_store import (CLOSED, DONE, METHODS, OUT_OF_RANGE, REFUSED, ProbeStore, exceeds, idle_session, pick_targets,
+from .probe_store import (CLOSED, DONE, ENCRYPTED, METHODS, OUT_OF_RANGE, REFUSED, ProbeStore, exceeds, idle_session, pick_targets,
                           wanted_faction)
 from .ruin_pages import MARK as RUIN_MARK
 from .ruin_pages import RuinPages
@@ -345,11 +345,22 @@ class ProbeCampaign(SpyClicks, RuinPages):
         lap(clock, "lecture du rapport")
         await self._close_report("Fermer le message", clock)  # le rapport n'est jamais supprimé
         if any(v is None for v in amounts.values()):
+            if raw.get("noAccess"):
+                self._encrypted(target, "drone")
+                return
             self._status["errors"] += 1
             self.bot.log(f"Sondage des Errants : rapport de {target['name']} ({target['address']}) illisible, planète à retenter.", "warn", event=True)
             return
         self._status["sent"] += 1
         self._keep(target, settings, {r: int(v) for r, v in amounts.items()}, "drone", "")
+
+    def _encrypted(self, target: dict, method: str) -> None:
+        """GRAZI-203 : rapport sans aucune ressource (« Accès : 0/6 », tout « Données cryptées ») : la technologie d'espionnage ne suffit pas
+        contre cet Errant. Ce n'est pas une erreur : la planète est écartée et, comme un refus du jeu, pas retentée pendant le délai
+        (un nouveau Drone coûterait des RT pour le même résultat)."""
+        self._status["skipped"] += 1
+        self.store.record(target["address"], target, ENCRYPTED, method)
+        self.bot.log(f"Sondage des Errants : {target['name']} ({target['address']}) — rapport chiffré (accès 0/6), planète écartée.", event=True)
 
     def _keep(self, target: dict, settings: dict, resources: dict, method: str, report_at: str) -> None:
         over = exceeds(resources, settings["minimums"])
@@ -401,7 +412,9 @@ class ProbeCampaign(SpyClicks, RuinPages):
                 continue
             resources = read_resources(report["lines"], read_amount)
             self._seen.add(report["report"])
-            if resources is None:
+            if resources is None and report.get("noAccess"):
+                self._encrypted(target, "sonde")
+            elif resources is None:
                 self._status["errors"] += 1
                 self.bot.log(f"Sondage des Errants : rapport de {target['name']} illisible, planète à retenter.", "warn", event=True)
             else:
