@@ -105,7 +105,7 @@ def _campaign(raw: dict | None, monkeypatch) -> ProbeCampaign:
 
 
 def _read(camp: ProbeCampaign) -> None:
-    settings = {"minimums": {"Fer": 0, "Cristal": 1_200_000, "Éther": 0}}
+    settings = {"method": "pilier", "minimums": {"Fer": 0, "Cristal": 1_200_000, "Éther": 0}}
     asyncio.run(camp._read_drone(TARGET, settings, None))
 
 
@@ -115,6 +115,9 @@ def test_an_encrypted_report_is_set_aside_not_counted_as_an_error(monkeypatch):
     assert camp._status["errors"] == 0 and camp._status["skipped"] == 1 and camp._status["sent"] == 0
     assert camp.store.records()[TARGET["address"]]["status"] == ENCRYPTED
     assert camp.bot.logs[-1][0] == "info" and "chiffré" in camp.bot.logs[-1][1]
+    # Relevé sur Kael : la planète doit être reconnue comme déjà tentée (même moyen que le réglage), donc sortir de la liste des cibles.
+    assert camp.store.records()[TARGET["address"]]["method"] == "pilier"
+    assert pick_targets([TARGET], camp.store.records(), "pilier", 24, datetime.now(TIMEZONE)) == []
 
 
 def test_a_report_without_resources_and_without_the_access_signal_is_still_an_error(monkeypatch):

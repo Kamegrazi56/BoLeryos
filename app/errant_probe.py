@@ -346,7 +346,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
         await self._close_report("Fermer le message", clock)  # le rapport n'est jamais supprimé
         if any(v is None for v in amounts.values()):
             if raw.get("noAccess"):
-                self._encrypted(target, "drone")
+                self._encrypted(target, settings["method"])  # le moyen du réglage (« pilier »), pas « drone » : sinon la planète n'est pas reconnue comme déjà tentée
                 return
             self._status["errors"] += 1
             self.bot.log(f"Sondage des Errants : rapport de {target['name']} ({target['address']}) illisible, planète à retenter.", "warn", event=True)
