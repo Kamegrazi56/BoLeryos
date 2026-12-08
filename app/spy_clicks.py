@@ -85,6 +85,37 @@ REPORT_JS = """(names) => {
   return out;
 }"""
 
+# GRAZI-211 : quand un clic sur Drone reste sans réponse reconnue, on relève ce que le jeu a affiché d'autre (un message qu'on ne sait pas
+# lire n'est pas un silence) et l'état du bouton cliqué. Textes visibles de l'écran, pris avant le clic puis comparés après.
+LEAVES_JS = """() => [...new Set([...document.querySelectorAll('body *')]
+  .filter((e) => !e.children.length && e.getClientRects().length)
+  .map((e) => (e.textContent || '').replace(/\\s+/g, ' ').trim())
+  .filter((t) => t && t.length <= 140))].slice(0, 2000)"""
+
+# Arguments : [adresse, libellé du bouton, textes d'avant le clic]. Renvoie les textes apparus (messages d'abord), l'état du bouton
+# (« ok », « grisé », « absent ») et, s'il est recouvert par un autre élément, la description de celui-ci.
+SILENCE_JS = r"""([address, label, before]) => {
+  const text = (e) => (e.textContent || '').replace(/\s+/g, ' ').trim();
+  const known = new Set(before || []);
+  const fresh = [...new Set([...document.querySelectorAll('body *')]
+    .filter((e) => !e.children.length && e.getClientRects().length).map(text))]
+    .filter((t) => t && t.length <= 140 && !known.has(t) && /[A-Za-zÀ-ÿ]{3}/.test(t) && !/^\d{1,2}:\d{2}/.test(t));
+  const message = /drone|impossible|trame|\brt\b|insuffisan|limite|trop|maximum|disponible|erreur|échec|réessay|patient|attend|quota|recharge/i;
+  const news = [...fresh.filter((t) => message.test(t)), ...fresh.filter((t) => !message.test(t))].slice(0, 5);
+  let button = 'absent', covered = '';
+  for (const row of document.querySelectorAll('.continuous-inspector__list-row')) {
+    if (!row.getClientRects().length || !text(row).includes('· ' + address)) continue;
+    const b = row.querySelector('button[aria-label="' + label + '"]');
+    if (!b) break;
+    button = b.disabled || b.getAttribute('aria-disabled') === 'true' ? 'grisé' : 'ok';
+    const r = b.getBoundingClientRect();
+    const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (top && !b.contains(top) && !top.contains(b)) covered = (top.getAttribute('aria-label') || text(top) || top.tagName).slice(0, 60);
+    break;
+  }
+  return { news, button, covered };
+}"""
+
 DIALOG_OPEN_JS = "() => { const d = document.querySelector('[role=dialog][aria-label=\"Espionnage\"]'); return !!d && d.getClientRects().length > 0; }"
 
 
@@ -102,6 +133,22 @@ class SpyClicks:
             if not count or time.monotonic() >= end:
                 return count
             await asyncio.sleep(0.25)
+
+    async def _silence_note(self, address: str, label: str, leaves_before: list[str] | None) -> str:
+        """Phrase de journal sur ce qui s'est passé à l'écran alors que le jeu n'a rien répondu de reconnu (vide si rien à dire).
+        Ne gêne jamais le sondage : une lecture ratée donne une phrase vide."""
+        try:
+            facts = await self.page.evaluate(SILENCE_JS, [address, label, leaves_before or []])
+        except Exception:  # noqa: BLE001 - page en navigation ou fausse page des tests : le diagnostic est facultatif
+            return ""
+        parts = []
+        if facts["news"]:
+            parts.append("le jeu a affiché : " + " ; ".join(f"« {t} »" for t in facts["news"]))
+        if facts["button"] != "ok":
+            parts.append(f"bouton {label} {facts['button']}")
+        if facts["covered"]:
+            parts.append(f"bouton recouvert par « {facts['covered']} »")
+        return (" (" + " ; ".join(parts) + ")") if parts else " (rien de nouveau à l'écran, bouton libre)"
 
     async def _watch(self, before: int, accepted_before: int, seconds: float) -> dict | None:
         """Attend jusqu'à `seconds` que le jeu montre quelque chose après le clic (voir WATCH_JS) ; None si rien n'apparaît."""

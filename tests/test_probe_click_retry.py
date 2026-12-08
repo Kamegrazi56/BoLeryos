@@ -209,3 +209,82 @@ def test_the_nearest_first_choice_is_checked_and_kept_between_runs(tmp_path):
         validate({**SETTINGS, "nearest_first": "oui"})
     ProbeStore(str(tmp_path)).replace_settings({**SETTINGS, "nearest_first": True})
     assert ProbeStore(str(tmp_path)).settings()["nearest_first"] is True
+
+
+# ------------------------------------------------------------------ GRAZI-211 : diagnostic d'un clic sans réponse, arrêt après 3 silences
+def _silence_js(leaves_now: list[str], before: list[str], row_text: str = "Oryei [AI] Oryei 3 · B25 78 96", disabled: bool = False,
+                covered_by: str | None = None, no_button: bool = False):
+    """Exécute SILENCE_JS avec un décor : textes visibles maintenant, une ligne de planète et son bouton Drone (éventuellement recouvert)."""
+    script = f"""
+const leaf = (t) => ({{ children: {{ length: 0 }}, textContent: t, getClientRects: () => [1] }});
+const button = {{ disabled: {json.dumps(disabled)}, getAttribute: () => null, contains: (e) => e === button,
+  getBoundingClientRect: () => ({{ x: 0, y: 0, width: 10, height: 10 }}) }};
+const row = {{ getClientRects: () => [1], textContent: {json.dumps(row_text)}, querySelector: () => {'null' if no_button else 'button'} }};
+const cover = {json.dumps(covered_by)};
+globalThis.document = {{
+  querySelectorAll: (q) => q === 'body *' ? {json.dumps(leaves_now)}.map(leaf) : [row],
+  elementFromPoint: () => cover ? {{ getAttribute: () => null, textContent: cover, tagName: 'DIV', contains: () => false }} : button,
+}};
+console.log(JSON.stringify(({spy_clicks.SILENCE_JS})(["B25 78 96", "Drone", {json.dumps(before)}])));
+"""
+    done = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(done.stdout)
+
+
+@node_only
+def test_a_new_game_message_is_reported_first_and_old_texts_clock_and_numbers_are_not():
+    facts = _silence_js(["Vue d'ensemble", "20:34:50", "3,916 M", "Pas assez de RT pour ce Drone", "Rauk-Noyau [AI]"], ["Vue d'ensemble"])
+    assert facts["news"] == ["Pas assez de RT pour ce Drone", "Rauk-Noyau [AI]"]
+    assert facts["button"] == "ok" and facts["covered"] == ""
+
+
+@node_only
+def test_a_button_covered_by_another_element_is_named():
+    facts = _silence_js([], [], covered_by="INSTALLER ALERYOS")
+    assert facts["covered"] == "INSTALLER ALERYOS" and facts["button"] == "ok"
+
+
+@node_only
+def test_a_greyed_or_missing_button_is_told():
+    assert _silence_js([], [], disabled=True)["button"] == "grisé"
+    assert _silence_js([], [], no_button=True)["button"] == "absent"
+    assert _silence_js([], [], row_text="Autre planète [AI] · K01 01 01")["button"] == "absent"
+
+
+def test_the_silence_note_says_what_was_seen(monkeypatch):
+    camp = _campaign(monkeypatch, [])
+
+    class Page:
+        async def evaluate(self, _js, _args):
+            return {"news": ["Pas assez de RT"], "button": "ok", "covered": "INSTALLER ALERYOS"}
+
+    monkeypatch.setattr(ProbeCampaign, "page", property(lambda self: Page()))
+    note = asyncio.run(camp._silence_note(TARGET["address"], "Drone", ["x"]))
+    assert "« Pas assez de RT »" in note and "recouvert par « INSTALLER ALERYOS »" in note
+
+
+def test_the_silence_note_never_breaks_the_probe(monkeypatch):
+    camp = _campaign(monkeypatch, [])  # pas de page du tout
+    assert asyncio.run(camp._silence_note(TARGET["address"], "Drone", None)) == ""
+
+
+def test_three_planets_in_a_row_without_any_answer_stop_the_session(monkeypatch):
+    settings = {"method": "pilier", "minimums": {}}
+    clock = type("Clock", (), {"laps": [], "lap": lambda self, *_: None})()
+    monkeypatch.setattr(errant_probe, "lap", lambda *_: None)
+    camp = _campaign(monkeypatch, [None] * (3 * (CLICK_RETRIES + 1)))
+    for _ in range(errant_probe.SILENT_LIMIT - 1):
+        asyncio.run(camp._after_drone(TARGET, settings, COUNTS, clock))
+    with pytest.raises(errant_probe.GameUiError, match="ne répond plus aux clics sur Drone"):
+        asyncio.run(camp._after_drone(TARGET, settings, COUNTS, clock))
+
+
+def test_an_answer_resets_the_count_of_silent_planets(monkeypatch):
+    settings = {"method": "pilier", "minimums": {}}
+    clock = type("Clock", (), {"laps": [], "lap": lambda self, *_: None})()
+    monkeypatch.setattr(errant_probe, "lap", lambda *_: None)
+    camp = _campaign(monkeypatch, [None] * (CLICK_RETRIES + 1) + [None] * (CLICK_RETRIES + 1) + [{"kind": "accepted"}]
+                     + [None] * (CLICK_RETRIES + 1) + [None] * (CLICK_RETRIES + 1), outcome={"kind": "sent"})
+    for _ in range(5):
+        asyncio.run(camp._after_drone(TARGET, settings, COUNTS, clock))  # 2 silences, 1 réponse, 2 silences : jamais 3 de suite
+    assert camp._silent == 2

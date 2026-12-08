@@ -26,8 +26,8 @@ from .probe_store import (CLOSED, DONE, ENCRYPTED, METHODS, OUT_OF_RANGE, REFUSE
 from .ruin_pages import MARK as RUIN_MARK
 from .ruin_pages import RuinPages
 from .spy import CLOSED_RE, read_amount
-from .spy_clicks import (CLICK_ACK_SECONDS, CLICK_RETRIES, CLICK_RETRY_PAUSE, COUNT_ACCEPTED_JS, COUNT_MESSAGES_JS, DIALOG_OPEN_JS, OUTCOME_JS,
-                        REPORT_JS, SpyClicks)
+from .spy_clicks import (CLICK_ACK_SECONDS, CLICK_RETRIES, CLICK_RETRY_PAUSE, COUNT_ACCEPTED_JS, COUNT_MESSAGES_JS, DIALOG_OPEN_JS, LEAVES_JS,
+                        OUTCOME_JS, REPORT_JS, SpyClicks)
 from .spying import RESOURCES
 from .step_clock import StepClock, lap
 
@@ -39,6 +39,7 @@ ACK_SECONDS = 2.5  # un refus du jeu (« Impossible … ») apparaît en moins d
 MAIL_WAIT_SECONDS = 6.0
 REFUSAL_LIMIT = 3  # refus de suite (autres que les piliers fermés) : le jeu n'a plus de drones ou de sondes, on s'arrête
 MISS_LIMIT = 3  # recherches de suite sans résultat
+SILENT_LIMIT = 3  # GRAZI-211 : planètes de suite dont le clic sur Drone reste sans réponse (même après reprises) : le jeu ne répond plus, on s'arrête
 MARK = "data-bot-probe"
 LABELS = {"pilier": "Drone", "sonde": "Sonde"}
 
@@ -78,6 +79,9 @@ class ProbeCampaign(SpyClicks, RuinPages):
     """Un Drone ou une Sonde sur chaque planète d'Errant du classement de la planète de départ, jusqu'au nombre demandé."""
 
     feature_id = "errant_probe"
+    _silent = 0  # planètes de suite sans aucune réponse du jeu au clic sur Drone
+    _silence = ""  # ce que l'écran montrait au dernier clic resté sans réponse (phrase de journal)
+    _leaves_before: list[str] | None = None  # textes visibles avant le clic : base de comparaison du diagnostic
     fast_clicks = True  # GRAZI-176 : le sondage clique plus vite (moins de pas de souris, pas de défilement inutile)
 
     def __init__(self, bot, store: ProbeStore) -> None:
@@ -117,6 +121,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
             return reason
         self.bot.scheduler.stop()  # les autres automatismes restent arrêtés jusqu'à ce que l'utilisateur les relance
         self._cancel, self._refusals, self._misses, self._batch, self._seen = False, 0, 0, [], set()
+        self._silent, self._silence = 0, ""
         self._status = {**idle_status(), "running": True, "started": _clock(), "planet": settings["planet"],
                         "method": settings["method"], "count": settings["count"], "reuse": reuse,
                         "message": "en attente de la fin du passage en cours"}
@@ -224,6 +229,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
             return
         before = await self.page.evaluate(COUNT_MESSAGES_JS)
         accepted_before = await self.page.evaluate(COUNT_ACCEPTED_JS)
+        self._leaves_before = await self.page.evaluate(LEAVES_JS) if method == "pilier" else None
         launched = _now()  # avant le clic : le jeu date le rapport à la minute, une heure prise après l'attente serait trop tardive
         await self._press_marked()
         lap(clock, f"clic {LABELS[method]}")
@@ -285,8 +291,9 @@ class ProbeCampaign(SpyClicks, RuinPages):
             seen = await self._watch(*counts, CLICK_ACK_SECONDS)
             if seen or retry == CLICK_RETRIES:
                 break
+            self._silence = await self._silence_note(target["address"], LABELS["pilier"], self._leaves_before)
             self.bot.log(f"Sondage des Errants : clic sur {LABELS['pilier']} ignoré par le jeu pour {target['name']} ({target['address']}), "
-                         f"nouvel essai ({retry + 1}/{CLICK_RETRIES}).", "warn", event=True)
+                         f"nouvel essai ({retry + 1}/{CLICK_RETRIES}){self._silence}.", "warn", event=True)
             await asyncio.sleep(CLICK_RETRY_PAUSE)
             if await self._wait_row(target["address"], LABELS["pilier"]) != "ok":
                 return None
@@ -301,15 +308,20 @@ class ProbeCampaign(SpyClicks, RuinPages):
         if outcome is None:
             self._status["errors"] += 1
             self.bot.log(f"Sondage des Errants : aucune réponse du jeu pour {target['name']} ({target['address']}), même après "
-                         f"{CLICK_RETRIES} nouvel(s) essai(s).", "warn", event=True)
+                         f"{CLICK_RETRIES} nouvel(s) essai(s){self._silence}.", "warn", event=True)
+            self._silent += 1
+            if self._silent >= SILENT_LIMIT:
+                raise GameUiError(f"le jeu ne répond plus aux clics sur {LABELS['pilier']} ({SILENT_LIMIT} planètes de suite sans réponse)")
         elif outcome["kind"] == "sent":
+            self._silent = 0
             self._status["errors"] += 1
             self.bot.log(f"Sondage des Errants : Drone parti vers {target['name']} ({target['address']}) mais son rapport ne s'est pas ouvert ; "
                          "il est peut-être dans la Messagerie.", "warn", event=True)
         elif outcome["kind"] == "refused":
+            self._silent = 0
             self._refused(target, settings["method"], outcome["text"])
         else:
-            self._refusals = 0
+            self._refusals = self._silent = 0
             await self._read_drone(target, settings, clock)
 
     async def _after_sonde(self, target: dict, before: int, launched: datetime) -> None:
