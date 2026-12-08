@@ -19,6 +19,8 @@ from datetime import datetime
 from . import human
 from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
+from .probe_capacity import LABELS as UNIT_LABELS
+from .probe_capacity import ProbeCapacity, room_for_batch
 from .probe_reports import (INBOX_JS, MAIL_BUTTON, MAIL_TAB, MARK_MAIL_CLOSE_JS, MARK_ROW_JS, READER_JS, fresh_rows, parse_full_time,
                             read_resources, subject_planet)
 from .probe_store import (CLOSED, DONE, ENCRYPTED, METHODS, OUT_OF_RANGE, REFUSED, ProbeStore, exceeds, idle_session, pick_targets,
@@ -75,13 +77,19 @@ def idle_status() -> dict:
     return {**idle_session(), "running": False, "sent": 0, "reuse": False}
 
 
-class ProbeCampaign(SpyClicks, RuinPages):
+class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
     """Un Drone ou une Sonde sur chaque planète d'Errant du classement de la planète de départ, jusqu'au nombre demandé."""
 
     feature_id = "errant_probe"
     _silent = 0  # planètes de suite sans aucune réponse du jeu au clic sur Drone
     _silence = ""  # ce que l'écran montrait au dernier clic resté sans réponse (phrase de journal)
     _leaves_before: list[str] | None = None  # textes visibles avant le clic : base de comparaison du diagnostic
+    # GRAZI-211 : garde-fou de stock. `_stock` = effectif de Drones (ou de Sondes) lu sur la planète de départ, None : illisible ou pas encore lu.
+    _stock: int | None = None
+    _used = 0  # Drones ou Sondes lancés pendant la séance
+    _room: int | None = None  # places de mission libres lues (Sondes seulement)
+    _batch_cap = BATCH_SIZE  # Sondes à lancer avant de lire leurs rapports (borné par les places libres)
+    _end_note = ""  # raison d'une fin de séance voulue (plus de stock) : remplace « terminé »
     fast_clicks = True  # GRAZI-176 : le sondage clique plus vite (moins de pas de souris, pas de défilement inutile)
 
     def __init__(self, bot, store: ProbeStore) -> None:
@@ -122,6 +130,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
         self.bot.scheduler.stop()  # les autres automatismes restent arrêtés jusqu'à ce que l'utilisateur les relance
         self._cancel, self._refusals, self._misses, self._batch, self._seen = False, 0, 0, [], set()
         self._silent, self._silence = 0, ""
+        self._stock, self._used, self._room, self._batch_cap, self._end_note = None, 0, None, BATCH_SIZE, ""
         self._status = {**idle_status(), "running": True, "started": _clock(), "planet": settings["planet"],
                         "method": settings["method"], "count": settings["count"], "reuse": reuse,
                         "message": "en attente de la fin du passage en cours"}
@@ -171,7 +180,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
                 self.bot.log(f"Sondage des Errants : séance lancée autour de {settings['planet']} ({METHODS[settings['method']]}, "
                              f"{settings['count']} cible(s), bot sur OFF).", event=True)
                 await self._session(settings, self._targets(settings, reuse))
-                self._status["message"] = "terminé"
+                self._status["message"] = self._end_note or "terminé"
         except Interrupted as exc:
             self._status["message"] = f"interrompu ({exc})"
         except GameUiError as exc:
@@ -192,16 +201,79 @@ class ProbeCampaign(SpyClicks, RuinPages):
 
     async def _session(self, settings: dict, targets: list[dict]) -> None:
         await self._open_start(settings["planet"])
+        await self._check_capacity(settings)
         self._status["message"] = "sondage en cours"
         for target in targets:
             if self._status["sent"] >= settings["count"]:
                 break
+            if self._stock is not None and self._used >= self._stock:
+                label = UNIT_LABELS[settings["method"]]
+                self._end_note = f"terminé : plus de {label} sur {settings['planet']} ({self._used} lancé(s))"
+                self.bot.log(f"Sondage des Errants : {self._end_note}.", "warn", event=True)
+                break
             await self._guard()
             await self._one(target, settings)
-            if len(self._batch) >= BATCH_SIZE:
+            if len(self._batch) >= self._batch_cap:
                 await self._collect(settings)
+                await self._refresh_capacity(settings)
             await human.think(self.settings)
         await self._collect(settings)
+
+    async def _check_capacity(self, settings: dict) -> None:
+        """GRAZI-211 : lit le stock de Drones (ou de Sondes) de la planète de départ avant le premier lancement. Illisible : aucune limite."""
+        planet, method = settings["planet"], settings["method"]
+        label = UNIT_LABELS[method]
+        try:
+            seen = await self._read_capacity(planet, method)
+        except GameUiError as exc:
+            seen = {"stock": None, "room": None}
+            self.bot.log(f"Sondage des Errants : stock de {label} illisible sur {planet} ({exc}) ; séance sans limite de stock.", "warn", event=True)
+        else:
+            if seen["stock"] is None:
+                self.bot.log(f"Sondage des Errants : ligne « {label} » introuvable sur Opérations › Piliers ; séance sans limite de stock.", "warn", event=True)
+        if seen["stock"] == 0:
+            raise GameUiError(f"aucun {label} sur {planet} (stock lu : 0)")
+        if method == "sonde" and seen["room"] == 0:
+            seen = await self._wait_for_room(planet, method)
+        self._apply_capacity(seen, settings)
+        await self._open_start(planet)  # retour sur la Galaxie, planète de départ active
+
+    def _apply_capacity(self, seen: dict, settings: dict) -> None:
+        label = UNIT_LABELS[settings["method"]]
+        if seen["stock"] is not None:
+            self._stock = self._used + seen["stock"]
+            if seen["stock"] < settings["count"]:
+                self.bot.log(f"Sondage des Errants : {seen['stock']} {label}(s) en stock sur {settings['planet']} : la séance s'arrêtera "
+                             f"après {seen['stock']} lancement(s).", event=True)
+        self._room = seen["room"]
+        if settings["method"] == "sonde":
+            self._batch_cap = max(1, room_for_batch(seen["room"], BATCH_SIZE))
+
+    async def _refresh_capacity(self, settings: dict) -> None:
+        """Après un lot de Sondes : relit le stock et les places (les Sondes revenues libèrent leur place) ; rien à faire pour les Drones."""
+        if settings["method"] != "sonde":
+            return
+        planet = settings["planet"]
+        try:
+            seen = await self._read_capacity(planet, "sonde")
+            if seen["room"] == 0:
+                seen = await self._wait_for_room(planet, "sonde")
+        except GameUiError as exc:
+            if "place de mission" in str(exc):
+                raise
+            seen = {"stock": None, "room": None}  # relecture impossible : on garde les limites connues
+            self.bot.log(f"Sondage des Errants : relecture du stock de Sondes impossible ({exc}).", "warn", event=True)
+        self._apply_capacity(seen, settings)
+        await self._open_start(planet)
+
+    async def _stock_note(self, settings: dict) -> str:
+        """Phrase pour le message d'arrêt « le jeu ne répond plus » : le stock de Drones relu à cet instant (vide si illisible)."""
+        try:
+            seen = await self._read_capacity(settings["planet"], settings["method"])
+        except Exception:  # noqa: BLE001 - diagnostic facultatif : il ne doit pas masquer la raison de l'arrêt
+            return ""
+        label = UNIT_LABELS[settings["method"]]
+        return "" if seen["stock"] is None else f" ; stock de {label} relu sur {settings['planet']} : {seen['stock']}"
 
     async def _open_start(self, planet: str) -> None:
         """Galaxie ouverte et planète de départ active : c'est d'elle que partent les Drones et les Sondes."""
@@ -311,17 +383,19 @@ class ProbeCampaign(SpyClicks, RuinPages):
                          f"{CLICK_RETRIES} nouvel(s) essai(s){self._silence}.", "warn", event=True)
             self._silent += 1
             if self._silent >= SILENT_LIMIT:
-                raise GameUiError(f"le jeu ne répond plus aux clics sur {LABELS['pilier']} ({SILENT_LIMIT} planètes de suite sans réponse)")
+                raise GameUiError(f"le jeu ne répond plus aux clics sur {LABELS['pilier']} ({SILENT_LIMIT} planètes de suite sans réponse"
+                                  f"{await self._stock_note(settings)})")
         elif outcome["kind"] == "sent":
-            self._silent = 0
+            self._silent, self._used = 0, self._used + 1
             self._status["errors"] += 1
             self.bot.log(f"Sondage des Errants : Drone parti vers {target['name']} ({target['address']}) mais son rapport ne s'est pas ouvert ; "
                          "il est peut-être dans la Messagerie.", "warn", event=True)
-        elif outcome["kind"] == "refused":
+        elif outcome["kind"] == "refused":  # refus du jeu : aucun Drone parti
             self._silent = 0
             self._refused(target, settings["method"], outcome["text"])
         else:
             self._refusals = self._silent = 0
+            self._used += 1  # le Drone est parti, son rapport est ouvert
             await self._read_drone(target, settings, clock)
 
     async def _after_sonde(self, target: dict, before: int, launched: datetime) -> None:
@@ -335,6 +409,7 @@ class ProbeCampaign(SpyClicks, RuinPages):
         if await self.page.evaluate(DIALOG_OPEN_JS):  # une fenêtre de rapport inattendue masquerait la liste
             await self._close_report("Fermer le message")
         self._refusals = 0
+        self._used += 1
         self._status["sent"] += 1
         self._batch.append((target, launched))
 

@@ -409,3 +409,60 @@ def test_a_session_is_refused_when_no_errant_has_a_checked_faction(game_client, 
     refused = game_client.post("/api/errants/probe/start")
     assert refused.status_code == 409 and "faction cochée" in refused.json()["detail"]
     assert _of(game, "drone") == []
+
+
+# ------------------------------------------------------------------ GRAZI-211 : ne pas lancer plus de Drones / de Sondes qu'il n'y en a
+def _stock(monkeypatch, reads: list[dict]) -> list[str]:
+    """Remplace la lecture d'Opérations › Piliers (le faux jeu n'a ni Drone ni Sonde en stock) : chaque lecture rend la suivante de `reads`."""
+    from app.probe_capacity import ProbeCapacity
+
+    asked: list[str] = []
+
+    async def read(self, planet, method):
+        asked.append(method)
+        return reads.pop(0) if len(reads) > 1 else reads[0]
+
+    monkeypatch.setattr(ProbeCapacity, "_read_capacity", read)
+    return asked
+
+
+def test_a_pillar_session_never_launches_more_drones_than_the_stock(game_client, game, monkeypatch):
+    asked = _stock(monkeypatch, [{"stock": 2, "room": None}])
+    _prepare(game_client, game, [_row(n) for n in range(1, 6)])
+    _put(game_client)
+    _start(game_client)
+    status = _wait_end(game_client)["status"]
+    assert len(_of(game, "drone")) == 2 and status["probed"] == 2, status
+    assert status["message"].startswith("terminé : plus de Drone sur "), status
+    logs = [e["msg"] for e in game_client.app.state.bot.logs(300)]
+    assert any("2 Drone(s) en stock" in m for m in logs) and asked == ["pilier"]
+
+
+def test_a_session_with_no_drone_at_all_does_not_start_clicking(game_client, game, monkeypatch):
+    _stock(monkeypatch, [{"stock": 0, "room": None}])
+    _prepare(game_client, game, [_row(1)])
+    _put(game_client)
+    _start(game_client)
+    status = _wait_end(game_client)["status"]
+    assert status["message"].startswith("arrêté (aucun Drone sur ") and "stock lu : 0" in status["message"], status
+    assert _of(game, "drone") == []
+
+
+def test_an_unreadable_stock_does_not_stop_the_session(game_client, game):
+    _prepare(game_client, game, [_row(1), _row(2)])  # le faux jeu n'affiche pas de ligne « Drone Terrestre »
+    _put(game_client)
+    _start(game_client)
+    status = _wait_end(game_client)["status"]
+    assert status["message"] == "terminé" and len(_of(game, "drone")) == 2, status
+    assert any("séance sans limite de stock" in e["msg"] for e in game_client.app.state.bot.logs(300))
+
+
+def test_sondes_go_in_lots_no_bigger_than_the_free_mission_places_and_the_stock(game_client, game, monkeypatch):
+    asked = _stock(monkeypatch, [{"stock": 3, "room": 2}, {"stock": 1, "room": 5}])  # 2 places au départ ; après le lot, 1 Sonde et 5 places
+    _prepare(game_client, game, [_row(n) for n in range(1, 6)])
+    _put(game_client, method="sonde")
+    _start(game_client)
+    status = _wait_end(game_client)["status"]
+    assert [a["planet"] for a in _of(game, "sonde")] == ["Errant-1 1", "Errant-2 1", "Errant-3 1"], status
+    assert status["message"].startswith("terminé : plus de Sonde sur "), status
+    assert asked == ["sonde", "sonde"]  # une lecture au départ, une après le premier lot
