@@ -30,6 +30,7 @@ from .action_log import ActionLog
 from .api_engine import ApiEngine, api_session_from_request
 from .engine import DEFAULT_ENGINE, BrowserEngine, GameEngine, HybridEngine
 from .account import Account
+from .captures import ErrorCaptures
 from .bot_state import BotState
 from .browser_host import BrowserHost
 from .explore import MAX_SNAPSHOTS, SNAPSHOT_JS, Recorder, should_skip_host
@@ -151,6 +152,7 @@ class BotSession:
         self._state = State.IDLE
         self._message = "Non connecté."
         self._logs: deque[dict[str, str]] = deque(maxlen=1000)
+        self.captures = ErrorCaptures(settings.data_dir)  # images de la page prises à chaque avertissement ou erreur (GRAZI-211)
         self._dirty = False  # une tentative de connexion a déjà eu lieu dans ce contexte
         self._manual = False  # contrôle manuel (clics/clavier de l'utilisateur) activé
         self.last_login_kind = ""
@@ -372,17 +374,28 @@ class BotSession:
         """`event` : fait marquant, affiché dans « Derniers événements » et le journal lisible.
         `kind` : « attention » signale une intervention nécessaire (c'est aussi un fait marquant).
         `feature` : fonctionnalité concernée (filtre de l'onglet Suivi) ; par défaut celle dont le passage est en cours."""
-        self._logs.append(
-            {
-                "ts": datetime.now(planning.TIMEZONE).strftime("%H:%M:%S"),  # heure française, pas UTC
-                "t": time.time(),
-                "level": level,
-                "msg": message,
-                "event": event or kind != "info",
-                "kind": kind,
-                "feature": log_context.current() if feature is None else feature,
-            }
-        )
+        entry = {
+            "ts": datetime.now(planning.TIMEZONE).strftime("%H:%M:%S"),  # heure française, pas UTC
+            "t": time.time(),
+            "level": level,
+            "msg": message,
+            "event": event or kind != "info",
+            "kind": kind,
+            "feature": log_context.current() if feature is None else feature,
+        }
+        self._logs.append(entry)
+        self._capture_on_error(entry)
+
+    def _capture_on_error(self, entry: dict) -> None:
+        """Avertissement ou erreur dans une partie : une image de la page est prise tout de suite, en tâche de fond."""
+        page = self._page
+        if page is None or page.is_closed() or not self.captures.wanted(entry["level"], page.url):
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:  # appelé hors de la boucle (tests, arrêt) : pas de capture
+            return
+        self._spawn(self.captures.take(page, entry, self._page_label()))
 
     def logs(self, limit: int = 50) -> list[dict]:
         return list(self._logs)[-limit:]

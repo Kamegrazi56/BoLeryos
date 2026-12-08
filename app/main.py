@@ -545,6 +545,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         events = [e for e in bot.events(200) if e["t"] > after][-max(1, min(limit, 100)):]
         return JSONResponse(events, headers=NO_STORE)
 
+    # --- Captures d'écran des erreurs (GRAZI-211) --------------------------------------
+    @app.get("/api/captures")
+    async def api_captures():
+        """Images prises par le bot à chaque avertissement ou erreur dans le jeu (la plus récente d'abord)."""
+        return JSONResponse({"captures": bot.captures.entries()}, headers=NO_STORE)
+
+    @app.get("/api/captures/{name}")
+    async def api_capture_image(name: str):
+        path = bot.captures.path(name)
+        if path is None:
+            raise HTTPException(404, "Capture introuvable.")
+        return FileResponse(path, media_type="image/jpeg", headers=NO_STORE)
+
+    @app.delete("/api/captures")
+    async def api_captures_clear(request: Request):
+        _check_origin(request)
+        return JSONResponse({"removed": bot.captures.clear()}, headers=NO_STORE)
+
     # --- Préférences (univers à rejoindre, délai de connexion) ---------------------------
     @app.get("/api/preferences")
     async def api_preferences():

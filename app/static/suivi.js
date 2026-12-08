@@ -49,3 +49,39 @@ async function refresh() {
 }
 refresh();
 setInterval(refresh, 2000);
+
+// ------------------------------------------------------------------------------------ captures d'écran des erreurs
+let shownCaptures = null; // null : rien encore dessiné (une liste vide doit afficher son message)
+function renderCaptures(list) {
+  const key = list.map((c) => c.name).join("|");
+  if (key === shownCaptures) return; // rien de neuf : on ne redessine pas (les images restent chargées)
+  shownCaptures = key;
+  const box = $("captures");
+  if (!list.length) {
+    box.replaceChildren(el("div", { className: "empty-state", textContent: "Aucune capture pour l'instant." }));
+    return;
+  }
+  box.replaceChildren(...list.map((c) => {
+    const src = window.Instance.scope(`/api/captures/${encodeURIComponent(c.name)}`);
+    const image = el("img", { src, alt: `Capture de ${c.ts} : ${c.msg}`, loading: "lazy" });
+    const caption = el("div", { className: `capture-text ${c.level}` },
+      el("span", { className: "ts", textContent: c.ts }), c.msg);
+    return el("a", { className: "capture", href: src, target: "_blank", rel: "noopener" }, image, caption);
+  }));
+}
+
+async function refreshCaptures() {
+  try {
+    renderCaptures((await (await fetch("/api/captures")).json()).captures);
+  } catch { /* le bot redémarre : on réessaie */ }
+}
+$("captures-clear").addEventListener("click", async () => {
+  if (!window.confirm("Effacer toutes les captures d'écran ?")) return;
+  try {
+    await fetch("/api/captures", { method: "DELETE" });
+    shownCaptures = null;
+    refreshCaptures();
+  } catch { /* échec : la liste reste affichée */ }
+});
+refreshCaptures();
+setInterval(refreshCaptures, 5000);

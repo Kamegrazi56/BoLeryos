@@ -26,6 +26,14 @@
   </header>
 
   <main class="settings-page">
+    <section class="card" id="panel-captures" aria-labelledby="captures-title">
+      <h2 id="captures-title">Captures d'écran des erreurs</h2>
+      <p class="hint">À chaque avertissement ou erreur dans le jeu, le bot garde une image de ce que la page affichait (au plus une toutes les 8 secondes, les 60 dernières). Jamais prises sur l'écran de connexion.</p>
+      <div class="row">
+        <button id="captures-clear" type="button">Tout effacer</button>
+      </div>
+      <div id="captures" class="captures"></div>
+    </section>
     <section class="card" id="panel-log" aria-labelledby="log-title">
       <h2 id="log-title">Journal</h2>
       <div class="row">

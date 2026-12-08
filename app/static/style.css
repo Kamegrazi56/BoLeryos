@@ -410,6 +410,13 @@ tr:nth-child(even) td { background: rgba(79, 216, 255, 0.03); }
 .log div.warn { color: var(--warn); }
 .log .ts { color: var(--muted); margin-right: 8px; }
 .tabpanel .log { height: calc(100vh - 290px); min-height: 260px; }
+.captures { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin-top: 12px; max-height: 380px; overflow-y: auto; }
+.capture { display: block; color: inherit; text-decoration: none; border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
+.capture img { display: block; width: 100%; height: 150px; object-fit: cover; background: #000; }
+.capture-text { padding: 6px 8px; font: 12px/1.5 var(--mono); }
+.capture-text.error { color: var(--err); }
+.capture-text.warn { color: var(--warn); }
+.capture-text .ts { color: var(--muted); margin-right: 8px; }
 
 /* ------------------------------------------------------- page Écran : le navigateur prend toute la page */
 body.screen-page { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
