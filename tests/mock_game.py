@@ -143,6 +143,8 @@ def initial_state():
         "bonus": False,
         # Recyclage des ruines (événement « Ruée de Ruines ») : désactivé par défaut, réglé par les tests (`/api/_ruins`)
         "ruins_on": False, "errant_rows": [], "errant_expire": False, "ruins": [], "recyclers": {}, "recycle_travel": {}, "recycle_blocked": False, "wave_popup": None,
+        # Fonderie (événement « Fonderies Khar'Zul ») : attaques groupées affichées dans Opérations (`/api/_foundry`)
+        "foundry": None,
         "ruins_rules": {"per_wave": 12, "cadence": "180–260 min", "ceiling": 40, "display": "30–40 min"},
         # Missions (onglet Missions) : objectif atteint = bouton « Récupérer » ; une quête récupérable que le bot ne touche pas
         "missions": [{"name": "Connexion quotidienne", "progress": 1, "goal": 1, "claimed": False, "reward": "+5 Astrium, +5 XP"},
@@ -496,6 +498,32 @@ function trForm(p) {
     + `<span>Temps de trajet</span><span>${ok && fleet ? '00:37:14' : '—'}</span>`
     + warning + `<button type="button" ${fleet ? 'id="raid-launch-btn"' : 'id="pillars-launch-btn"'} ${ok ? '' : 'disabled'}>${label}</button></div>` + dialog;
 }
+// Fonderie (relevé du vrai jeu, Kael 08/12) : carte « Attaque groupée » dans Opérations et page Recyclage (Débris, Cible, Recycleur I / II).
+// La validité de la cible (débris présents) est calculée À LA SAISIE de la cible, comme si le jeu validait à chaque frappe.
+const foundryClock = (t) => new Date(t * 1000).toLocaleTimeString('fr-FR');
+function foundryDebris() { const f = state.foundry; return !!f && Date.now() / 1000 >= f.debris_at; }
+function foundryCard() {
+  const f = state.foundry;
+  if (!f) return '';
+  return f.ops.map((o) => {
+    const left = Math.max(0, Math.round(o.engagement_at - Date.now() / 1000));
+    const iso = new Date((o.engagement_at + (f.skew || 0)) * 1000).toISOString();
+    return '<section class="grouped-operation"><header class="grouped-operation__header"><h3>Attaque groupée</h3></header><div class="grouped-operation__body">'
+      + `<div class="grouped-operation__overview"><div><div class="grouped-operation__label">Cible</div><h4 class="grouped-operation__target">${o.target}</h4>`
+      + `<div class="grouped-operation__address"><svg width="8" height="8"></svg> ${o.address}</div></div>`
+      + `<div class="grouped-operation__engagement"><div class="grouped-operation__label">Engagement</div><div class="grouped-operation__countdown" role="timer">${two(Math.floor(left / 60))}:${two(left % 60)}</div><time datetime="${iso}">${foundryClock(o.engagement_at)}</time></div></div>`
+      + (o.resolving ? '<p data-testid="grouped-attack-resolving">Résolution en cours</p>' : '') + '<button type="button" id="recall-mine">Rappeler ma flotte</button></div></section>';
+  }).join('');
+}
+function recForm(p) {
+  const f = ui.form, stock = state.recyclers[p.name] || {}, units = ['Recycleur I', 'Recycleur II'];
+  const valid = /^[A-Z]\\d{2} \\d{2} \\d{2}$/.test(f.target) && !!f.debris;
+  const total = units.reduce((s, u) => s + (+f.units[u] || 0), 0);
+  const ok = valid && total > 0 && units.every((u) => (+f.units[u] || 0) <= (stock[u] || 0)) && missionsCount() < state.missions_max;
+  const rows = units.map((u) => `<div class="operations-unit-row"><span>${u}</span><span>Stock : ${int(stock[u] || 0)}</span><input type="text" placeholder="0" class="unit" data-u="${u}" aria-label="Quantité ${u}" value="${f.units[u] || ''}"></div>`).join('');
+  return `<div class="cible"><h3>Coordonnées</h3><button type="button">Planète</button><button type="button">Débris</button><label>Cible</label><input type="text" id="target" placeholder="G46 50 50" value="${f.target}"></div>`
+    + `<div><h3>2. Composition de la flotte</h3>${rows}</div><div><h3>3. Logistique et chargement</h3><button type="button" id="raid-launch-btn" ${ok ? '' : 'disabled'}>${ok ? 'LANCER LA FLOTTE' : 'LANCEMENT BLOQUÉ'}</button></div>`;
+}
 // Alliance : onglets (Vue, Territoires, Techs) ; Techs = jetons + technologies (vrai jeu, 08/11).
 function allianceMain() {
   const tabs = [['vue', 'Vue'], ['territoires', 'Territoires'], ['techs', '⚡ Techs']].map(([k, n]) =>
@@ -604,8 +632,9 @@ function opsMain() {
   if (ui.mission === 'HACKING') body = hackForm();
   if (ui.mission === 'MINING') body = mineForm(state.planets[state.active]);
   if (ui.mission === 'TRANSPORT') body = trForm(state.planets[state.active]);
+  if (ui.mission === 'RECYCLE') body = recForm(state.planets[state.active]);
   const route = state.route_names ? '<div class="route">' + state.planets.map((pl) => `<div class="endpoint"><span>${pl.name}</span><button type="button" class="route-coords">${pl.coords}</button></div>`).join('') + '</div>' : '';
-  return route + `<h2>Opérations</h2><button type="button" id="gpil">Gérer les Piliers</button><div class="ops-count"><span>Missions actives : ${missionsCount()} / ${state.missions_max}</span></div><div><span>Moyen de lancement</span>` + ways + '</div><div><span>Mission</span>' + missions + '</div>' + body + pillarsDialog();
+  return route + `<h2>Opérations</h2><button type="button" id="gpil">Gérer les Piliers</button><div class="ops-count"><span>Missions actives : ${missionsCount()} / ${state.missions_max}</span></div><div><span>Moyen de lancement</span>` + ways + '</div><div><span>Mission</span>' + missions + '</div>' + body + pillarsDialog() + foundryCard();
 }
 function sensors() {
   if (!ui.sensorsOpen) return '<div class="sensors" hidden></div>';
@@ -756,7 +785,7 @@ function render() {
   // wipe_target : le formulaire se redessine juste après la saisie et efface la cible (supposé sur le vrai jeu, 08/11)
   if (tgt) tgt.oninput = () => {
     if (state.wipe_target > 0) { state.wipe_target--; ui.form.target = ''; render(); return; }  // saisie perdue
-    ui.form.target = fmtTarget(tgt.value); render();
+    ui.form.target = fmtTarget(tgt.value); ui.form.debris = foundryDebris(); render();
   };
   document.querySelectorAll('.unit').forEach((i) => i.oninput = () => { ui.form.units[i.dataset.u] = i.value; render(); });
   document.querySelectorAll('.cargo').forEach((i) => i.oninput = () => { ui.form.cargo[i.dataset.r] = i.value.replace(/\\s/g, ''); render(); });
@@ -764,6 +793,13 @@ function render() {
   const tl = document.getElementById('raid-launch-btn') || document.getElementById('pillars-launch-btn');
   if (tl) tl.onclick = async () => {
     const f = ui.form;
+    if (ui.mission === 'RECYCLE') {
+      const planet = state.planets[state.active];
+      for (const [u, q] of Object.entries(f.units)) if (+q > 0) await post('/api/recycle', {planet: planet.name, unit: u, count: +q, address: f.target});
+      ui.form = {...ui.form, target: '', units: {}, debris: false};
+      await load();
+      return;
+    }
     const r = await post('/api/transport', {method: METHOD(), target: f.target, cargo: Object.fromEntries(RES3.map((k) => [k, +f.cargo[k] || 0])),
                                             units: Object.fromEntries(Object.entries(f.units).map(([k, v]) => [k, +v || 0]))});
     if (r.ok) ui.form = {...ui.form, target: '', units: {}, cargo: {}};
@@ -1620,6 +1656,20 @@ def create_mock_game() -> FastAPI:
             g["ruins"] = [{"address": r["address"], "expire": time.time() + r["expire_in"], "maximum": r.get("maximum", 4)} for r in body["ruins"]]
         return {"ok": True}
 
+    @app.post("/api/_foundry")
+    async def set_foundry(request: Request):
+        """Crochet de test : attaques groupées affichées {target, address, in_s, resolving}, débris présents `debris_delay_s` secondes après
+        l'engagement de la première, décalage d'horloge `skew` (s) de l'heure ISO, recycleurs par planète. `ops: []` retire la carte."""
+        body, g = await request.json(), app.state.game
+        if "ops" in body:  # sans `ops`, seuls les recycleurs changent : les attaques affichées restent
+            now = time.time()
+            ops = [{"target": o["target"], "address": o["address"], "engagement_at": now + o["in_s"], "resolving": o.get("resolving", False)} for o in body["ops"]]
+            first = ops[0]["engagement_at"] if ops else now
+            g["foundry"] = {"ops": ops, "debris_at": first + body.get("debris_delay_s", 0), "skew": body.get("skew", 0)} if ops else None
+        if "recyclers" in body:
+            g["recyclers"] = body["recyclers"]
+        return {"ok": True}
+
     @app.post("/api/recycle")
     async def recycle(request: Request):
         """Lancement d'une flotte de recyclage : le stock de la planète baisse, l'envoi est noté dans les actions."""
@@ -1628,7 +1678,8 @@ def create_mock_game() -> FastAPI:
         if stock.get(body["unit"], 0) < body["count"]:
             return {"refused": "Stock insuffisant."}
         stock[body["unit"]] -= body["count"]
-        g["actions"].append({"kind": "recycle", "planet": body["planet"], "address": body["address"], "unit": body["unit"], "count": body["count"]})
+        g["actions"].append({"kind": "recycle", "planet": body["planet"], "address": body["address"], "unit": body["unit"], "count": body["count"],
+                             "at": time.time()})
         return {"ok": True}
 
     @app.post("/api/wave_popup_close")

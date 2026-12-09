@@ -91,6 +91,10 @@ async def _run_fleets(bot) -> str:
     return await bot.fleet.run_pass()
 
 
+async def _run_foundry(bot) -> str:
+    return await bot.foundry.run_pass()
+
+
 async def _run_attack_alerts(bot) -> str:
     return await bot.attack_alert.run_pass()
 
@@ -132,6 +136,8 @@ FEATURES: tuple[Feature, ...] = (
             self_timed=True, next_due=lambda bot: bot.fleet.next_due()),
     Feature("ruins", "Recyclage des ruines (événement)", "Pendant l'événement « Ruée de Ruines » : dès que le pop-up « Nouvelle vague détectée » apparaît (ou que vous signalez la vague à la main ou par Discord), cherche les ruines sur la carte et envoie des recycleurs (Recycleur I ou II, nombre au choix ou « Max ») depuis la planète la plus proche de chaque ruine, si la flotte arrive avant l'expiration. Passe devant les autres fonctionnalités.", _run_ruins,
             self_timed=True, next_due=lambda bot: bot.ruiner.next_due(), recheck_minutes=lambda bot: 0, urgent=True),
+    Feature("foundry", "Fonderie (événement)", "Envoie vos recycleurs sur la Fonderie quelques secondes après l'impact d'une attaque groupée (onglet Fonderie, semi-manuel) : vous faites reconnaître l'attaque, scanner vos recycleurs, choisir ceux qui partent, puis le bot clique « Lancer » à l'heure voulue (impact + délai réglé). Passe devant les autres fonctionnalités.", _run_foundry,
+            self_timed=True, next_due=lambda bot: bot.foundry.next_due(), recheck_minutes=lambda bot: 0, urgent=True),
     Feature("test", "Test (ne fait rien)", "Écrit une ligne dans le journal à chaque passage. À retirer quand les vraies fonctionnalités arrivent.", _run_test),
 )
 

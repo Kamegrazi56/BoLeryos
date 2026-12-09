@@ -46,11 +46,11 @@ def test_api_accepts_and_returns_the_order(game_client):
     assert game_client.put("/api/preferences", json={"menu_order": ["x y"]}).status_code == 422
 
 
-def test_ruins_have_their_own_event_section():
+def test_ruins_and_foundry_have_their_own_event_section():
     html = (STATIC / "reglages.html").read_text(encoding="utf8")
     menu = html[html.index('class="tabs side-nav"'):html.index('id="save-msg"')]
     titles = [t for t in ("Bot", "Économie", "Opérations", "Événement", "Alliance") if f">{t}</p>" in menu]
     assert titles == ["Bot", "Économie", "Opérations", "Événement", "Alliance"]
     event = menu[menu.index(">Événement</p>"):menu.index(">Alliance</p>")]
-    assert 'id="tab-ruins"' in event and event.count('role="tab"') == 1
+    assert 'id="tab-ruins"' in event and 'id="tab-foundry"' in event and event.count('role="tab"') == 2
     assert 'id="tab-ruins"' not in menu[:menu.index(">Événement</p>")]

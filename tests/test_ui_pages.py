@@ -105,7 +105,7 @@ def test_the_removed_features_have_no_settings_and_no_routes(ui):
     page, _, _ = ui
     page.goto(page.base + "/reglages")
     tabs = [t.strip().lower() for t in page.locator("[role=tab]").all_inner_texts()]
-    assert tabs == ["compte et univers", "fonctionnalités", "planning", "discord", "constructions", "recherches", "population", "assemblages", "composants", "places de mission", "exploration", "fouilles", "piratage", "forages", "piliers", "flottes", "espionnage", "errants", "ruines", "jetons d'alliance"]
+    assert tabs == ["compte et univers", "fonctionnalités", "planning", "discord", "constructions", "recherches", "population", "assemblages", "composants", "places de mission", "exploration", "fouilles", "piratage", "forages", "piliers", "flottes", "espionnage", "errants", "ruines", "fonderie", "jetons d'alliance"]
     for tab in tabs:  # aucune section supprimée ne réapparaît, quel que soit l'onglet
         page.click(f'[role=tab]:has-text("{tab}")', strict=False)
         # titres seulement : « Expéditions simultanées » (Exploration) est un réglage, pas l'ancienne section Expéditions
@@ -600,12 +600,12 @@ def test_slots_panel_saves_the_places_kept_free_and_the_priority(ui):
     assert errors == []
 
 
-def test_settings_page_has_twenty_tabs_and_only_one_panel_shows_at_a_time(ui):
+def test_settings_page_has_twenty_one_tabs_and_only_one_panel_shows_at_a_time(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages")
-    # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines), Alliance
-    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "spying", "errants", "ruins", "alliance"]
-    assert page.locator("[role=tab]").count() == 20
+    # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines, Fonderie), Alliance
+    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "spying", "errants", "ruins", "foundry", "alliance"]
+    assert page.locator("[role=tab]").count() == 21
     for tab in ids:
         page.click(f"#tab-{tab}")
         assert page.get_attribute(f"#tab-{tab}", "aria-selected") == "true"
@@ -878,6 +878,44 @@ def test_ruins_panel_saves_the_choices_and_the_manual_wave_button_follows_the_sw
     page.fill("#ruin-count", "0")
     page.click("#ruin-save")
     page.wait_for_function("document.querySelector('#ruin-msg').className.includes('error')", timeout=5000)  # refusé par le bot
+    assert errors == []
+
+
+def test_foundry_panel_recognises_scans_chooses_and_programs_the_send(ui, game):
+    page, errors, app = ui
+    bot = app.state.bot
+    assert len(page.request.post(page.base + "/api/planets/scan").json()["planets"]) == 3
+    game.set_foundry(ops=[{"target": "Fonderie de FROZEN", "address": "B18 55 83", "in_s": 3000}],
+                     recyclers={"6-79-Egide": {"Recycleur I": 6, "Recycleur II": 3}, "8-50-Concorde": {"Recycleur I": 4}, "9-169-Strate": {}})
+    page.goto(page.base + "/reglages#foundry")
+    page.wait_for_selector("#fdry-delay")
+    page.fill("#fdry-delay", "45")
+    page.click("#fdry-save")
+    page.wait_for_function("document.querySelector('#fdry-msg').textContent === 'Enregistré.'", timeout=5000)
+    assert bot.foundry_store.get() == {"delay_s": 45}
+    assert page.locator("#fdry-arm").is_disabled()  # rien n'est reconnu : pas de programmation possible
+    page.click("#fdry-recognize")
+    page.wait_for_function("document.querySelector('#fdry-operation').textContent.includes('B18 55 83')", timeout=15000)
+    assert "Fonderie de FROZEN" in page.text_content("#fdry-operation") and "envoi prévu à" in page.text_content("#fdry-operation")
+    page.click("#fdry-scan")
+    page.wait_for_selector("#fdry-rows tr", timeout=30000)
+    assert page.locator("#fdry-rows tr").count() == 2 and page.locator("#fdry-table").is_visible()  # Strate n'a pas de recycleur : absente
+    row = page.locator("#fdry-rows tr", has_text="6-79-Egide")
+    row.locator("input").first.fill("2")
+    row.locator("input").first.dispatch_event("change")
+    page.wait_for_function("document.querySelector('#fdry-rows input[data-planet=\"6-79-Egide\"]').value === '2'", timeout=5000)
+    assert bot.foundry_store.state()["selection"] == {"6-79-Egide": {"Recycleur I": 2}}
+    row.locator("button", has_text="Tout").nth(1).click()  # « Tout » du Recycleur II : tout le stock (3)
+    page.wait_for_function("document.querySelector('#fdry-msg') !== null", timeout=5000)
+    page.wait_for_function("document.querySelector('#fdry-rows input[data-planet=\"6-79-Egide\"][data-unit=\"Recycleur II\"]').value === '3'", timeout=5000)
+    page.click("#fdry-arm")  # fonctionnalité éteinte : refusé
+    page.wait_for_function("document.querySelector('#fdry-msg').textContent.includes('désactivée')", timeout=5000)
+    bot.scheduler.update("foundry", {"enabled": True})
+    page.click("#fdry-arm")
+    page.wait_for_function("document.querySelector('#fdry-status').textContent.includes('Envoi programmé à')", timeout=5000)
+    assert bot.foundry_store.state()["armed"]["planets"][0]["counts"] == {"Recycleur I": 2, "Recycleur II": 3}
+    page.click("#fdry-disarm")
+    page.wait_for_function("document.querySelector('#fdry-status').textContent.includes('Rien de programmé')", timeout=5000)
     assert errors == []
 
 

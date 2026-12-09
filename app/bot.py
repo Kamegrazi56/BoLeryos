@@ -67,6 +67,8 @@ from .ruins import RuinStore
 from .attack_alert import AttackAlertPass
 from .fleet_pass import FleetPass
 from .fleets import FleetStore
+from .foundry import FoundryStore
+from .foundry_pass import FoundryPass
 from .pillar_pass import PillarPass
 from .pillars import PillarStore
 from .slots import SlotSettings
@@ -215,6 +217,8 @@ class BotSession:
         self.hacker = HackingPass(self, self.hackings)  # Naël Soryn pirate en boucle l'Errant le plus proche
         self.ruins = RuinStore(settings.data_dir)  # recyclage des ruines (événement) : réglages, vague en cours, règles lues
         self.ruiner = RuinPass(self, self.ruins)  # recycleurs envoyés sur les ruines dès qu'une vague apparaît
+        self.foundry_store = FoundryStore(settings.data_dir)  # Fonderie : réglage, attaque reconnue, recycleurs choisis, envoi programmé
+        self.foundry = FoundryPass(self, self.foundry_store)  # recycleurs envoyés sur la Fonderie X secondes après l'impact
         self.minings = MiningStore(settings.data_dir)  # forages : planètes, ressources, Mineurs, places, délai, suivi
         self.miner = MiningPass(self, self.minings)  # forages de planètes minières
         self.alliance = AllianceSettings(settings.data_dir)  # jetons d'alliance à donner à chaque passage (tous, 1 ou 2)

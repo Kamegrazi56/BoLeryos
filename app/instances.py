@@ -30,7 +30,7 @@ ACCOUNT_FILES = ("account.json", "account.key", "browser-state.json")
 # liste (reste d'une ancienne version) n'est jamais déplacé ni supprimé.
 INSTANCE_FILES = (
     "alliance.json", "component_counts.json", "components.json", "constructions.json", "excavations.json",
-    "explorations.json", "feature_hours.json", "features.json", "hackings.json", "inventory.json", "minings.json",
+    "explorations.json", "feature_hours.json", "features.json", "foundry.json", "hackings.json", "inventory.json", "minings.json",
     "missions.json", "pillars.json", "planning.json", "populations.json", "preferences.json", "researches.json",
     "ruins.json", "scans.json", "ships.json", "slots.json", "spying.json", "transport.json",
 )
