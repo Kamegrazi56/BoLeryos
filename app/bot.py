@@ -67,6 +67,8 @@ from .ruins import RuinStore
 from .attack_alert import AttackAlertPass
 from .fleet_pass import FleetPass
 from .fleets import FleetStore
+from .combat_recycle import CombatRecycleStore
+from .combat_recycle_pass import CombatRecyclePass
 from .foundry import FoundryStore
 from .foundry_pass import FoundryPass
 from .pillar_pass import PillarPass
@@ -217,6 +219,8 @@ class BotSession:
         self.ruiner = RuinPass(self, self.ruins)  # recycleurs envoyés sur les ruines dès qu'une vague apparaît
         self.foundry_store = FoundryStore(settings.data_dir)  # Fonderie : réglage, attaque reconnue, recycleurs choisis, envoi programmé
         self.foundry = FoundryPass(self, self.foundry_store)  # recycleurs envoyés sur la Fonderie X secondes après l'impact
+        self.combat_recycle_store = CombatRecycleStore(settings.data_dir)  # recyclage de combat : réglages et suivi des attaques repérées
+        self.combat_recycle = CombatRecyclePass(self, self.combat_recycle_store)  # recycleurs envoyés X secondes après un combat (le vôtre ou subi)
         self.minings = MiningStore(settings.data_dir)  # forages : planètes, ressources, Mineurs, places, délai, suivi
         self.miner = MiningPass(self, self.minings)  # forages de planètes minières
         self.alliance = AllianceSettings(settings.data_dir)  # jetons d'alliance à donner à chaque passage (tous, 1 ou 2)

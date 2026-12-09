@@ -600,12 +600,12 @@ def test_slots_panel_saves_the_places_kept_free_and_the_priority(ui):
     assert errors == []
 
 
-def test_settings_page_has_twenty_tabs_and_only_one_panel_shows_at_a_time(ui):
+def test_settings_page_has_twenty_one_tabs_and_only_one_panel_shows_at_a_time(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages")
     # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines, Fonderie), Alliance
-    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "ruins", "foundry", "alliance"]
-    assert page.locator("[role=tab]").count() == 20
+    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "combat", "ruins", "foundry", "alliance"]
+    assert page.locator("[role=tab]").count() == 21
     for tab in ids:
         page.click(f"#tab-{tab}")
         assert page.get_attribute(f"#tab-{tab}", "aria-selected") == "true"
@@ -1233,3 +1233,34 @@ def test_discord_panel_saves_without_ever_showing_the_token(ui):
     page.click("#dc-forget")
     page.wait_for_function("document.querySelector('#dc-forget').disabled", timeout=5000)
     assert not errors
+
+
+def test_combat_recycle_panel_saves_the_settings_reads_the_sensors_and_cancels(ui, game):
+    page, errors, app = ui
+    bot = app.state.bot
+    assert len(page.request.post(page.base + "/api/planets/scan").json()["planets"]) == 3
+    game.set_movements([{"type": "Attaque", "arrival": "12:00:00", "countdown": "00:10:00", "end": time.time() + 3000, "no_recall": True,
+                         "origin": {"planet": "6-79-Egide", "coords": "M69 38 06", "player": "KameGrazi"},
+                         "destination": {"planet": "Cible", "coords": "K10 20 30", "player": "Autre"}}])
+    page.goto(page.base + "/reglages#combat")
+    page.wait_for_selector("#cmb-delay")
+    assert page.input_value("#cmb-delay") == "30" and page.is_checked("#cmb-solo") and page.is_checked("#cmb-defense")
+    page.fill("#cmb-delay", "45")
+    page.uncheck("#cmb-defense")
+    page.click("#cmb-save")
+    page.wait_for_function("document.querySelector('#cmb-msg').textContent === 'Enregistré.'", timeout=5000)
+    assert bot.combat_recycle_store.get() == {"delay_s": 45, "solo": True, "defense": False, "scan_minutes": 3}
+    page.fill("#cmb-delay", "9999")
+    page.click("#cmb-save")  # refusé par le bot
+    page.wait_for_function("document.querySelector('#cmb-msg').className.includes('error')", timeout=5000)
+    assert page.locator("#cmb-cancel").is_disabled() and not page.locator("#cmb-table").is_visible()
+    page.fill("#cmb-delay", "45")
+    page.click("#cmb-save")
+    page.click("#cmb-scan-now")
+    page.wait_for_selector("#cmb-rows tr", timeout=30000)
+    row = page.locator("#cmb-rows tr").first
+    assert "Mon attaque" in row.inner_text() and "6-79-Egide" in row.inner_text() and "K10 20 30" in row.inner_text() and "en attente" in row.inner_text()
+    assert "1 recyclage(s) en attente" in page.text_content("#cmb-status") and "désactivée" in page.text_content("#cmb-status")
+    page.click("#cmb-cancel")
+    page.wait_for_function("document.querySelector('#cmb-rows tr').innerText.includes('annulé par vous')", timeout=5000)
+    assert errors == []

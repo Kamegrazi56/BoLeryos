@@ -49,6 +49,7 @@
         <button role="tab" id="tab-pillars" data-tab="pillars" aria-controls="panel-pillars">Piliers<span class="dot" data-dot="pillars" aria-hidden="true"></span></button>
         <button role="tab" id="tab-fleets" data-tab="fleets" aria-controls="panel-fleets">Flottes<span class="dot" data-dot="fleets" aria-hidden="true"></span></button>
         <button role="tab" id="tab-errants" data-tab="errants" aria-controls="panel-errants">Errants</button>
+        <button role="tab" id="tab-combat" data-tab="combat" aria-controls="panel-combat">Recyclage de combat<span class="dot" data-dot="combat_recycle" aria-hidden="true"></span></button>
         <p class="side-group" aria-hidden="true">Événement</p>
         <button role="tab" id="tab-ruins" data-tab="ruins" aria-controls="panel-ruins">Ruines<span class="dot" data-dot="ruins" aria-hidden="true"></span></button>
         <button role="tab" id="tab-foundry" data-tab="foundry" aria-controls="panel-foundry">Fonderie<span class="dot" data-dot="foundry" aria-hidden="true"></span></button>
@@ -441,6 +442,37 @@
       <ul id="fdry-result" class="tracked"></ul>
     </section>
 
+    <section class="tabpanel card" id="panel-combat" role="tabpanel" aria-labelledby="tab-combat" hidden>
+      <header class="panel-head">
+        <div><p class="eyebrow">Opérations · automatique</p><h2 id="cmb-title">Recyclage de combat</h2><p class="lede">Envoyer les recycleurs sur les débris quelques secondes après un combat : le vôtre ou celui qu'on vous livre.</p></div>
+        <div class="fhead-slot" data-feature-head="combat_recycle"></div>
+      </header>
+      <details class="help-box">
+        <summary>Comment ça marche ?</summary>
+        <p>Le bot lit régulièrement les <strong>Capteurs interstellaires</strong> (rien n'est cliqué dans le jeu). Une attaque qui <strong>part d'une de vos planètes</strong> est « votre attaque » ; une attaque qui <strong>arrive sur une de vos planètes</strong> est « une attaque contre vous ». L'<strong>heure du combat</strong> est l'heure d'arrivée affichée. Les pertes forment un champ de débris à l'adresse du combat (la cible pour votre attaque, votre planète pour une défense). <strong>X secondes après le combat</strong>, le bot ouvre Opérations › Flotte › Recyclage sur la planète concernée (celle d'où part votre attaque, ou celle qui est attaquée), tape l'adresse, met <strong>tous ses recycleurs</strong> et clique « Lancer ». Si le jeu n'accepte pas encore le champ de débris, il réessaie pendant 2 minutes. Il ne rappelle ni n'annule jamais une flotte, et ne touche pas aux attaques groupées (onglet Fonderie). Le bot doit être sur ON, la fonctionnalité activée et les planètes scannées. <strong>Non validé sur le vrai jeu</strong> : le texte exact d'une carte d'attaque dans les Capteurs et la présence des débris juste après le combat.</p>
+      </details>
+      <div class="row">
+        <label>Recycler X secondes après le combat <input id="cmb-delay" type="number" min="0" max="3600" step="1" aria-label="Délai entre le combat et l'envoi des recycleurs (secondes)"> secondes</label>
+        <label>Lire les Capteurs toutes les <input id="cmb-scan" type="number" min="1" max="60" step="1" aria-label="Minutes entre deux lectures des Capteurs"> minutes</label>
+      </div>
+      <fieldset class="row chip-set"><legend>Combats surveillés</legend>
+        <label><input id="cmb-solo" type="checkbox" aria-label="Recycler après mes attaques"> Mes attaques</label>
+        <label><input id="cmb-defense" type="checkbox" aria-label="Recycler après les attaques contre moi"> Les attaques contre moi (défense)</label>
+      </fieldset>
+      <div class="row actions">
+        <button id="cmb-save" type="button">Enregistrer</button>
+        <button id="cmb-scan-now" type="button" class="secondary">Lire les Capteurs maintenant</button>
+        <button id="cmb-cancel" type="button" class="secondary">Annuler les recyclages en attente</button>
+        <p id="cmb-msg" class="msg" role="status" aria-live="polite"></p>
+      </div>
+      <h3>Combats suivis</h3>
+      <p id="cmb-status" class="status-line" role="status" aria-live="polite">Aucune lecture pour l'instant.</p>
+      <div class="inv-wrap"><table id="cmb-table" class="inv errants" aria-label="Combats suivis et recyclages" hidden>
+        <thead><tr><th scope="col">Cas</th><th scope="col">Planète d'envoi</th><th scope="col">Débris</th><th scope="col">Combat</th><th scope="col">Départ</th><th scope="col">État</th></tr></thead>
+        <tbody id="cmb-rows"></tbody>
+      </table></div>
+    </section>
+
     <section class="tabpanel card" id="panel-minings" role="tabpanel" aria-labelledby="tab-minings" hidden>
       <header class="panel-head">
         <div><p class="eyebrow">Opérations</p><h2 id="mine-title">Forages</h2><p class="lede">Envoyer des forages vers les planètes minières de la ressource voulue.</p></div>
@@ -687,6 +719,7 @@
   <script src="/static/hacking.js"></script>
   <script src="/static/ruins.js"></script>
   <script src="/static/foundry.js"></script>
+  <script src="/static/combat-recycle.js"></script>
   <script src="/static/errants.js"></script>
   <script src="/static/errant-probe.js"></script>
   <script src="/static/week-grid.js"></script>

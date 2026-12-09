@@ -95,6 +95,10 @@ async def _run_foundry(bot) -> str:
     return await bot.foundry.run_pass()
 
 
+async def _run_combat_recycle(bot) -> str:
+    return await bot.combat_recycle.run_pass()
+
+
 async def _run_attack_alerts(bot) -> str:
     return await bot.attack_alert.run_pass()
 
@@ -138,6 +142,8 @@ FEATURES: tuple[Feature, ...] = (
             self_timed=True, next_due=lambda bot: bot.ruiner.next_due(), recheck_minutes=lambda bot: 0, urgent=True),
     Feature("foundry", "Fonderie (événement)", "Envoie vos recycleurs sur la Fonderie quelques secondes après l'impact d'une attaque groupée (onglet Fonderie, semi-manuel) : vous faites reconnaître l'attaque, scanner vos recycleurs, choisir ceux qui partent, puis le bot clique « Lancer » à l'heure voulue (impact + délai réglé). Passe devant les autres fonctionnalités.", _run_foundry,
             self_timed=True, next_due=lambda bot: bot.foundry.next_due(), recheck_minutes=lambda bot: 0, urgent=True),
+    Feature("combat_recycle", "Recyclage après combat", "Lit les Capteurs interstellaires, repère vos attaques (et celles qui vous visent) et envoie tous les recycleurs de la planète concernée sur le champ de débris quelques secondes après l'heure du combat (délai réglé dans l'onglet Recyclage de combat). Passe devant les autres fonctionnalités.", _run_combat_recycle,
+            self_timed=True, next_due=lambda bot: bot.combat_recycle.next_due(), recheck_minutes=lambda bot: 0, urgent=True),
     Feature("test", "Test (ne fait rien)", "Écrit une ligne dans le journal à chaque passage. À retirer quand les vraies fonctionnalités arrivent.", _run_test),
 )
 

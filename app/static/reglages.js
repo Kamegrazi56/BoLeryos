@@ -103,7 +103,7 @@ setInterval(refreshScan, 5000);
 // ------------------------------------------------------------------------------------ onglets
 // Onglets connus (familles Bot, Économie, Opérations, Événement, Alliance). L'ordre affiché est celui du menu,
 // que l'utilisateur peut changer (menu-order.js) : la navigation aux flèches suit donc l'ordre à l'écran.
-const TABS = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "ruins", "foundry", "alliance"];
+const TABS = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "combat", "ruins", "foundry", "alliance"];
 const shownTabs = () => [...document.querySelectorAll(".side-nav [role=tab]")].map((b) => b.dataset.tab);
 function setTab(id) {
   if (!TABS.includes(id)) id = "account";
