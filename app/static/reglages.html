@@ -48,7 +48,6 @@
         <button role="tab" id="tab-minings" data-tab="minings" aria-controls="panel-minings">Forages<span class="dot" data-dot="minings" aria-hidden="true"></span></button>
         <button role="tab" id="tab-pillars" data-tab="pillars" aria-controls="panel-pillars">Piliers<span class="dot" data-dot="pillars" aria-hidden="true"></span></button>
         <button role="tab" id="tab-fleets" data-tab="fleets" aria-controls="panel-fleets">Flottes<span class="dot" data-dot="fleets" aria-hidden="true"></span></button>
-        <button role="tab" id="tab-spying" data-tab="spying" aria-controls="panel-spying">Espionnage</button>
         <button role="tab" id="tab-errants" data-tab="errants" aria-controls="panel-errants">Errants</button>
         <p class="side-group" aria-hidden="true">Événement</p>
         <button role="tab" id="tab-ruins" data-tab="ruins" aria-controls="panel-ruins">Ruines<span class="dot" data-dot="ruins" aria-hidden="true"></span></button>
@@ -523,33 +522,6 @@
       <ol id="flt-recalls" class="cons-queue"></ol>
     </section>
 
-    <section class="tabpanel card" id="panel-spying" role="tabpanel" aria-labelledby="tab-spying" hidden>
-      <header class="panel-head">
-        <div><p class="eyebrow">Opérations · manuel</p><h2 id="spy-title">Espionnage des Errants</h2><p class="lede">Envoyer un drone vers chaque Errant autour d'une planète, à la demande.</p></div>
-      </header>
-      <details class="help-box">
-        <summary>Comment ça marche ?</summary>
-        <p>Le bouton « Lancer l'espionnage » met le bot sur <strong>OFF</strong> (les autres automatismes restent arrêtés jusqu'à ce que vous les relanciez), centre la Galaxie sur la planète choisie au zoom ×17,5, puis envoie <strong>un drone</strong> (Piliers) vers chaque planète d'Errant [AI] de la fenêtre visible. Un rapport est <strong>gardé</strong> si au moins le nombre choisi de ressources atteint son minimum ; sinon il est <strong>supprimé</strong> dans le jeu. Les Errants aux piliers désactivés sont notés dans la liste « Piliers fermés », vidée à chaque lancement.</p>
-      </details>
-      <div class="row">
-        <label>Planète <select id="spy-planet" aria-label="Planète autour de laquelle espionner"></select></label>
-        <label>Ressources à atteindre <select id="spy-required" aria-label="Nombre de ressources à atteindre">
-          <option value="1">au moins 1</option><option value="2">au moins 2</option><option value="3">les 3</option>
-        </select></label>
-      </div>
-      <fieldset id="spy-factions" class="row spy-factions"><legend>Factions à espionner</legend></fieldset>
-      <div id="spy-minimums" class="row"></div>
-      <div class="row actions"><button id="spy-save" type="button" class="secondary">Enregistrer</button><p id="spy-msg" class="msg" role="status" aria-live="polite"></p></div>
-      <div class="launch-box">
-        <div class="row">
-          <button id="spy-start" type="button">Lancer l'espionnage</button>
-          <button id="spy-stop" type="button" class="danger" hidden>Arrêter</button>
-        </div>
-        <p id="spy-status" class="status-line" role="status" aria-live="polite">Aucun espionnage lancé.</p>
-        <details><summary id="spy-closed-title">Piliers fermés (0)</summary><ul id="spy-closed" class="hint"></ul></details>
-      </div>
-    </section>
-
     <section class="tabpanel card" id="panel-errants" role="tabpanel" aria-labelledby="tab-errants" hidden>
       <header class="panel-head">
         <div><p class="eyebrow">Carte · manuel ou une fois par jour</p><h2 id="err-title">Scan des Errants</h2><p class="lede">Classement des Errants de la carte par points, avec la faction et toutes leurs positions.</p></div>
@@ -636,7 +608,7 @@
       </header>
       <details class="help-box">
         <summary>Comment ça marche ?</summary>
-        <p>Le bouton ON/OFF reste le maître. Quand le bot est sur <strong>ON</strong> et que le planning est utilisé, il n'agit que <strong>pendant les plages ci-dessous</strong> (heure française) ; en dehors, il <strong>ferme la page du jeu</strong>, comme vous fermez l'onglet (sans « Déconnexion » : la session est gardée), et ne fait rien ; au début de la plage suivante, il rouvre le jeu et retrouve la partie (il ne se reconnecte avec vos identifiants que si le jeu a expiré la session). Un passage en cours se termine avant la fermeture. Une plage peut passer minuit (ex. 22:00 → 02:00). Un jour sans plage est inactif. Chaque début et chaque fin de plage est décalé au hasard de X à Y minutes, avant ou après l'heure indiquée. L'espionnage manuel n'est pas concerné.</p>
+        <p>Le bouton ON/OFF reste le maître. Quand le bot est sur <strong>ON</strong> et que le planning est utilisé, il n'agit que <strong>pendant les plages ci-dessous</strong> (heure française) ; en dehors, il <strong>ferme la page du jeu</strong>, comme vous fermez l'onglet (sans « Déconnexion » : la session est gardée), et ne fait rien ; au début de la plage suivante, il rouvre le jeu et retrouve la partie (il ne se reconnecte avec vos identifiants que si le jeu a expiré la session). Un passage en cours se termine avant la fermeture. Une plage peut passer minuit (ex. 22:00 → 02:00). Un jour sans plage est inactif. Chaque début et chaque fin de plage est décalé au hasard de X à Y minutes, avant ou après l'heure indiquée.</p>
         <p><strong>Saisie</strong> : cliquez-glissez sur la grille pour allumer ou éteindre des heures (au quart d'heure) ; en glissant vers le bas, plusieurs jours d'un coup. Ou tapez les plages à droite de chaque jour, par exemple <code>8-12, 18h30-23</code> ou <code>22-2</code> (passe minuit).</p>
       </details>
       <div class="row"><label class="switch"><input id="plan-enabled" type="checkbox" aria-label="Utiliser le planning"> Utiliser le planning</label></div>
@@ -710,7 +682,6 @@
   <script src="/static/hacking.js"></script>
   <script src="/static/ruins.js"></script>
   <script src="/static/foundry.js"></script>
-  <script src="/static/spying.js"></script>
   <script src="/static/errants.js"></script>
   <script src="/static/errant-probe.js"></script>
   <script src="/static/week-grid.js"></script>

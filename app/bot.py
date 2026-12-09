@@ -78,8 +78,6 @@ from .errant_scan import ErrantScan
 from .errant_probe import ProbeCampaign
 from .errants import ErrantStore
 from .probe_store import ProbeStore
-from .spy import SpyCampaign
-from .spying import SpySettings
 from .supervisor import ConnectionSupervisor
 
 TURNSTILE_SELECTOR = 'iframe[src*="challenges.cloudflare.com"]'
@@ -234,8 +232,6 @@ class BotSession:
         self.planning = PlanningStore(settings.data_dir)  # plages horaires actives par jour (heure française)
         self.on_alert = None  # async (texte) -> bool | None : envoie une alerte d'attaque (Discord) ; fourni par le gestionnaire d'instances
         self.feature_hours = FeatureHoursStore(settings.data_dir)  # horaires propres au Piratage et à l'Exploration
-        self.spying = SpySettings(settings.data_dir)  # espionnage des Errants : planète, minimums, nombre de ressources
-        self.spy = SpyCampaign(self, self.spying)  # campagne manuelle : un drone par Errant visible, rapports gardés ou supprimés
         self.errants = ErrantStore(settings.data_dir)  # scan des Errants : heure du jour, dernier relevé (classement, positions)
         self.errant_scan = ErrantScan(self, self.errants)  # lecture de la carte à la demande ou une fois par jour, jamais en boucle
         self.probes = ProbeStore(settings.data_dir)  # sondage des Errants classés : réglages, planètes déjà sondées, séances
@@ -293,8 +289,8 @@ class BotSession:
 
     def _planning_off(self) -> str | None:
         """Bot sur ON hors d'une plage du planning général (None : dans une plage, ou planning sans effet).
-        Sur OFF, en contrôle manuel ou pendant une campagne d'espionnage (manuelle), le planning ne s'applique pas."""
-        if not self.scheduler.on or self._manual or self.spy.running or self.errant_probe.running:
+        Sur OFF, en contrôle manuel ou pendant un sondage des Errants, le planning ne s'applique pas."""
+        if not self.scheduler.on or self._manual or self.errant_probe.running:
             return None
         return planning.pause_reason(self.planning.get())
 
@@ -1244,7 +1240,6 @@ class BotSession:
 
     async def _shutdown(self) -> None:
         await self.scheduler.shutdown()
-        await self.spy.shutdown()
         await self.errant_probe.shutdown()
         await self.errant_scan.shutdown()
         await self.supervisor.stop_keeper()

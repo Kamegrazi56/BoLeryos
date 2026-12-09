@@ -105,7 +105,7 @@ def test_the_removed_features_have_no_settings_and_no_routes(ui):
     page, _, _ = ui
     page.goto(page.base + "/reglages")
     tabs = [t.strip().lower() for t in page.locator("[role=tab]").all_inner_texts()]
-    assert tabs == ["compte et univers", "fonctionnalités", "planning", "discord", "constructions", "recherches", "population", "assemblages", "composants", "places de mission", "exploration", "fouilles", "piratage", "forages", "piliers", "flottes", "espionnage", "errants", "ruines", "fonderie", "jetons d'alliance"]
+    assert tabs == ["compte et univers", "fonctionnalités", "planning", "discord", "constructions", "recherches", "population", "assemblages", "composants", "places de mission", "exploration", "fouilles", "piratage", "forages", "piliers", "flottes", "errants", "ruines", "fonderie", "jetons d'alliance"]
     for tab in tabs:  # aucune section supprimée ne réapparaît, quel que soit l'onglet
         page.click(f'[role=tab]:has-text("{tab}")', strict=False)
         # titres seulement : « Expéditions simultanées » (Exploration) est un réglage, pas l'ancienne section Expéditions
@@ -600,12 +600,12 @@ def test_slots_panel_saves_the_places_kept_free_and_the_priority(ui):
     assert errors == []
 
 
-def test_settings_page_has_twenty_one_tabs_and_only_one_panel_shows_at_a_time(ui):
+def test_settings_page_has_twenty_tabs_and_only_one_panel_shows_at_a_time(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages")
     # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines, Fonderie), Alliance
-    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "spying", "errants", "ruins", "foundry", "alliance"]
-    assert page.locator("[role=tab]").count() == 21
+    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "ruins", "foundry", "alliance"]
+    assert page.locator("[role=tab]").count() == 20
     for tab in ids:
         page.click(f"#tab-{tab}")
         assert page.get_attribute(f"#tab-{tab}", "aria-selected") == "true"
@@ -1056,32 +1056,6 @@ def test_errants_probe_section_saves_the_settings_lists_the_retained_errants_and
     page.fill("#probe-count", "0")
     page.click("#probe-save")  # refusé par le bot, en français
     page.wait_for_function("document.getElementById('probe-msg').textContent.includes('Nombre de cibles')")
-    assert errors == []
-
-
-def test_spying_panel_saves_the_minimums_and_refuses_a_launch_without_planet(ui):
-    page, errors, app = ui
-    page.goto(page.base + "/reglages#spying")
-    page.wait_for_selector("#spy-minimums input[aria-label='Minimum Fer']")
-    page.fill("#spy-minimums input[aria-label='Minimum Fer']", "1000000")
-    page.fill("#spy-minimums input[aria-label='Minimum Éther']", "250000")
-    page.select_option("#spy-required", "2")
-    assert page.is_checked("#spy-factions input[aria-label='Espionner les Veyrs']")  # toutes cochées par défaut
-    page.uncheck("#spy-factions input[aria-label='Espionner les Veyrs']")
-    page.click("#spy-save")
-    page.wait_for_function("document.getElementById('spy-msg').textContent === 'Enregistré.'")
-    assert app.state.bot.spying.get() == {"planet": "", "minimums": {"Fer": 1000000, "Cristal": 0, "Éther": 250000}, "required": 2,
-                                          "factions": ["noctes", "haldens"]}
-    for label in ("Noctes", "Haldens"):
-        page.uncheck(f"#spy-factions input[aria-label='Espionner les {label}']")
-    page.click("#spy-save")  # aucune faction : refusé
-    page.wait_for_function("document.getElementById('spy-msg').textContent.includes('au moins une faction')")
-    assert app.state.bot.spying.get()["factions"] == ["noctes", "haldens"]
-    page.check("#spy-factions input[aria-label='Espionner les Noctes']")
-    page.click("#spy-start")  # aucune planète choisie : refusé avec un message en français
-    page.wait_for_function("document.getElementById('spy-msg').textContent.includes('planète')")
-    assert "error" in page.get_attribute("#spy-msg", "class")
-    assert page.text_content("#spy-status") == "Aucun espionnage lancé." and page.text_content("#spy-closed-title") == "Piliers fermés (0)"
     assert errors == []
 
 

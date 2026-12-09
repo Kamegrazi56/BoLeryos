@@ -48,6 +48,7 @@ from .pillars import when as pillar_when
 from .slots import LABELS as SLOT_LABELS
 from .slots import SlotError
 from .slots import need as slot_need
+from .spying import FACTIONS as SPY_FACTIONS
 from .alliance import AllianceError
 from .minings import MAX_MINERS as MINING_MAX_MINERS
 from .minings import RESOURCES as MINING_RESOURCES
@@ -63,9 +64,6 @@ from .pause import MAX_MINUTES, MIN_MINUTES, PauseError
 from .planning import PlanningError
 from .planning import describe as planning_describe
 from .planning import state as planning_state
-from .spying import FACTIONS as SPY_FACTIONS
-from .spying import RESOURCES as SPY_RESOURCES
-from .spying import SpyingError
 from .errants import ErrantError
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -265,13 +263,6 @@ class MiningRequest(BaseModel):
 
 class AllianceRequest(BaseModel):
     amount: str | int = "all"
-
-
-class SpyingRequest(BaseModel):
-    planet: str = Field(default="", max_length=200)
-    minimums: dict[str, int] = Field(default_factory=dict, max_length=3)
-    required: int = Field(default=1, ge=0, le=10)
-    factions: list[str] = Field(default_factory=lambda: list(SPY_FACTIONS), max_length=10)
 
 
 class ErrantsRequest(BaseModel):
@@ -1126,39 +1117,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except AllianceError as exc:
             raise HTTPException(422, detail=exc.errors) from exc
         return JSONResponse({"settings": saved, "persistent": bot.alliance.persistent}, headers=NO_STORE)
-
-    # --- Espionnage des Errants : réglages et campagne manuelle (le bot passe sur OFF) -----------
-    def _spying_payload() -> dict:
-        return {"settings": bot.spying.get(), "status": bot.spy.status(), "planets": _known_planets(),
-                "resources": list(SPY_RESOURCES), "factions": SPY_FACTIONS, "persistent": bot.spying.persistent, "bot_on": bot.scheduler.on}
-
-    @app.get("/api/spying")
-    async def api_spying():
-        return JSONResponse(_spying_payload(), headers=NO_STORE)
-
-    @app.put("/api/spying")
-    async def api_spying_put(body: SpyingRequest, request: Request):
-        _check_origin(request)
-        try:
-            bot.spying.replace(body.model_dump(), _known_planets())
-        except SpyingError as exc:
-            raise HTTPException(422, detail=exc.errors) from exc
-        return JSONResponse(_spying_payload(), headers=NO_STORE)
-
-    @app.post("/api/spying/start")
-    async def api_spying_start(request: Request):
-        """Lance la campagne d'espionnage ; les autres automatismes s'arrêtent (bot sur OFF) jusqu'à ce que l'utilisateur les relance."""
-        _check_origin(request)
-        refused = bot.spy.start()
-        if refused:
-            raise HTTPException(409, detail=refused)
-        return JSONResponse(_spying_payload(), headers=NO_STORE)
-
-    @app.post("/api/spying/stop")
-    async def api_spying_stop(request: Request):
-        _check_origin(request)
-        bot.spy.stop()
-        return JSONResponse(_spying_payload(), headers=NO_STORE)
 
     # --- Scan des Errants : classement par points et positions, à la demande ou une fois par jour -----------
     def _errants_payload() -> dict:
