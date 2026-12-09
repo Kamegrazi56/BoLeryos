@@ -203,6 +203,7 @@ class ErrantScan(Calibration):
             async with self.bot.work:  # jamais en même temps qu'un passage de fonctionnalité
                 await self.bot.claim_bonus()
                 self.bot.log(f"Scan des Errants lancé ({source}).", event=True)
+                self._forget_probes()
                 await self._scan(errants)
                 complete = True
                 self._status["message"] = "terminé"
@@ -217,6 +218,12 @@ class ErrantScan(Calibration):
             self.bot.log(f"Scan des Errants : erreur imprévue — {describe_error(exc)}.", "error", event=True)
         finally:
             self._finish(errants, source, complete)
+
+    def _forget_probes(self) -> None:
+        """Un nouveau scan refait le classement : la liste des Errants retenus et la mémoire des planètes déjà sondées repartent de zéro
+        (réglages et historique des séances gardés), pour que le sondage reprenne depuis le haut du nouveau classement (GRAZI-219)."""
+        count = self.bot.probes.clear_probed()
+        self.bot.log(f"Scan des Errants : mémoire du sondage effacée ({count} planète(s) oubliée(s)).", event=True)
 
     async def _wait_for_game(self) -> None:
         """Hors planning, la page du jeu est fermée : tant que le scan tourne, la supervision la rouvre (session gardée)."""

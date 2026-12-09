@@ -1264,3 +1264,24 @@ def test_combat_recycle_panel_saves_the_settings_reads_the_sensors_and_cancels(u
     page.click("#cmb-cancel")
     page.wait_for_function("document.querySelector('#cmb-rows tr').innerText.includes('annulé par vous')", timeout=5000)
     assert errors == []
+
+
+def test_errants_probe_reset_button_empties_the_list_after_a_confirmation(ui):
+    """GRAZI-219 : « Vider la liste et la mémoire » efface les Errants retenus ; refuser la confirmation ne change rien."""
+    page, errors, app = ui
+    bot = app.state.bot
+    bot.supervisor.scanned_planets = [{"name": "Colonie 1", "coords": "M69 40 10"}]
+    rich = {"name": "Kairo", "planet": "Kairo 7", "faction": "noctes", "points": 5}
+    bot.probes.record("M69 34 68", rich, "done", "sonde", {"Fer": 5_000_000, "Cristal": 12, "Éther": 3}, True, "06/12/2026 09:54")
+    bot.probes.replace_settings({"planet": "", "count": 50, "method": "pilier", "minimums": {"Fer": 1_000_000, "Cristal": 0, "Éther": 0}, "delay_hours": 24})
+    page.goto(page.base + "/reglages#errants")
+    page.wait_for_selector("#probe-body tr")
+    page.accept_dialogs = False
+    page.click("#probe-reset")
+    assert page.locator("#probe-body tr").count() == 1 and len(bot.probes.records()) == 1 and "Vider la liste" in page.dialogs[-1]
+    page.accept_dialogs = True
+    page.click("#probe-reset")
+    page.wait_for_function("document.querySelectorAll('#probe-body tr').length === 0")
+    assert bot.probes.records() == {} and bot.probes.settings()["count"] == 50
+    assert "oubliées" in page.text_content("#probe-msg")
+    assert errors == []

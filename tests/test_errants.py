@@ -234,6 +234,21 @@ def test_a_scan_lists_every_errant_ranked_by_points_with_all_its_positions(game_
     assert _checked(game_client) == wanted  # filtres du joueur remis
 
 
+def test_each_scan_launch_forgets_the_probed_planets_but_keeps_the_probe_settings(game_client, game):
+    """GRAZI-219 : un nouveau scan efface la liste des Errants retenus et la mémoire du sondage ; les réglages restent."""
+    game.set_errants(_map())
+    probes = _bot(game_client).probes
+    probes.replace_settings({"planet": "", "count": 7, "method": "sonde", "minimums": {"Fer": 1, "Cristal": 0, "Éther": 0}, "delay_hours": 12})
+    entry = {"name": "Errant-1", "planet": "Errant-1 1", "faction": "noctes", "points": 10}
+    probes.record("M69 01 10", entry, "done", "pilier", {"Fer": 5, "Cristal": 0, "Éther": 0}, True, "")
+    assert len(probes.retained()) == 1
+    _start(game_client)
+    _wait_end(game_client)
+    assert probes.records() == {} and probes.retained() == []
+    assert (probes.settings()["count"], probes.settings()["method"]) == (7, "sonde")
+    assert any("mémoire du sondage effacée (1 planète" in e["msg"] for e in _bot(game_client).logs(200))
+
+
 def test_an_expired_sector_view_is_reloaded_and_the_scan_goes_on(game_client, game, monkeypatch):
     _short_map(monkeypatch)
     game.set_errants(_map(), expire=True)

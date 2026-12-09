@@ -78,6 +78,15 @@ def install_probes(app: FastAPI, bot, check_origin: Callable[[Request], None], k
         bot.errant_probe.stop()
         return payload()
 
+    @app.post("/api/errants/probe/reset")
+    async def api_probe_reset(request: Request):
+        """Vide la liste des Errants retenus et la mémoire des planètes déjà sondées (réglages et séances gardés)."""
+        check_origin(request)
+        if bot.errant_probe.running:
+            raise HTTPException(409, detail="Un sondage est en cours : arrêtez-le avant de vider la liste.")
+        bot.probes.clear_probed()
+        return payload()
+
     @app.post("/api/errants/probe/attacked")
     async def api_probe_attacked(body: AttackedRequest, request: Request):
         check_origin(request)

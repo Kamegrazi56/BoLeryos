@@ -203,6 +203,14 @@ class ProbeStore:
         self._write()
         return True
 
+    def clear_probed(self) -> int:
+        """Oublie toutes les planètes déjà sondées (donc vide aussi la liste des Errants retenus, qui en est tirée) et renvoie leur nombre.
+        Les réglages et l'historique des séances sont gardés : seule la mémoire « déjà sondé » repart de zéro (GRAZI-219)."""
+        count = len(self._records)
+        self._records = {}
+        self._write()
+        return count
+
     def add_session(self, session: dict) -> None:
         self._sessions = (self._sessions + [copy.deepcopy(session)])[-MAX_SESSIONS:]
         self._write()

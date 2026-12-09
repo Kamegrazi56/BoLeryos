@@ -108,6 +108,7 @@
     $("probe-preview").textContent = previewLine();
     $("probe-start").disabled = data.status.running;
     $("probe-stop").hidden = !data.status.running;
+    $("probe-reset").disabled = data.status.running;
     renderTables();
   }
 
@@ -165,6 +166,18 @@
       data = body;
       render();
       say("Arrêt demandé : la planète en cours se termine.", "ok");
+    } catch { say("Le bot ne répond pas.", "error"); }
+  });
+
+  $("probe-reset").addEventListener("click", async () => {
+    if (!window.confirm("Vider la liste des Errants retenus et oublier les planètes déjà sondées ? Les réglages sont gardés.")) return;
+    try {
+      const { ok, body } = await send(api + "/reset", { method: "POST" });
+      if (!ok) { say(errorText(body), "error"); return; }
+      data = body;
+      shown = "";
+      render();
+      say("Liste vidée : les planètes déjà sondées sont oubliées.", "ok");
     } catch { say("Le bot ne répond pas.", "error"); }
   });
 

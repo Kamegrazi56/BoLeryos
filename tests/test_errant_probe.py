@@ -466,3 +466,43 @@ def test_sondes_go_in_lots_no_bigger_than_the_free_mission_places_and_the_stock(
     assert [a["planet"] for a in _of(game, "sonde")] == ["Errant-1 1", "Errant-2 1", "Errant-3 1"], status
     assert status["message"].startswith("terminé : plus de Sonde sur "), status
     assert asked == ["sonde", "sonde"]  # une lecture au départ, une après le premier lot
+
+
+# ------------------------------------------------------------------ remise à zéro (GRAZI-219)
+def test_clearing_forgets_the_probed_planets_and_the_retained_list_but_keeps_settings_and_sessions(tmp_path):
+    store = ProbeStore(str(tmp_path))
+    store.replace_settings(SETTINGS)
+    store.record("M69 01 10", _entry(1), "done", "pilier", {"Fer": 5_000_000, "Cristal": 1, "Éther": 1}, True, "")
+    store.record("M69 02 10", _entry(2), "closed", "pilier")
+    store.add_session({"started": "10:00"})
+    assert store.clear_probed() == 2
+    assert store.records() == {} and store.retained() == [] and store.clear_probed() == 0
+    again = ProbeStore(str(tmp_path))  # l'oubli survit à un redémarrage
+    assert again.records() == {} and again.settings() == SETTINGS and again.sessions() == [{"started": "10:00"}]
+    entries = [_entry(1), _entry(2)]
+    assert [e["name"] for e in pick_targets(entries, again.records(), "pilier", 24, NOW)] == ["Errant-1", "Errant-2"]  # de nouveau sondables
+
+
+def test_the_reset_button_empties_the_list_and_lets_the_same_errants_be_probed_again(game_client, game):
+    _prepare(game_client, game, [_row(1, spy={"Fer": 5_000_000, "Cristal": 1, "Éther": 1}), _row(2)])
+    _put(game_client)
+    _start(game_client)
+    body = _wait_end(game_client)
+    assert body["counts"]["probed"] == 2 and len(body["retained"]) == 1
+    reset = game_client.post("/api/errants/probe/reset")
+    assert reset.status_code == 200, reset.text
+    after = reset.json()
+    assert (after["counts"]["probed"], after["retained"], after["settings"]) == (0, [], body["settings"])
+    assert len(after["sessions"]) == 1  # l'historique des séances reste
+    _start(game_client)  # sans « reprendre aussi » : les mêmes Errants repartent puisque la mémoire est vide
+    _wait_end(game_client)
+    assert len(_of(game, "drone")) == 4
+
+
+def test_the_reset_button_is_refused_while_a_session_runs(game_client, game):
+    _prepare(game_client, game, [_row(n) for n in range(1, 4)])
+    _put(game_client)
+    _start(game_client)
+    refused = game_client.post("/api/errants/probe/reset")
+    assert refused.status_code == 409 and "en cours" in refused.json()["detail"]
+    _wait_end(game_client)
