@@ -1,4 +1,4 @@
-"""Routes de l'onglet « Fonderie » : réglage, reconnaissance de l'attaque groupée, scan des recycleurs, sélection, programmation.
+"""Routes de l'onglet « Fonderie » : réglages (délai, cible), reconnaissance de l'attaque groupée, scan des recycleurs, sélection, programmation.
 
 Elles parlent à `bot`, le mandataire de l'instance visée par la requête (voir `instance_routing.py`).
 """
@@ -18,6 +18,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 class FoundrySettingsRequest(BaseModel):
     delay_s: int = Field(ge=0, le=100_000)
+    target: str = Field(default="", max_length=20)  # coordonnées de la cible, saisies par le joueur (« B18 55 83 »)
 
 
 class FoundrySelectionRequest(BaseModel):
@@ -70,7 +71,7 @@ def install_foundry(app: FastAPI, bot, check_origin: Callable[[Request], None]) 
     @app.post("/api/foundry/arm")
     async def api_foundry_arm(request: Request):
         check_origin(request)
-        return JSONResponse(foundry_payload(bot, bot.foundry.arm()), headers=NO_STORE)
+        return JSONResponse(foundry_payload(bot, await bot.foundry.arm()), headers=NO_STORE)
 
     @app.delete("/api/foundry/arm")
     async def api_foundry_disarm(request: Request):

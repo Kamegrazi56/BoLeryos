@@ -517,12 +517,17 @@ function foundryCard() {
 }
 function recForm(p) {
   const f = ui.form, stock = state.recyclers[p.name] || {}, units = ['Recycleur I', 'Recycleur II'];
-  const valid = /^[A-Z]\\d{2} \\d{2} \\d{2}$/.test(f.target) && !!f.debris;
+  const shape = /^[A-Z]\\d{2} \\d{2} \\d{2}$/.test(f.target), valid = shape && !!f.debris, refused = shape && !f.debris;
+  const trip = ((state.foundry || {}).travel || {})[p.name];
   const total = units.reduce((s, u) => s + (+f.units[u] || 0), 0);
   const ok = valid && total > 0 && units.every((u) => (+f.units[u] || 0) <= (stock[u] || 0)) && missionsCount() < state.missions_max;
   const rows = units.map((u) => `<div class="operations-unit-row"><span>${u}</span><span>Stock : ${int(stock[u] || 0)}</span><input type="text" placeholder="0" class="unit" data-u="${u}" aria-label="Quantité ${u}" value="${f.units[u] || ''}"></div>`).join('');
   return `<div class="cible"><h3>Coordonnées</h3><button type="button">Planète</button><button type="button">Débris</button><label>Cible</label><input type="text" id="target" placeholder="G46 50 50" value="${f.target}"></div>`
-    + `<div><h3>2. Composition de la flotte</h3>${rows}</div><div><h3>3. Logistique et chargement</h3><button type="button" id="raid-launch-btn" ${ok ? '' : 'disabled'}>${ok ? 'LANCER LA FLOTTE' : 'LANCEMENT BLOQUÉ'}</button></div>`;
+    + `<div><h3>2. Composition de la flotte</h3>${rows}</div>`
+    + `<div><h3>3. Logistique et chargement</h3><span>Temps de trajet</span><span>${ok && trip != null ? durationText(trip) : '—'}</span>`
+    + `<span>Heure d’arrivée</span><span>${ok && trip != null ? new Date(Date.now() + trip * 1000).toLocaleTimeString('fr-FR') : '—'}</span>`
+    + (refused ? '<p>Impossible de vérifier la destination. Réessayez.</p>' : '')
+    + `<button type="button" id="raid-launch-btn" ${ok ? '' : 'disabled'}>${ok ? 'LANCER LA FLOTTE' : 'LANCEMENT BLOQUÉ'}</button></div>`;
 }
 // Alliance : onglets (Vue, Territoires, Techs) ; Techs = jetons + technologies (vrai jeu, 08/11).
 function allianceMain() {
@@ -1668,6 +1673,8 @@ def create_mock_game() -> FastAPI:
             g["foundry"] = {"ops": ops, "debris_at": first + body.get("debris_delay_s", 0), "skew": body.get("skew", 0)} if ops else None
         if "recyclers" in body:
             g["recyclers"] = body["recyclers"]
+        if "travel" in body and g["foundry"]:  # trajet (secondes) de chaque planète vers la cible, une fois les débris là
+            g["foundry"]["travel"] = body["travel"]
         return {"ok": True}
 
     @app.post("/api/recycle")
@@ -1679,7 +1686,7 @@ def create_mock_game() -> FastAPI:
             return {"refused": "Stock insuffisant."}
         stock[body["unit"]] -= body["count"]
         g["actions"].append({"kind": "recycle", "planet": body["planet"], "address": body["address"], "unit": body["unit"], "count": body["count"],
-                             "at": time.time()})
+                             "at": time.time(), "travel_s": ((g.get("foundry") or {}).get("travel") or {}).get(body["planet"])})
         return {"ok": True}
 
     @app.post("/api/wave_popup_close")

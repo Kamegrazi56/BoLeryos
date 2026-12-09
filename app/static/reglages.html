@@ -403,15 +403,16 @@
 
     <section class="tabpanel card" id="panel-foundry" role="tabpanel" aria-labelledby="tab-foundry" hidden>
       <header class="panel-head">
-        <div><p class="eyebrow">Événement · semi-manuel</p><h2 id="fdry-title">Fonderie</h2><p class="lede">Envoyer des recycleurs sur la Fonderie quelques secondes après l'impact d'une attaque groupée.</p></div>
+        <div><p class="eyebrow">Événement · semi-manuel</p><h2 id="fdry-title">Fonderie</h2><p class="lede">Faire arriver des recycleurs sur la cible quelques secondes après l'impact d'une attaque groupée.</p></div>
         <div class="fhead-slot" data-feature-head="foundry"></div>
       </header>
       <details class="help-box">
         <summary>Comment ça marche ?</summary>
-        <p>Trois gestes, dans l'ordre : <strong>1.</strong> « Reconnaître l'attaque groupée » : le bot lit la page Opérations (rien n'est cliqué) et retient la prochaine attaque groupée sur une Fonderie, avec son <strong>heure d'impact</strong>. <strong>2.</strong> « Scanner les recycleurs » : le bot passe sur chaque planète et lit son stock de Recycleur I et II ; seules les planètes qui en ont s'affichent, et vous choisissez combien en envoyer. <strong>3.</strong> « Programmer l'envoi » : à l'heure <strong>impact + délai réglé</strong>, le bot clique sur « Lancer » (recyclage, cible = adresse de la Fonderie). Il se prépare environ 3 minutes avant, passe devant les autres fonctionnalités, et les planètes suivantes partent juste après la première, dans l'ordre de la liste. Le bot doit être sur ON et la fonctionnalité activée. Un envoi n'est jamais refait ; s'il est bloqué (pas de débris, plus de place de mission…), la raison est écrite au journal.</p>
+        <p>Vous saisissez les <strong>coordonnées de la cible</strong> (la Fonderie change de place à chaque événement) et le <strong>délai X</strong>. Puis trois gestes : <strong>1.</strong> « Reconnaître l'attaque groupée » : le bot lit la page Opérations (rien n'est cliqué) et retient l'<strong>heure d'impact</strong> de la prochaine attaque sur une Fonderie. <strong>2.</strong> « Scanner les recycleurs » : le bot passe sur chaque planète et lit son stock de Recycleur I et II ; seules les planètes qui en ont s'affichent, vous choisissez combien en envoyer. <strong>3.</strong> « Programmer l'envoi » : le bot lit le <strong>temps de trajet</strong> de chaque planète et affiche son <strong>heure de départ</strong> = (impact + X) − trajet, donc les flottes <strong>arrivent</strong> X secondes après l'impact. Avant l'impact, le jeu refuse parfois la cible (pas encore de débris) : le trajet est alors mesuré juste après l'impact et le départ est immédiat (arrivée un peu plus tardive, écrite au journal). Le bot se prépare environ 3 minutes avant le premier départ, passe devant les autres fonctionnalités et clique « Lancer » à l'heure calculée. Le bot doit être sur ON et la fonctionnalité activée. Un envoi n'est jamais refait ; s'il est bloqué, la raison est écrite au journal.</p>
       </details>
       <div class="row">
-        <label>Délai après l'impact <input id="fdry-delay" type="number" min="0" max="3600" step="1" aria-label="Délai entre l'impact et l'envoi des recycleurs (secondes)"> secondes</label>
+        <label>Coordonnées de la cible <input id="fdry-target" type="text" maxlength="20" placeholder="B18 55 83" aria-label="Coordonnées de la cible des recycleurs"></label>
+        <label>Arrivée X secondes après l'impact <input id="fdry-delay" type="number" min="0" max="3600" step="1" aria-label="Délai entre l'impact et l'arrivée des recycleurs (secondes)"> secondes</label>
         <button id="fdry-save" type="button">Enregistrer</button>
       </div>
       <div class="row actions">
@@ -431,8 +432,12 @@
         <button id="fdry-arm" type="button">Programmer l'envoi</button>
         <button id="fdry-disarm" type="button" class="secondary">Annuler l'envoi</button>
       </div>
-      <h3>État</h3>
+      <h3>Plan d'envoi</h3>
       <p id="fdry-status" class="status-line" role="status" aria-live="polite">Rien de programmé.</p>
+      <div class="inv-wrap"><table id="fdry-plan" class="inv errants" aria-label="Heure de départ de chaque planète" hidden>
+        <thead><tr><th scope="col">Planète</th><th scope="col">Recycleurs</th><th scope="col">Trajet</th><th scope="col">Départ</th><th scope="col">Arrivée voulue</th><th scope="col">État</th></tr></thead>
+        <tbody id="fdry-plan-rows"></tbody>
+      </table></div>
       <ul id="fdry-result" class="tracked"></ul>
     </section>
 

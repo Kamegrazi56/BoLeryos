@@ -1,9 +1,12 @@
-"""Fonderie : envoi de recycleurs sur la Fonderie, X secondes après l'impact d'une attaque groupée (fonctionnalité semi-manuelle).
+"""Fonderie : fait ARRIVER des recycleurs sur la cible X secondes après l'impact d'une attaque groupée (fonctionnalité semi-manuelle).
 
-Le joueur fait trois gestes dans l'onglet : « Reconnaître l'attaque groupée » (lit Opérations), « Scanner les recycleurs » (stock de
-chaque planète) puis « Programmer l'envoi » après avoir choisi les recycleurs. Le passage démarre quelques minutes avant l'heure
-d'envoi (impact + délai), prépare la première planète (cible, quantités), amène la souris sur « Lancer » et clique à l'heure
-dite ; les planètes suivantes partent aussitôt après, dans l'ordre de la liste. Un envoi déjà fait n'est jamais refait.
+Le joueur saisit les coordonnées de la cible (la Fonderie change de place à chaque événement) et le délai X, puis fait trois gestes :
+« Reconnaître l'attaque groupée » (lit l'heure d'impact dans Opérations), « Scanner les recycleurs » (stock de chaque planète) et
+« Programmer l'envoi ». Arrivée voulue = impact + X ; départ de chaque planète = arrivée voulue − son temps de trajet, lu dans le jeu.
+
+Relevé sur Kael (09/12) : avant l'impact, le jeu refuse la cible en mode Débris (« Impossible de vérifier la destination »), donc pas de
+trajet lisible. Le plan affiche alors « trajet connu seulement après l'impact » ; le bot mesure le trajet dès que le jeu accepte la cible,
+puis part à arrivée − trajet (tout de suite si c'est déjà passé : l'arrivée est alors en retard, et le journal le dit).
 """
 
 from __future__ import annotations
@@ -12,15 +15,16 @@ import asyncio
 import time
 from datetime import datetime
 
-from .foundry import FoundryStore, build_operation, clamp_to_stock, pick_foundry, scan_planets_sentence
+from .foundry import FoundryStore, build_operation, clamp_to_stock, depart_time, pick_foundry, plan_sentence, scan_planets_sentence
 from .foundry_pages import FoundryPages
 from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
 
-PREP_LEAD_SECONDS = 180.0  # le passage démarre 3 min avant l'heure d'envoi (un autre passage peut encore tourner à ce moment)
-LATE_LIMIT_SECONDS = 900.0  # passé ce délai après l'heure d'envoi, on n'envoie plus (la Fonderie a changé, le champ a peut-être disparu)
-READY_GRACE_SECONDS = 30.0  # « Lancer » reste grisé après l'heure : on le surveille ce temps-là (les débris peuvent arriver un instant après l'impact)
-RETYPE_SECONDS = 5.0  # cible retapée toutes les 5 s tant que le bouton est grisé : la validation du jeu se refait à chaque saisie
+PREP_LEAD_SECONDS = 180.0  # le passage démarre 3 min avant le premier départ (un autre passage peut encore tourner à ce moment)
+LATE_LIMIT_SECONDS = 900.0  # passé ce délai après l'arrivée voulue, on n'envoie plus
+READY_GRACE_SECONDS = 30.0  # « Lancer » reste grisé après l'heure : on le surveille ce temps-là
+TRAVEL_GRACE_SECONDS = 90.0  # trajet toujours illisible après l'impact : on attend la cible au plus ce temps-là
+RETYPE_SECONDS = 5.0  # cible retapée toutes les 5 s tant que le jeu la refuse ou que « Lancer » est grisé
 RETRY_SECONDS = 30.0  # nouvel essai après une interruption (contrôle manuel, bot sur OFF…)
 
 
@@ -39,14 +43,14 @@ class FoundryPass(FoundryPages):
     def __init__(self, bot, store: FoundryStore) -> None:
         super().__init__(bot)
         self.store = store
-        self.busy = ""  # lecture manuelle en cours (« reconnaissance » ou « scan »), pour l'interface
+        self.busy = ""  # lecture manuelle en cours (« reconnaissance », « scan » ou « calcul des trajets »), pour l'interface
 
     def enabled(self) -> bool:
         return bool(self.bot.scheduler.store.get(self.feature_id)["enabled"])
 
-    # ------------------------------------------------------------------ gestes manuels (lecture seule dans le jeu)
+    # ------------------------------------------------------------------ gestes manuels
     async def _manual(self, what: str, job) -> str:
-        """Lance une lecture manuelle : jamais en même temps qu'une fonctionnalité, jamais hors partie. Ne lève jamais."""
+        """Lance un geste manuel : jamais en même temps qu'une fonctionnalité, jamais hors partie. Ne lève jamais."""
         if self.busy:
             return f"Une lecture est déjà en cours ({self.busy})."
         busy = "une fonctionnalité est en cours, réessayez dans un instant" if self.bot.work.locked() else None
@@ -85,7 +89,14 @@ class FoundryPass(FoundryPages):
         self.bot.log(f"Fonderie : attaque groupée reconnue ({source}) — {chosen['target']}, {chosen['address']}, impact à "
                      f"{_hms(chosen['engagement_at'])}{more}. {chosen['note']}".strip(), event=True)
         return (f"{chosen['target']} ({chosen['address']}) : impact à {_hms(chosen['engagement_at'])}{more}. "
-                + (f"Attention : {chosen['note']}." if chosen["note"] else ""))
+                + (f"Attention : {chosen['note']}. " if chosen["note"] else "") + self._target_warning(chosen))
+
+    def _target_warning(self, operation: dict) -> str:
+        """Avertit (sans rien changer) si la cible saisie par le joueur n'est pas l'adresse de l'attaque reconnue."""
+        target = self.store.get()["target"]
+        if target and target != operation["address"]:
+            return f"Attention : votre cible ({target}) n'est pas l'adresse de l'attaque ({operation['address']})."
+        return ""
 
     async def scan(self, source: str = "manuel") -> str:
         return await self._manual("scan", lambda: self._scan(source))
@@ -123,27 +134,55 @@ class FoundryPass(FoundryPages):
         self.store.set_state(selection=kept)
 
     # ------------------------------------------------------------------ programmation
-    def arm(self) -> str:
-        """« Programmer l'envoi » : impact reconnu + recycleurs choisis. Renvoie une phrase pour l'interface."""
+    def _arm_problem(self) -> str | None:
         if not self.enabled():
             return "La Fonderie est désactivée : activez-la d'abord (interrupteur de l'onglet)."
-        state = self.store.state()
-        operation, now = state["operation"], time.time()
-        if not operation:
+        state, settings = self.store.state(), self.store.get()
+        if not settings["target"]:
+            return "Saisissez d'abord les coordonnées de la cible (ex. B18 55 83) et enregistrez."
+        if not state["operation"]:
             return "Reconnaissez d'abord l'attaque groupée."
-        order = [p["name"] for p in (state["scan"] or {}).get("planets", [])]
-        planets = [{"name": n, "counts": state["selection"][n], "status": ""} for n in order if n in state["selection"]]
-        if not planets:
+        if not state["selection"]:
             return "Choisissez d'abord des recycleurs à envoyer."
-        delay = self.store.get()["delay_s"]
-        if operation["engagement_at"] + delay <= now:
-            return "L'heure d'envoi est déjà passée : reconnaissez l'attaque groupée suivante."
-        armed = self.store.arm(operation, planets, delay, now)
-        self.bot.log(f"Fonderie : envoi programmé à {_hms(armed['send_at'])} (impact {_hms(operation['engagement_at'])} + {delay} s), "
-                     f"{len(planets)} planète(s).", event=True, kind="launch")
+        if state["operation"]["engagement_at"] + settings["delay_s"] <= time.time():
+            return "L'heure d'arrivée voulue est déjà passée : reconnaissez l'attaque groupée suivante."
+        return None
+
+    async def arm(self) -> str:
+        """« Programmer l'envoi » : mesure le trajet de chaque planète choisie, calcule son départ et programme le tout."""
+        problem = self._arm_problem()
+        return problem or await self._manual("calcul des trajets", self._plan_and_arm)
+
+    async def _plan_and_arm(self) -> str:
+        state, settings = self.store.state(), self.store.get()
+        operation = state["operation"]
+        arrive_at = operation["engagement_at"] + settings["delay_s"]
+        order = [p["name"] for p in (state["scan"] or {}).get("planets", []) if p["name"] in state["selection"]]
+        await self.open_recycling()
+        planets = [await self._measure(name, state["selection"][name], settings["target"], arrive_at) for name in order]
+        if not any(not p["status"] for p in planets):
+            return "Aucune planète utilisable : " + " ; ".join(f"{p['name']} ({p['note']})" for p in planets) + "."
+        armed = self.store.arm(operation, planets, settings, time.time())
+        sentence = plan_sentence(planets, arrive_at, _hms)
+        self.bot.log(f"Fonderie : envoi programmé — {sentence}", event=True, kind="launch")
         self.bot.scheduler.wake(self.feature_id)
-        suffix = "" if self.bot.scheduler.on else " Le bot est sur OFF : il doit être sur ON avant cette heure."
-        return f"Envoi programmé à {_hms(armed['send_at'])}.{suffix}"
+        off = "" if self.bot.scheduler.on else " Le bot est sur OFF : il doit être sur ON avant le premier départ."
+        return f"Envoi programmé. {sentence}{off}" + (" " + self._target_warning(armed["operation"])).rstrip()
+
+    async def _measure(self, name: str, wanted: dict, target: str, arrive_at: float) -> dict:
+        """Une planète du plan : stock lu, cible et quantités saisies (rien n'est lancé), trajet lu s'il est affiché."""
+        entry = {"name": name, "counts": wanted, "travel_s": None, "depart_at": None, "status": "", "note": ""}
+        try:
+            counts = clamp_to_stock(wanted, await self.stock_of(name))
+            if not counts:
+                return {**entry, "status": "skipped", "note": "plus de recycleurs sur la planète"}
+            await self.fill_target(target)
+            counts = {unit: n for unit, n in (await self.set_counts(counts)).items() if n > 0}
+            travel = await self.read_travel()
+        except GameUiError as exc:
+            return {**entry, "status": "failed", "note": str(exc)}
+        note = "" if travel else "trajet illisible : le jeu refuse la cible avant l'impact ? il sera mesuré juste après"
+        return {**entry, "counts": counts, "travel_s": travel, "depart_at": depart_time(arrive_at, travel), "note": note}
 
     def disarm(self) -> str:
         if self.store.state()["armed"] is None:
@@ -152,32 +191,37 @@ class FoundryPass(FoundryPages):
         self.bot.log("Fonderie : envoi programmé annulé.", event=True)
         return "Envoi annulé."
 
+    def _start_at(self, armed: dict) -> float:
+        """Début du passage : 3 min avant le premier départ (impact pour une planète dont le trajet n'est pas encore connu)."""
+        impact = armed["operation"]["engagement_at"]
+        starts = [p["depart_at"] if p.get("depart_at") else impact for p in armed["planets"] if not p["status"]]
+        return min(starts or [impact]) - PREP_LEAD_SECONDS
+
     def next_due(self) -> float | None:
-        """Heure du prochain passage utile : 3 min avant l'envoi (ou le nouvel essai prévu). None : rien de programmé."""
+        """Heure du prochain passage utile (ou du nouvel essai prévu). None : rien de programmé."""
         armed = self.store.state()["armed"]
-        if armed is None:
-            return None
-        return armed.get("retry_at") or armed["send_at"] - PREP_LEAD_SECONDS
+        return None if armed is None else (armed.get("retry_at") or self._start_at(armed))
 
     # ------------------------------------------------------------------ passage
     async def run_pass(self) -> str:
         armed, now = self.store.state()["armed"], time.time()
         if armed is None:
             return "aucun envoi programmé"
-        if now < (armed.get("retry_at") or armed["send_at"] - PREP_LEAD_SECONDS):
-            return f"envoi programmé à {_hms(armed['send_at'])}, préparation à {_hms(self.next_due() or now)}"
-        if now > armed["send_at"] + LATE_LIMIT_SECONDS:
-            return self._finish(armed, "trop tard : l'heure d'envoi est dépassée de plus de "
-                                f"{int(LATE_LIMIT_SECONDS // 60)} min, rien n'a été envoyé")
+        if now > armed["arrive_at"] + LATE_LIMIT_SECONDS:
+            return self._finish(armed, f"trop tard : l'arrivée voulue est dépassée de plus de {int(LATE_LIMIT_SECONDS // 60)} min, "
+                                       "rien n'a été envoyé")
+        due = self.next_due() or now
+        if now < due:
+            return f"arrivée voulue à {_hms(armed['arrive_at'])}, préparation à {_hms(due)}"
         try:
             return await self._execute(armed)
         except Interrupted as exc:
-            return self._retry(armed, f"interrompu ({exc})")
+            return self._retry(f"interrompu ({exc})")
         except GameUiError as exc:
             self.bot.log(f"Fonderie : {exc}.", "warn", event=True)
-            return self._retry(armed, f"arrêté ({exc})")
+            return self._retry(f"arrêté ({exc})")
 
-    def _retry(self, armed: dict, why: str) -> str:
+    def _retry(self, why: str) -> str:
         """L'envoi reste programmé : nouvel essai bientôt (les planètes déjà envoyées ne sont pas refaites)."""
         self.store.set_state(armed={**self.store.state()["armed"], "retry_at": time.time() + RETRY_SECONDS})
         return f"{why}, nouvel essai dans {int(RETRY_SECONDS)} s"
@@ -185,18 +229,18 @@ class FoundryPass(FoundryPages):
     async def _execute(self, armed: dict) -> str:
         await self.bot.claim_bonus()
         armed = await self._recheck_impact(armed)
-        for index, planet in enumerate(armed["planets"]):
-            if planet["status"]:
-                continue
-            outcome = await self._send_from(planet, armed)
+        pending = sorted((i for i, p in enumerate(armed["planets"]) if not p["status"]),
+                         key=lambda i: (armed["planets"][i].get("depart_at") is None, armed["planets"][i].get("depart_at") or 0))
+        for index in pending:  # départs dans l'ordre des heures : la planète la plus lointaine d'abord
+            outcome = await self._send_from(armed["planets"][index], armed)
             armed = self.store.state()["armed"]
-            armed["planets"][index] = {**planet, **outcome}
+            armed["planets"][index] = {**armed["planets"][index], **outcome}
             self.store.set_state(armed=armed)
         return self._finish(armed)
 
     async def _recheck_impact(self, armed: dict) -> dict:
-        """Relit l'attaque avant l'impact : si l'heure a changé, l'heure d'envoi suit. Attaque introuvable : on continue (le jeu
-        grise « Lancer » s'il n'y a pas de débris, rien ne part alors)."""
+        """Relit l'attaque avant l'impact : si l'heure a changé, l'arrivée voulue et les départs suivent. Attaque introuvable : on
+        continue avec l'heure connue (le jeu grise « Lancer » s'il n'y a pas de débris, rien ne part alors)."""
         operation = armed["operation"]
         if time.time() >= operation["engagement_at"] - 5:
             return armed
@@ -205,62 +249,89 @@ class FoundryPass(FoundryPages):
         if same is None:
             self.bot.log("Fonderie : l'attaque groupée n'est plus affichée avant l'impact (annulée ?), envoi tenté quand même.", "warn", event=True)
             return armed
-        if abs(same["engagement_at"] - operation["engagement_at"]) > 2:
-            self.bot.log(f"Fonderie : l'impact a changé ({_hms(operation['engagement_at'])} → {_hms(same['engagement_at'])}).", "warn", event=True)
-        armed = {**armed, "operation": same, "send_at": same["engagement_at"] + armed["delay_s"]}
+        shift = same["engagement_at"] - operation["engagement_at"]
+        if abs(shift) <= 2:
+            return armed
+        self.bot.log(f"Fonderie : l'impact a changé ({_hms(operation['engagement_at'])} → {_hms(same['engagement_at'])}).", "warn", event=True)
+        arrive_at = same["engagement_at"] + armed["delay_s"]
+        planets = [{**p, "depart_at": depart_time(arrive_at, p["travel_s"])} if not p["status"] else p for p in armed["planets"]]
+        armed = {**armed, "operation": same, "arrive_at": arrive_at, "planets": planets}
         self.store.set_state(armed=armed)
         return armed
 
     async def _send_from(self, planet: dict, armed: dict) -> dict:
-        """Prépare la planète, attend l'heure d'envoi, clique « Lancer ». Renvoie {status, note, counts, sent_at}."""
-        address, send_at = armed["operation"]["address"], armed["send_at"]
+        """Prépare la planète, relit le trajet, attend l'heure de départ, clique « Lancer ». Renvoie {status, note, counts, …}."""
+        target, arrive_at = armed["target"], armed["arrive_at"]
         try:
             stock = await self.stock_of(planet["name"])
             counts = clamp_to_stock(planet["counts"], stock)
             if not counts:
                 return {"status": "skipped", "note": "plus de recycleurs sur la planète"}
-            if not await self.fill_target(address):
-                return {"status": "failed", "note": f"cible {address} non acceptée par le champ « Cible »"}
-            shown = await self.set_counts(counts)
-            counts = {unit: n for unit, n in shown.items() if n > 0}
+            if not await self.fill_target(target):
+                return {"status": "failed", "note": f"cible {target} non acceptée par le champ « Cible »"}
+            counts = {unit: n for unit, n in (await self.set_counts(counts)).items() if n > 0}
             if not counts:
                 return {"status": "failed", "note": "quantités refusées par le jeu"}
-            if send_at - time.time() > 0.5:
+            travel = await self._travel_now(planet, armed)
+            if travel is None:
+                return {"status": "failed", "counts": counts, "note": f"trajet illisible : « {await self.blocked_reason()} »"}
+            depart_at = arrive_at - travel
+            if depart_at - time.time() > 0.5:
                 await self.arm_launch()
-            await self._wait_until(send_at)
-            return await self._launch(planet["name"], address, send_at, stock, counts)
+            await self._wait_until(depart_at)
+            return await self._launch(planet["name"], target, depart_at, travel, stock, counts, arrive_at)
         except GameUiError as exc:
             return {"status": "failed", "note": str(exc)}
 
+    async def _travel_now(self, planet: dict, armed: dict) -> int | None:
+        """Trajet de la planète au moment du départ : relu s'il est affiché ; sinon, avant l'impact, on attend que le jeu accepte la cible
+        (la cible est retapée toutes les 5 s) ; en dernier recours, le trajet mesuré à la programmation."""
+        travel = await self.read_travel(1.0)
+        if travel:
+            return travel
+        impact = armed["operation"]["engagement_at"]
+        await self._wait_until(impact)
+        deadline, typed = max(time.time(), impact) + TRAVEL_GRACE_SECONDS, time.time()
+        while not travel and time.time() < deadline:
+            if time.time() - typed >= RETYPE_SECONDS:
+                await self.fill_target(armed["target"])
+                typed = time.time()
+            travel = await self.read_travel(1.0)
+        return travel or planet.get("travel_s")
+
     async def _wait_until(self, moment: float) -> None:
-        """Attend l'heure d'envoi par pas d'une seconde (le contrôle manuel ou l'arrêt du bot interrompent l'attente)."""
+        """Attend l'heure voulue par pas d'une seconde (le contrôle manuel ou l'arrêt du bot interrompent l'attente)."""
         while (left := moment - time.time()) > 0:
             await self._guard()
             await asyncio.sleep(min(left, 1.0))
 
-    async def _launch(self, name: str, address: str, send_at: float, stock: dict, counts: dict) -> dict:
-        deadline, last_typed = send_at + READY_GRACE_SECONDS, 0.0  # 0 : si « Lancer » est grisé à l'heure dite, la cible est retapée tout de suite
+    async def _launch(self, name: str, target: str, depart_at: float, travel: int, stock: dict, counts: dict, arrive_at: float) -> dict:
+        deadline, last_typed = max(depart_at, time.time()) + READY_GRACE_SECONDS, 0.0  # 0 : cible retapée tout de suite si « Lancer » est grisé
         while not await self.is_ready():
             if time.time() >= deadline:
                 return {"status": "failed", "counts": counts, "note": f"« Lancer » reste bloqué ({await self.blocked_reason()})"}
             if time.time() - last_typed >= RETYPE_SECONDS:
-                await self.fill_target(address)
+                await self.fill_target(target)
                 last_typed = time.time()
             await asyncio.sleep(0.3)
+        announced = (await self.read_arrival())["arrival"]
         clicked = time.time()
         await self.click_launch()
         if not await self.confirm_sent(stock, counts):
             return {"status": "failed", "counts": counts, "note": "clic fait mais le stock n'a pas baissé (départ non constaté)"}
-        late = clicked - send_at
-        self.bot.log(f"Fonderie : {_counts_text(counts)} de « {name} » envoyés vers {address} ({late:+.1f} s par rapport à l'heure prévue).",
-                     event=True, kind="launch")
-        return {"status": "sent", "counts": counts, "sent_at": clicked, "late_s": round(late, 1), "note": f"{late:+.1f} s"}
+        gap = clicked + travel - arrive_at  # écart d'arrivée par rapport à l'heure voulue (positif : en retard)
+        self.bot.log(f"Fonderie : {_counts_text(counts)} de « {name} » envoyés vers {target} à {_hms(clicked)} (départ prévu {_hms(depart_at)}) ; "
+                     f"arrivée {gap:+.1f} s par rapport à l'heure voulue {_hms(arrive_at)}"
+                     + (f" ; le jeu annonce {announced}" if announced else "") + ".", event=True, kind="launch")
+        return {"status": "sent", "counts": counts, "sent_at": clicked, "travel_s": travel, "gap_s": round(gap, 1), "arrive_text": announced or "",
+                "note": f"arrivée {gap:+.1f} s"}
 
     def _finish(self, armed: dict, note: str = "") -> str:
-        planets = self.store.state()["armed"]["planets"] if self.store.state()["armed"] else armed["planets"]
+        current = self.store.state()["armed"]
+        planets = current["planets"] if current else armed["planets"]
         sent = [p for p in planets if p["status"] == "sent"]
         summary = note or f"{len(sent)} planète(s) sur {len(planets)} envoyée(s)"
-        self.store.set_state(armed=None, result={"at": time.time(), "address": armed["operation"]["address"], "send_at": armed["send_at"],
+        self.store.set_state(armed=None, result={"at": time.time(), "target": armed["target"], "arrive_at": armed["arrive_at"],
                                                  "planets": planets, "summary": summary})
         for p in planets:
             if p["status"] and p["status"] != "sent":

@@ -23,13 +23,16 @@ from .builder import ConstructionPass
 from .explorer import CLEAR_MARK_JS, LAUNCH_STATE_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, TARGET_VALUE_JS, compact
 from .foundry import UNITS
 from .planets import GameUiError
+from .ruins import parse_travel as parse_words_travel
 from .transport_ships import SHIP_ROWS_JS, parse_available
+from .transporter import TRAVEL_TIME_JS, parse_travel as parse_clock_travel
 
 OPERATIONS_WAIT_SECONDS = 8.0
 PAGE_WAIT_SECONDS = 10.0
 QUANTITY_WAIT_SECONDS = 4.0
 CONFIRM_WAIT_SECONDS = 8.0
 FILL_TIMEOUT_MS = 5000
+TRAVEL_WAIT_SECONDS = 3.0  # le jeu calcule le trajet un instant après la saisie de la cible
 RECYCLE_PATH = "operations?method=FLEET&mission=RECYCLE"
 LAUNCH_BUTTON = "#raid-launch-btn"
 
@@ -45,6 +48,15 @@ OPERATIONS_JS = r"""() => {
              countdown: q('.grouped-operation__engagement [role=timer]'),
              resolving: !!s.querySelector('[data-testid="grouped-attack-resolving"]') };
   });
+}"""
+
+# Texte de « Heure d'arrivée » (ce que le jeu annonce pour la flotte composée) et message de refus de la cible.
+ARRIVAL_JS = r"""() => {
+  const text = (e) => (e.textContent || '').replace(/\s+/g, ' ').trim();
+  const leaves = [...document.querySelectorAll('main *')].filter((e) => e.children.length === 0 && e.getClientRects().length > 0 && text(e));
+  const i = leaves.findIndex((e) => /^Heure d.arrivée$/i.test(text(e)));
+  const refused = leaves.find((e) => /Impossible de vérifier la destination/i.test(text(e)));
+  return { arrival: i >= 0 && leaves[i + 1] ? text(leaves[i + 1]) : null, refused: refused ? text(refused) : null };
 }"""
 
 # Le bouton de lancement : texte et état (« LANCEMENT BLOQUÉ » tant qu'il est grisé).
@@ -107,6 +119,22 @@ class FoundryPages(ConstructionPass):
     async def _read_signature(self) -> tuple:
         return tuple(sorted((await self.read_stock()).items()))
 
+    # ------------------------------------------------------------------ trajet
+    async def read_travel(self, wait: float = TRAVEL_WAIT_SECONDS) -> int | None:
+        """« Temps de trajet » affiché pour la flotte composée, en secondes. None : illisible (« — »), ce qui arrive tant que le jeu
+        refuse la cible (relevé Kael 09/12 : avant l'impact « Impossible de vérifier la destination »)."""
+        end = time.monotonic() + wait
+        while True:
+            raw = await self.page.evaluate(TRAVEL_TIME_JS)
+            seconds = parse_words_travel(raw or "") or parse_clock_travel(raw)
+            if seconds or time.monotonic() >= end:
+                return int(seconds) if seconds else None
+            await asyncio.sleep(0.3)
+
+    async def read_arrival(self) -> dict:
+        """{arrival: heure d'arrivée annoncée par le jeu, refused: message de refus de la cible} (None si absent)."""
+        return await self.page.evaluate(ARRIVAL_JS)
+
     # ------------------------------------------------------------------ préparation et lancement
     async def _fill_target_field(self, value: str, click: bool) -> None:
         """Remplit le champ « Cible » (repéré de nouveau à chaque fois : le jeu peut redessiner le formulaire à chaque saisie)."""
@@ -156,7 +184,8 @@ class FoundryPages(ConstructionPass):
     async def blocked_reason(self) -> str:
         """Ce que la page dit quand le lancement est bloqué (pour le journal)."""
         state = await self.page.evaluate(LAUNCH_STATE_JS)
-        return " ; ".join(state["buttons"] + state["facts"]) or "rien de lisible"
+        refused = (await self.read_arrival())["refused"]
+        return " ; ".join(([refused] if refused else []) + state["buttons"] + state["facts"]) or "rien de lisible"
 
     async def is_ready(self) -> bool:
         state = await self.launch_state()

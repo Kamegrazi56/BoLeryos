@@ -21,11 +21,12 @@ FILE_NAME = "foundry.json"
 UNITS = ("Recycleur I", "Recycleur II")
 MAX_DELAY_SECONDS = 3600
 MAX_COUNT = 1_000_000
-DEFAULT_SETTINGS: dict = {"delay_s": 30}
+DEFAULT_SETTINGS: dict = {"delay_s": 30, "target": ""}
 EMPTY_STATE: dict = {"operation": None, "scan": None, "selection": {}, "armed": None, "result": None}
 CLOCK_TOLERANCE_SECONDS = 3.0  # écart toléré entre l'heure ISO du jeu et le compte à rebours affiché
 
 _ADDRESS_RE = re.compile(r"[A-Z]\d{2} \d{2} \d{2}")
+_COMPACT_RE = re.compile(r"^([A-Z]\d{2})(\d{2})(\d{2})$")
 _COUNTDOWN_RE = re.compile(r"^(?:(\d+):)?(\d{1,3}):(\d{2})$")
 
 
@@ -35,14 +36,28 @@ class FoundryError(Exception):
         self.errors = errors
 
 
+def normalize_address(text: str | None) -> str | None:
+    """« b185583 » ou « B18 55 83 » → « B18 55 83 » ; None si ce n'est pas une adresse du jeu."""
+    compact = re.sub(r"\s+", "", text or "").upper()
+    found = _COMPACT_RE.match(compact)
+    return " ".join(found.groups()) if found else None
+
+
 def validate(data) -> dict:
-    """Réglages complets et valides : délai en secondes entre l'impact et l'envoi."""
+    """Réglages complets et valides : délai d'arrivée après l'impact (secondes) et coordonnées de la cible saisies par le joueur
+    (la Fonderie change de place à chaque événement ; vide : pas encore saisies)."""
     if not isinstance(data, dict):
         raise FoundryError(["Réglages de la Fonderie illisibles."])
-    delay = {**DEFAULT_SETTINGS, **data}["delay_s"]
+    merged = {**DEFAULT_SETTINGS, **data}
+    delay, target = merged["delay_s"], merged["target"]
+    errors: list[str] = []
     if not isinstance(delay, int) or isinstance(delay, bool) or not 0 <= delay <= MAX_DELAY_SECONDS:
-        raise FoundryError([f"Délai après l'impact : un entier de 0 à {MAX_DELAY_SECONDS} secondes."])
-    return {"delay_s": delay}
+        errors.append(f"Délai après l'impact : un entier de 0 à {MAX_DELAY_SECONDS} secondes.")
+    if not isinstance(target, str) or (target.strip() and normalize_address(target) is None):
+        errors.append("Coordonnées de la cible : au format B18 55 83.")
+    if errors:
+        raise FoundryError(errors)
+    return {"delay_s": delay, "target": normalize_address(target) or ""}
 
 
 def parse_address(text: str) -> str | None:
@@ -192,9 +207,29 @@ class FoundryStore:
         self.set_state(selection=cleaned)
         return cleaned
 
-    def arm(self, operation: dict, planets: list[dict], delay_s: int, now: float | None = None) -> dict:
-        """Programme l'envoi : `send_at` = impact + délai du joueur ; les planètes partent dans l'ordre de la liste."""
-        armed = {"operation": operation, "delay_s": delay_s, "send_at": operation["engagement_at"] + delay_s,
-                 "planets": planets, "armed_at": now if now is not None else time.time()}
+    def arm(self, operation: dict, planets: list[dict], settings: dict, now: float | None = None) -> dict:
+        """Programme l'envoi : arrivée voulue = impact + délai du joueur ; chaque planète porte son trajet et son heure de départ
+        (arrivée − trajet, vide tant que le trajet est inconnu)."""
+        armed = {"operation": operation, "delay_s": settings["delay_s"], "target": settings["target"],
+                 "arrive_at": operation["engagement_at"] + settings["delay_s"], "planets": planets,
+                 "armed_at": now if now is not None else time.time()}
         self.set_state(armed=armed)
         return armed
+
+
+def depart_time(arrive_at: float, travel_s: float | None) -> float | None:
+    """Heure de départ qui fait arriver la flotte à `arrive_at` ; None si le trajet est inconnu."""
+    return arrive_at - travel_s if travel_s else None
+
+
+def plan_sentence(planets: list[dict], arrive_at: float, clock) -> str:
+    """Le plan en une phrase (« K64-Ker part à 19:55:20, … ») ; `clock` met un instant en heure française."""
+    parts = []
+    for p in planets:
+        if p.get("status"):
+            parts.append(f"{p['name']} : {p.get('note') or p['status']}")
+        elif p.get("depart_at"):
+            parts.append(f"{p['name']} part à {clock(p['depart_at'])} (trajet {int(p['travel_s'] // 60)} min {int(p['travel_s'] % 60)} s)")
+        else:
+            parts.append(f"{p['name']} : trajet connu seulement après l'impact")
+    return f"Arrivée voulue à {clock(arrive_at)}. " + " ; ".join(parts) + "."
