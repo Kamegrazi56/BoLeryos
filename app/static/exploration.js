@@ -28,7 +28,7 @@
   const keyOf = (d) => JSON.stringify([d.settings, d.planets, d.models, d.units]);
 
   function fromSettings(s) {
-    const pick = ({ method, composition, model, units, duration }) => ({ method, composition, model, units: { ...units }, duration });
+    const pick = ({ method, composition, model, units, auto_units, duration }) => ({ method, composition, model, units: { ...units }, auto_units: [...(auto_units || [])], duration });
     const planets = s.planets.map((p) => ({ name: p.name, copies: p.copies, send: p.send ? pick(p.send) : null }));
     planets.forEach((p) => { memory[p.name] = clone(p); });
     noneChecked = false;
@@ -41,6 +41,21 @@
     const models = (data.models[send.method] || []).map((m) => [m, m]);
     if (send.model && !models.some(([m]) => m === send.model)) models.unshift([send.model, send.model + " (pas dans le dernier relevé)"]);
     return models.length ? models : [["", "Aucun modèle relevé"]];
+  }
+  // Composition automatique : seulement par les Piliers (le bot calcule les quantités sur la page, le joueur ne choisit que les unités permises).
+  const compositionItems = (send) => [["model", "Un modèle du jeu"], ["manual", "Une quantité par unité"],
+    ...(send.method === "PILLARS" ? [["auto", "Automatique (jusqu'au plafond de gains)"]] : [])];
+  function autoChoices(send, suffix) {
+    const boxes = (data.units.PILLARS || []).map((name) => {
+      const box = el("input", { type: "checkbox", checked: send.auto_units.includes(name), ariaLabel: `Unité autorisée ${name}${suffix}` });
+      box.addEventListener("change", () => {
+        send.auto_units = (data.units.PILLARS || []).filter((n) => (n === name ? box.checked : send.auto_units.includes(n)));
+        changed();
+      });
+      return el("label", { className: "switch" }, box, " " + name);
+    });
+    return [el("span", { className: "hint", textContent: "Unités que le bot a le droit d'envoyer. Il lit le plafond de gains sur la page d'exploration, " +
+      "règle les quantités pour l'atteindre (poids et fret) et ne lance rien si c'est impossible. Ordre d'emploi : transporteurs d'abord pour le fret, puis les autres unités dans l'ordre de cette liste." }), ...boxes];
   }
   function unitInputs(send, suffix) {
     const names = data.units[send.method] || [];
@@ -67,10 +82,10 @@
       const method = el("select", { ariaLabel: `Envoyer par${suffix}` });
       options(method, Object.entries(data.methods), send.method);
       const composition = el("select", { ariaLabel: `Composition${suffix}` });
-      options(composition, [["model", "Un modèle du jeu"], ["manual", "Une quantité par unité"]], send.composition);
+      options(composition, compositionItems(send), send.composition);
       const duration = el("select", { ariaLabel: `Durée de l'expédition${suffix}` });
       options(duration, HOURS.map((h) => [String(h), `${h} h`]), String(send.duration));
-      method.addEventListener("change", () => { send.method = method.value; send.model = ""; send.units = {}; draw(); changed(); });
+      method.addEventListener("change", () => { send.method = method.value; send.model = ""; send.units = {}; send.auto_units = []; if (send.method !== "PILLARS" && send.composition === "auto") send.composition = "model"; draw(); changed(); });
       composition.addEventListener("change", () => { send.composition = composition.value; draw(); changed(); });
       duration.addEventListener("change", () => { send.duration = Number(duration.value); changed(); });
       const row = [el("label", {}, "Envoyer par ", method), el("label", {}, "Composition ", composition)];
@@ -83,7 +98,8 @@
       }
       row.push(el("label", {}, "Durée de l'expédition ", duration));
       box.replaceChildren(el("div", { className: "row" }, ...row),
-        ...(send.composition === "manual" ? [el("div", { className: "row unit-grid" }, ...unitInputs(send, suffix))] : []));
+        ...(send.composition === "manual" ? [el("div", { className: "row unit-grid" }, ...unitInputs(send, suffix))] : []),
+        ...(send.composition === "auto" ? [el("div", { className: "row unit-grid" }, ...autoChoices(send, suffix))] : []));
     };
     draw();
     return box;
@@ -93,15 +109,19 @@
   function renderCommon() {
     const send = form.send;
     options($("exp-method"), Object.entries(data.methods), send.method);
-    $("exp-composition").value = send.composition;
+    options($("exp-composition"), compositionItems(send), send.composition);
     options($("exp-model"), modelItems(send), send.model);
     if (!send.model && send.composition === "model") send.model = $("exp-model").value;
     $("exp-model-label").hidden = send.composition !== "model";
     options($("exp-duration"), HOURS.map((h) => [String(h), `${h} h`]), String(send.duration));
-    $("exp-units").hidden = send.composition !== "manual";
-    $("exp-units").replaceChildren(...unitInputs(send, ""));
+    $("exp-units").hidden = send.composition === "model";
+    $("exp-units").replaceChildren(...(send.composition === "auto" ? autoChoices(send, "") : unitInputs(send, "")));
   }
-  $("exp-method").addEventListener("change", () => { form.send.method = $("exp-method").value; form.send.model = ""; form.send.units = {}; renderCommon(); changed(); });
+  $("exp-method").addEventListener("change", () => {
+    form.send.method = $("exp-method").value; form.send.model = ""; form.send.units = {}; form.send.auto_units = [];
+    if (form.send.method !== "PILLARS" && form.send.composition === "auto") form.send.composition = "model";
+    renderCommon(); changed();
+  });
   $("exp-composition").addEventListener("change", () => { form.send.composition = $("exp-composition").value; renderCommon(); changed(); });
   $("exp-model").addEventListener("change", () => { form.send.model = $("exp-model").value; changed(); });
   $("exp-duration").addEventListener("change", () => { form.send.duration = Number($("exp-duration").value); changed(); });
@@ -159,9 +179,11 @@
 
   // ------------------------------------------------------------------------------ résumé
   function sendText(send) {
-    const what = send.composition === "model"
-      ? (send.model ? `modèle « ${send.model} »` : "aucun modèle choisi")
-      : (Object.entries(send.units).map(([n, q]) => `${q} × ${n}`).join(", ") || "aucune unité");
+    const what = send.composition === "auto"
+      ? "quantités calculées pour atteindre le plafond de gains, avec " + (send.auto_units.join(", ") || "aucune unité cochée")
+      : send.composition === "model"
+        ? (send.model ? `modèle « ${send.model} »` : "aucun modèle choisi")
+        : (Object.entries(send.units).map(([n, q]) => `${q} × ${n}`).join(", ") || "aucune unité");
     return `${send.duration} h, ${BY[send.method] || send.method}, ${what}`;
   }
   const many = (n) => `${n} expédition${n > 1 ? "s" : ""}`;

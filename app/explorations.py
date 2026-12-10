@@ -2,7 +2,9 @@
 
 Relevé sur le vrai jeu (2026-11-07) :
   - Opérations › Piliers ou Flotte › Exploration ; la cible est une « Brèche » repérée dans la Galaxie ;
-  - la composition vient d'un modèle du jeu (6 par moyen, appliqué avec « Appliquer le modèle ») ou d'une quantité par unité ;
+  - la composition vient d'un modèle du jeu (6 par moyen, appliqué avec « Appliquer le modèle »), d'une quantité par unité ou,
+    par les Piliers, du mode « auto » : le joueur coche les unités autorisées et le bot règle les quantités pour atteindre
+    le « Plafond de gains par exploration » affiché par la page (GRAZI-224, voir `exploration_auto.py`) ;
   - copies 1 à 10 (le jeu ne propose que les places actives libres), durée nominale 1 à 6 h ;
   - les compteurs « Explorations quotidiennes » et « Explorations actives » sont communs à tout le compte.
 
@@ -34,16 +36,18 @@ FILE_NAME = "explorations.json"
 METHODS = {"PILLARS": "Piliers", "FLEET": "Flotte"}
 # Seules ces unités partent en exploration par les Piliers (wiki du jeu) ; en Flotte, ce sont les modèles de vaisseaux.
 PILLAR_UNITS = ("Soldat", "Rempart de Fer", "Spectre du Rift", "Surchargeur Plasmique", "Faucheur Cinétique", "Grand Transporteur", "Petit Transporteur")
+COMPOSITIONS = ("model", "manual", "auto")
 MAX_COPIES = 10
 MAX_DURATION_HOURS = 6
 MAX_UNITS = 10_000_000_000
 MAX_PLANETS = 200
-SEND_KEYS = ("method", "composition", "model", "units", "duration")  # l'envoi : commun, ou propre à une planète
+SEND_KEYS = ("method", "composition", "model", "units", "duration", "auto_units")  # l'envoi : commun, ou propre à une planète
 DEFAULT_SETTINGS: dict = {
     "method": "PILLARS",  # PILLARS (Piliers) ou FLEET (Flotte)
-    "composition": "model",  # model : un modèle du jeu ; manual : une quantité par unité
+    "composition": "model",  # model : un modèle du jeu ; manual : une quantité par unité ; auto : unités autorisées, quantités calculées
     "model": "",
     "units": {},
+    "auto_units": [],  # mode auto : unités que le bot a le droit d'envoyer (Piliers seulement)
     "duration": 1,  # heures
     "copies": 1,  # expéditions simultanées par planète avec « toutes les planètes »
     "planets": [],  # [] = toutes les planètes ; sinon [{"name", "copies", "send": {SEND_KEYS…} | None}]
@@ -68,6 +72,14 @@ def _int_in(value, low: int, high: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
 
+def _clean_auto_units(raw, prefix: str, errors: list[str]) -> list[str]:
+    """Unités autorisées du mode automatique : une liste de noms, sans doublon."""
+    if not isinstance(raw, list) or not all(isinstance(n, str) for n in raw):
+        errors.append(f"{prefix}unités autorisées : une liste de noms d'unités.")
+        return []
+    return list(dict.fromkeys(n.strip() for n in raw if n.strip()))
+
+
 def _clean_send(raw, prefix: str, errors: list[str], known_models: dict | None, complete: bool) -> dict:
     """Envoi (moyen, composition, modèle, unités, durée) nettoyé ; les problèmes vont dans `errors`, précédés de `prefix`.
     `complete` : vérifie aussi qu'il est utilisable (modèle choisi et connu, au moins une unité autorisée)."""
@@ -78,8 +90,9 @@ def _clean_send(raw, prefix: str, errors: list[str], known_models: dict | None, 
     before = len(errors)
     if out["method"] not in METHODS:
         errors.append(f"{prefix}moyen : Piliers ou Flotte.")
-    if out["composition"] not in ("model", "manual"):
-        errors.append(f"{prefix}composition : un modèle du jeu ou une quantité par unité.")
+    if out["composition"] not in COMPOSITIONS:
+        errors.append(f"{prefix}composition : un modèle du jeu, une quantité par unité ou automatique.")
+    out["auto_units"] = _clean_auto_units(out["auto_units"], prefix, errors)
     if not isinstance(out["model"], str):
         errors.append(f"{prefix}modèle : un nom.")
         out["model"] = ""
@@ -100,7 +113,14 @@ def _clean_send(raw, prefix: str, errors: list[str], known_models: dict | None, 
         errors.append(f"{prefix}durée de 1 à {MAX_DURATION_HOURS} heures.")
     if not complete or len(errors) > before:
         return out
-    if out["composition"] == "model":
+    if out["composition"] == "auto":
+        if out["method"] != "PILLARS":
+            errors.append(f"{prefix}composition automatique : disponible par les Piliers seulement.")
+        elif not out["auto_units"]:
+            errors.append(f"{prefix}cochez au moins une unité autorisée (composition automatique).")
+        elif any(n not in PILLAR_UNITS for n in out["auto_units"]):
+            errors.append(f"{prefix}unité non autorisée en exploration par les Piliers : {next(n for n in out['auto_units'] if n not in PILLAR_UNITS)}.")
+    elif out["composition"] == "model":
         if not out["model"]:
             errors.append(f"{prefix}choisissez un modèle du jeu (ou passez en quantité par unité).")
         elif known_models and known_models.get(out["method"]) and out["model"] not in known_models[out["method"]]:
@@ -182,7 +202,12 @@ def plans(settings: dict, all_planets: list[str]) -> list[dict]:
 
 
 def describe_send(send: dict) -> str:
-    what = f"modèle « {send['model']} »" if send["composition"] == "model" else ", ".join(f"{q} × {n}" for n, q in send["units"].items())
+    if send["composition"] == "auto":
+        what = "quantités calculées pour atteindre le plafond de gains, avec " + (", ".join(send["auto_units"]) or "aucune unité")
+    elif send["composition"] == "model":
+        what = f"modèle « {send['model']} »"
+    else:
+        what = ", ".join(f"{q} × {n}" for n, q in send["units"].items())
     return f"{METHODS[send['method']]}, {what}, {send['duration']} h"
 
 

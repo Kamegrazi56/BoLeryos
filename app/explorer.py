@@ -16,13 +16,14 @@ Le bot ne touche JAMAIS à « Supprimer » (modèle), « Préparer le retour de 
 from __future__ import annotations
 
 import asyncio
-import math
 import re
 import time
 
 from . import builder, human, interruptions
 from .builder import UNCONFIRMED_LIMIT, ConstructionPass
 from .exploration_returns import ReturnsTimer
+from .exploration_auto import auto_fill
+from .exploration_map import formula_distance, nearest_from_objects, parse_address  # noqa: F401 — réexportés (tests)
 from .explorations import METHODS, plans
 from .slots import MISSIONS_COUNT_JS, allowance
 from .numbers import norm
@@ -39,9 +40,6 @@ MODELS_OPEN_ATTEMPTS = 3  # clics sur « Modèles » si une annonce du jeu avale
 TARGET_ATTRIBUTE = "data-bot-target"
 TARGET_ATTEMPTS = 2  # saisie de la cible, puis une nouvelle saisie si le jeu ne l'a pas affichée validée
 TARGET_RETRY_PAUSE_SECONDS = 1.5
-# Secours : unités de carte par pas d'adresse (X, Y), mesurées sur le vrai jeu (5,16 à 5,30 et 4,35 à 4,69 selon la région).
-FORMULA_SCALE = (5.2, 4.5)
-ADDRESS_RE = re.compile(r"^([A-Z])(\d)(\d) (\d{2}) (\d{2})$")
 # Le bouton s'appelle « Lancer l'exploration » pour 1 copie et « Lancer 5 explorations » pour 5 (vu sur le vrai jeu le 2026-11-15).
 LAUNCH_NAME = re.compile(r"^Lancer (l.exploration|\d+ explorations?)", re.I)
 
@@ -179,53 +177,6 @@ BREACH_ROWS_JS = (
 )
 
 CLEAR_MARK_JS = "(attribute) => document.querySelectorAll('[' + attribute + ']').forEach((e) => e.removeAttribute(attribute))"
-
-
-# ------------------------------------------------------------------------------ positions
-def parse_address(address: str | None) -> tuple[str, int, int, int, int] | None:
-    """« M69 38 06 » → ("M", 6, 9, 38, 6) : zone, rangée, colonne, puis position dans la case."""
-    m = ADDRESS_RE.match((address or "").strip())
-    return (m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5))) if m else None
-
-
-def formula_position(address: str) -> tuple[str, float, float] | None:
-    """Position estimée dans sa zone (secours) : X = colonne × 100 + 1er nombre, Y = rangée × 100 + 2e nombre, mis à l'échelle."""
-    parts = parse_address(address)
-    if parts is None:
-        return None
-    letter, row, col, n1, n2 = parts
-    return letter, (col * 100 + n1) * FORMULA_SCALE[0], (row * 100 + n2) * FORMULA_SCALE[1]
-
-
-def formula_distance(a: str, b: str) -> float | None:
-    """Distance estimée entre deux adresses de la même zone ; None si les zones diffèrent (disposition des lettres inconnue)."""
-    pa, pb = formula_position(a), formula_position(b)
-    if pa is None or pb is None or pa[0] != pb[0]:
-        return None
-    return math.hypot(pa[1] - pb[1], pa[2] - pb[2])
-
-
-def nearest_from_objects(objects: list, planet_address: str | None, bounds) -> dict | None:
-    """Brèche la plus proche dans une fenêtre DETAIL de la carte, par les positions réelles envoyées par le serveur."""
-    breaches = [o for o in objects if isinstance(o, dict) and o.get("kind") == "BREACH" and o.get("address")
-                and isinstance(o.get("positionMilli"), list) and len(o["positionMilli"]) == 2]
-    if not breaches:
-        return None
-    own = next((o for o in objects if isinstance(o, dict) and planet_address and o.get("address") == planet_address
-                and isinstance(o.get("positionMilli"), list) and len(o["positionMilli"]) == 2), None)
-    if own is not None:
-        px, py = own["positionMilli"][0] / 1000, own["positionMilli"][1] / 1000
-    elif isinstance(bounds, list) and len(bounds) == 2:  # la fenêtre est centrée sur la planète
-        px, py = (bounds[0][0] + bounds[1][0]) / 2000, (bounds[0][1] + bounds[1][1]) / 2000
-    else:
-        return None
-
-    def distance(o: dict) -> float:
-        return math.hypot(o["positionMilli"][0] / 1000 - px, o["positionMilli"][1] / 1000 - py)
-
-    best = min(breaches, key=distance)
-    return {"address": best["address"], "x": best["positionMilli"][0] / 1000, "y": best["positionMilli"][1] / 1000,
-            "distance": round(distance(best), 1), "source": "carte"}
 
 
 # Défilement vers le bas de la liste « Vue d'ensemble » : le jeu charge alors la portion suivante (vu sur le vrai jeu le 2026-11-22 :
@@ -634,7 +585,8 @@ class ExplorationPass(ReturnsTimer, ConstructionPass):
 
     @staticmethod
     def _composed(plan: dict) -> bool:
-        return bool(plan["model"]) if plan["composition"] == "model" else bool(plan["units"])
+        key = {"model": "model", "auto": "auto_units"}.get(plan["composition"], "units")
+        return bool(plan[key])
 
     async def _copies_allowed(self, wanted: int) -> tuple[str, int, str]:
         """(arrêt du passage, copies à lancer, raison de la réduction). Le bot lance tout ce que les compteurs permettent
@@ -684,19 +636,10 @@ class ExplorationPass(ReturnsTimer, ConstructionPass):
         if not await self._fill_target(breach["address"]):
             self._skip(planet, f"cible {breach['address']} refusée par le jeu")
             return None
-        if s["composition"] == "model":
-            if not await self._apply_model(s["model"]):
-                self._skip(planet, f"modèle « {s['model']} » introuvable")
-                return None
-        else:
-            for name, qty in s["units"].items():
-                field = page.get_by_label(f"Quantité {name}", exact=True)
-                if not await field.count():
-                    self._skip(planet, f"unité « {name} » absente")
-                    return None
-                await self._guard()
-                await human.click(page, field.first, self.settings)
-                await field.first.fill(str(qty))
+        reason = await self._compose(s)
+        if reason:
+            self._skip(planet, reason)
+            return None
         if not await page.evaluate(UNITS_SUM_JS):
             self._skip(planet, "aucune unité sélectionnée")
             return None
@@ -723,6 +666,23 @@ class ExplorationPass(ReturnsTimer, ConstructionPass):
         sentence = f"{s['copies']} exploration(s) {METHODS[s['method']]} depuis {planet} vers {breach['address']}"
         await self._confirm(before, sentence)
         return sentence
+
+    async def _compose(self, s: dict) -> str:
+        """Compose l'envoi (modèle du jeu, quantités du joueur ou quantités calculées). Renvoie "" ou la raison pour sauter la planète."""
+        if s["composition"] == "auto":  # les copies d'abord : le stock utilisable par exploration en dépend
+            if not await self._choose("Copies", s["copies"]):
+                return f"{s['copies']} copie(s) impossible(s) (places actives)"
+            return await auto_fill(self, s["auto_units"], s["copies"])
+        if s["composition"] == "model":
+            return "" if await self._apply_model(s["model"]) else f"modèle « {s['model']} » introuvable"
+        for name, qty in s["units"].items():
+            field = self.page.get_by_label(f"Quantité {name}", exact=True)
+            if not await field.count():
+                return f"unité « {name} » absente"
+            await self._guard()
+            await human.click(self.page, field.first, self.settings)
+            await field.first.fill(str(qty))
+        return ""
 
     async def _fill_target(self, address: str) -> bool:
         """Tape la cible et attend que le jeu l'affiche validée. Une saisie perdue (formulaire redessiné juste après, supposé

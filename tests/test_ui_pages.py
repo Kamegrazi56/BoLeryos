@@ -1122,6 +1122,29 @@ def test_exploration_panel_sets_departure_planets_simultaneous_expeditions_and_a
     assert errors == []
 
 
+def test_exploration_panel_lets_the_player_tick_the_allowed_units_for_the_automatic_composition(ui):
+    page, errors, _ = ui
+    page.click("#scan-run")
+    page.wait_for_function("document.querySelectorAll('#scan-list tr').length === 4", timeout=10000)
+    page.goto(page.base + "/reglages#explorations")
+    page.wait_for_function("document.querySelectorAll('#exp-planets .planet-grid input').length === 3", timeout=10000)
+    page.select_option("#exp-composition", "auto")
+    assert page.is_visible("#exp-units") and page.is_hidden("#exp-model-label")
+    page.click("#exp-save")  # aucune unité cochée : refusé en français
+    page.wait_for_function("document.getElementById('exp-msg').classList.contains('error')")
+    assert "unité autorisée" in page.text_content("#exp-msg")
+    page.check("#exp-units input[aria-label='Unité autorisée Soldat']")
+    page.check("#exp-units input[aria-label='Unité autorisée Grand Transporteur']")
+    assert "quantités calculées pour atteindre le plafond de gains, avec Soldat, Grand Transporteur" in page.text_content("#exp-summary")
+    page.click("#exp-save")
+    page.wait_for_function("document.getElementById('exp-msg').textContent === 'Enregistré.'")
+    s = page.evaluate("fetch('/api/explorations').then((r) => r.json()).then((d) => d.settings)")
+    assert (s["composition"], s["auto_units"]) == ("auto", ["Soldat", "Grand Transporteur"])
+    page.select_option("#exp-method", "FLEET")  # la composition automatique n'existe que par les Piliers
+    assert page.input_value("#exp-composition") == "model" and page.locator("#exp-composition option[value='auto']").count() == 0
+    assert errors == []
+
+
 def test_ships_panel_scans_the_models_then_sets_mode_quantity_and_several_planets(ui):
     page, errors, app = ui
     page.click("#scan-run")

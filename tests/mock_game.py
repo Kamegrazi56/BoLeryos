@@ -120,7 +120,12 @@ def initial_state():
         "actions": [],
         "research_busy": False,
         # Exploration (relevé du vrai jeu, 2026-11-07) : compteurs communs au compte, modèles par moyen, unités par planète
-        "exp": {"daily": 3, "daily_max": 46, "active": 2, "active_max": 10, "no_effect": False, "models": {
+        # `cap` et `weights` ([poids, fret] d'UNE unité) : « Plafond de gains par exploration » et « Gain potentiel » (relevé Kael du 10/12 :
+        # Soldat, Petit et Grand Transporteur ; les autres unités Piliers sont des valeurs d'essai) ; gain = min(2 × poids, plafond).
+        "exp": {"daily": 3, "daily_max": 46, "active": 2, "active_max": 10, "no_effect": False, "cap": 919262,
+                "weights": {"Soldat": [7, 0], "Rempart de Fer": [20, 0], "Spectre du Rift": [30, 0], "Surchargeur Plasmique": [40, 0],
+                            "Faucheur Cinétique": [50, 0], "Grand Transporteur": [13000, 123000], "Petit Transporteur": [4500, 24600]},
+                "models": {
             "PILLARS": [{"name": "Expe", "units": {"Rempart de Fer": 1500, "Grand Transporteur": 200}},
                         {"name": "300k-5k", "units": {"Soldat": 300000, "Grand Transporteur": 5000}}],
             "FLEET": [{"name": "Planète minière", "units": {"Testo Civil Transpo Destroy Def": 5}}]}},
@@ -365,6 +370,14 @@ function expCards() {
       + `<div><span>Destination</span><span>Brèche</span><span>${m.target}</span></div></div>`;
   }).join('');
 }
+// Plafond de gains et panneau « Gain potentiel » (vrai jeu : libellé puis valeur, nombres séparés par des espaces).
+function gainPanel(units, f, ex) {
+  let weight = 0, cargo = 0;
+  Object.entries(f.units).forEach(([n, q]) => { const w = (ex.weights || {})[n] || [0, 0]; weight += w[0] * (+q || 0); cargo += w[1] * (+q || 0); });
+  const row = (label, value) => `<div><span>${label}</span><span>${int(value)}</span></div>`;
+  return `<div class="operations-economic-cap"><span>Plafond de gains par exploration</span><strong>${int(ex.cap)} équiv. Fer</strong></div>`
+    + `<div><h3>Gain potentiel</h3>${row("Poids de l'exploration", weight)}${row('Gain ressources potentiel', Math.min(2 * weight, ex.cap))}${row('Fret disponible', cargo)}</div>`;
+}
 function expForm(p) {
   const ex = state.exp, units = p.units[METHOD()], f = ui.form;
   const free = ex.active_max - ex.active;
@@ -384,6 +397,7 @@ function expForm(p) {
     + `<div class="cible"><label>Cible</label><button type="button">Favoris</button><input type="text" id="target" placeholder="G46 50 50" value="${f.target}">${valid ? `<span class="font-mono">${f.target}</span>` : ''}</div>`
     + `<div><h3>Force d’exploration (${ui.way})</h3><button type="button" id="models-btn">Modèles</button>${rows}</div>`
     + `<select aria-label="Copies" id="copies">${opts(Math.max(1, free), f.copies, '')}</select><select aria-label="Durée nominale" id="duration">${opts(6, f.duration, ' h')}</select>`
+    + gainPanel(units, f, ex)
     + `<button type="button">Mobilisation générale</button><button type="button" id="launch" ${ok ? '' : 'disabled'}>${ok ? (copies > 1 ? `Lancer ${copies} explorations` : 'Lancer l’exploration') : 'Aucune unité sélectionnée.'}</button>`
     + `<button type="button" id="recall" aria-label="Préparer le retour de la flotte">r</button>` + dialog
     + `<section><h3>Missions en cours</h3>${expCards() || '<p>Aucune mission disponible</p>'}</section>`;
@@ -1364,7 +1378,7 @@ def create_mock_game() -> FastAPI:
         body = await request.json()
         g = app.state.game
         exp = g["exp"]
-        for key in ("daily", "daily_max", "active", "active_max", "no_effect", "models", "seconds", "hide_missions"):
+        for key in ("daily", "daily_max", "active", "active_max", "no_effect", "models", "seconds", "hide_missions", "cap", "weights"):
             if key in body:
                 exp[key] = body[key]
         if "shift_missions" in body:  # explorations en retard : leur fin affichée recule

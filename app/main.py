@@ -175,6 +175,7 @@ class ExplorationSend(BaseModel):
     composition: str = Field(default="model", max_length=10)
     model: str = Field(default="", max_length=200)
     units: dict[str, int] = Field(default_factory=dict, max_length=60)
+    auto_units: list[str] = Field(default_factory=list, max_length=20, description="Unités autorisées du mode automatique")
     duration: int = Field(default=1, ge=0, le=100)
 
 
