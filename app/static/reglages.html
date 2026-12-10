@@ -136,6 +136,16 @@
         <button id="cons-inv-refresh" type="button" class="secondary small" title="Ouvre la page Empire › Inventaire du jeu et relit les niveaux (le bot doit être dans une partie)">Relever maintenant</button>
       </div>
       <div id="cons-inv" class="cons-wrap" role="region" aria-label="Niveaux des bâtiments par planète"></div>
+      <h3>ROI des lancements</h3>
+      <details class="help-box">
+        <summary>Comment ça marche ?</summary>
+        <p>Pour chaque planète et chacune des trois mines (<strong>Mine de Fer</strong>, <strong>Extracteur de Cristal</strong>, <strong>Synthétiseur d'Éther</strong>), le tableau compare ce que coûte le <strong>niveau suivant</strong> avec ce qu'il rapporte en production. Les autres bâtiments n'augmentent aucune production : ils n'y figurent pas. Tout est converti en <strong>équivalent Fer</strong> avec les valeurs du jeu (Fer 1, Cristal 1,5, Éther 3). Le <strong>coût</strong> est lu sur la carte du jeu (réductions comprises) ; le <strong>gain par heure</strong> est calculé par le bot avec les formules du jeu (production de base × niveau × 1,1<sup>niveau</sup>, palier ×1,25 aux niveaux 20, 30, 40 et 50) et le bonus de la recherche d'extraction (+8 % par niveau, lu dans l'inventaire). <strong>Remboursé en</strong> = coût ÷ gain par heure : plus c'est court, mieux c'est ; le tableau est trié du plus court au plus long. Le multiplicateur de production de l'univers et le bonus de faction ne sont lisibles nulle part dans le jeu : ils ne sont pas comptés. L'<strong>énergie en plus</strong> est celle que le niveau suivant consomme ; le tableau ne vérifie pas que la planète en produit assez. Le bouton relève les coûts en visitant chaque planète (lecture seule, aucun clic sur « Améliorer ») : le bot doit être dans une partie et libre.</p>
+      </details>
+      <div class="row inv-bar">
+        <p id="roi-info" class="inv-info" role="status" aria-live="polite"></p>
+        <button id="roi-refresh" type="button" class="secondary small" title="Visite chaque planète (page Industrie) et relit le coût du niveau suivant des trois mines ; le bot doit être dans une partie">Relever les coûts</button>
+      </div>
+      <div id="roi-table" class="cons-wrap" role="region" aria-label="ROI du niveau suivant de chaque mine par planète"></div>
     </section>
 
     <section class="tabpanel card" id="panel-researches" role="tabpanel" aria-labelledby="tab-researches" hidden>
@@ -709,6 +719,7 @@
   <script src="/static/fonctionnalites.js"></script>
   <script src="/static/planet-choice.js"></script>
   <script src="/static/constructions.js"></script>
+  <script src="/static/roi.js"></script>
   <script src="/static/transport.js"></script>
   <script src="/static/recherches.js"></script>
   <script src="/static/mode-choice.js"></script>

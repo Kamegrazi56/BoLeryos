@@ -38,6 +38,7 @@ from .preferences import Preferences
 from .builder import ConstructionPass
 from .constructions import ConstructionSettings
 from .inventory import InventoryReader, InventoryStore
+from .roi_reader import RoiReader, RoiStore
 from . import components
 from .populations import PopulationSettings
 from .quantities import LineSettings, LineSpec
@@ -187,6 +188,8 @@ class BotSession:
         self.builder = ConstructionPass(self)  # lancement des constructions (clic sur « Améliorer »)
         self.inventory = InventoryStore(settings.data_dir)  # niveaux des bâtiments de chaque planète (Empire › Inventaire)
         self.inventory_reader = InventoryReader(self, self.inventory)  # relevé de l'inventaire (lecture seule)
+        self.roi = RoiStore(settings.data_dir)  # coûts du prochain niveau des mines, par planète (ROI des constructions)
+        self.roi_reader = RoiReader(self, self.roi)  # relevé de ces coûts (lecture seule)
         self.action_log = ActionLog()  # actions envoyées par la page au serveur du jeu (observation, voir action_log.py)
         self.api_session: dict | None = None  # en-têtes d'authentification repris du navigateur pour le moteur « api » (jamais journalisés)
         browser_engine = BrowserEngine(self.supervisor._reader, self.supervisor._models_reader, self.inventory_reader)

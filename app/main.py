@@ -55,6 +55,7 @@ from .minings import RESOURCES as MINING_RESOURCES
 from .minings import MiningError
 from .hackings import HackingError
 from .probe_routes import install_probes
+from .roi import build_rows
 from .combat_recycle_routes import install_combat_recycle
 from .foundry_routes import install_foundry
 from .ruin_routes import install_ruins
@@ -652,6 +653,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         planets = [{"name": p["name"], "coords": p.get("coords", ""), "units": p.get("units", {})} for p in data["planets"]]
         return {"planets": planets, **{k: data[k] for k in ("read_at", "source", "error", "reading")}}
 
+    def _roi() -> dict:
+        """ROI du prochain niveau de chaque mine sur chaque planète : lignes calculées + date, erreur et relevé en cours."""
+        saved = bot.roi.get()
+        researches = bot.inventory.get()["researches"]
+        return {"rows": build_rows(saved["planets"], researches), "read_at": saved["read_at"], "error": saved["error"], "reading": bot.roi_reader.reading}
+
     @app.get("/api/constructions")
     async def api_constructions():
         return JSONResponse(
@@ -661,9 +668,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "planets": _known_planets(),
                 "persistent": bot.constructions.persistent,
                 "inventory": _inventory(),
+                "roi": _roi(),
             },
             headers=NO_STORE,
         )
+
+    @app.post("/api/constructions/roi/refresh")
+    async def api_constructions_roi_refresh(request: Request):
+        """Relit le coût du prochain niveau des trois mines sur chaque planète (page Industrie, lecture seule)."""
+        _check_origin(request)
+        await bot.roi_reader.refresh()
+        return JSONResponse({"roi": _roi()}, headers=NO_STORE)
 
     @app.post("/api/constructions/inventory/refresh")
     async def api_constructions_inventory_refresh(request: Request):

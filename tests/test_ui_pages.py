@@ -1,5 +1,6 @@
 """Les 4 pages (Accueil, Écran, Réglages, Suivi) dans un vrai navigateur."""
 
+import re
 import threading
 import time
 
@@ -317,6 +318,24 @@ def test_the_pause_button_puts_the_bot_off_for_a_duration_and_the_power_button_c
     assert not app.state.bot.scheduler.pause.active
     page.click("#power")
     page.wait_for_function("document.querySelector('#power').textContent === 'Bot : OFF'", timeout=5000)
+    assert errors == []
+
+
+def test_constructions_panel_ends_with_the_roi_section_read_from_the_cards(ui, game):
+    page, errors, app = ui
+    page.click("#scan-run")
+    page.wait_for_function("document.querySelectorAll('#scan-list tr').length === 4", timeout=10000)
+    page.goto(page.base + "/reglages#constructions")
+    page.wait_for_selector("#roi-table .empty-state")  # rien relevé : message clair, aucun chiffre inventé
+    # la section est tout en bas du panneau Constructions, après le tableau des niveaux
+    assert page.locator("#panel-constructions").evaluate("p => p.lastElementChild === document.getElementById('roi-table')")
+    page.click("#roi-refresh")
+    page.wait_for_function("document.querySelectorAll('#roi-table tbody tr').length === 9", timeout=30000)  # 3 planètes × 3 mines
+    heads = page.locator("#roi-table thead th").evaluate_all("h => h.map(x => x.textContent)")
+    assert heads[:3] == ["Planète", "Bâtiment", "Niveau"] and "Remboursé en" in heads
+    levels = page.locator("#roi-table tbody tr td:nth-child(3)").evaluate_all("c => c.map(x => x.textContent)")
+    assert all(re.fullmatch(r"(\d+) → (\d+)", t) and int(t.split(" → ")[1]) == int(t.split(" → ")[0]) + 1 for t in levels)
+    assert "Coûts relevés le" in page.locator("#roi-info").inner_text()
     assert errors == []
 
 
