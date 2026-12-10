@@ -7,7 +7,8 @@ Relevé sur le vrai jeu (Kael, 10/12/2026, Opérations › Piliers › Explorati
     13 000 et 123 000) ; le poids et le fret affichés sont les sommes exactes des unités saisies ;
   - gain potentiel = min(2 × poids, plafond) ; les textes du jeu disent que le butin dépend du poids engagé, du plafond ET du
     fret (« une soute pleine peut empêcher un gain », « envoyer davantage ne dépasse pas le plafond »).
-Le bot ne devine donc rien : il saisit UNE unité à la fois pour lire son poids et son fret sur la page, calcule les quantités
+Le bot ne devine donc rien : il saisit UNE unité à la fois pour lire son poids et son fret sur la page (une seule fois : la
+mémoire `exploration_units.py` les garde d'un passage à l'autre et ne les remesure que s'ils paraissent périmés), calcule les quantités
 (poids ≥ plafond / rapport, fret ≥ plafond) avec les seules unités autorisées par le joueur, les saisit, puis RELIT le panneau.
 Si le plafond n'est pas atteignable ou si la relecture ne le confirme pas, la planète est sautée : rien n'est lancé.
 """
@@ -144,42 +145,78 @@ async def _panel_after(ep, previous: dict) -> dict:
         await asyncio.sleep(READ_STEP_SECONDS)
 
 
-async def measure(ep, names: list[str], copies: int) -> tuple[list[Unit], float, dict]:
-    """Une unité à la fois : « 1 » saisi, poids et fret lus, puis « 0 ». Renvoie les unités, le rapport gain/poids et le panneau de départ."""
+async def _zero(ep, names: list[str]) -> dict:
+    """Champs des unités autorisées remis à 0, puis panneau de départ (aucune unité ne doit y être déjà comptée)."""
     for name in names:
         await _set_quantity(ep, name, 0)
     base = await read_panel(ep)
     if base["weight"] != 0:
         raise GameUiError("des unités non autorisées sont déjà sélectionnées sur la page")
-    units: list[Unit] = []
+    return base
+
+
+async def _measure_missing(ep, names: list[str], base: dict, memory) -> bool:
+    """Mesure sur la page les seules unités en stock que la mémoire ne connaît pas : « 1 » saisi, poids et fret lus, puis « 0 ».
+    Renvoie vrai si quelque chose a été mesuré."""
+    measured: dict[str, tuple[int, int]] = {}
     ratio = 0.0
     for name in names:
-        stock = base["rows"].get(name)
-        if not stock:
+        if not base["rows"].get(name) or memory.unit(name) is not None:
             continue
         await _set_quantity(ep, name, 1)
         one = await _panel_after(ep, base)
         await _set_quantity(ep, name, 0)
-        if one["weight"] > 0:
-            ratio = ratio or one["gain"] / one["weight"]
-            units.append(Unit(name, stock // copies, one["weight"], one["cargo"]))
+        measured[name] = (one["weight"], one["cargo"])
+        if one["weight"] > 0 and not ratio:
+            ratio = one["gain"] / one["weight"]
         await _panel_after(ep, one)
-    return units, ratio, base
+    if measured:
+        memory.remember(measured, ratio)
+    return bool(measured)
 
 
-async def auto_fill(ep, names: list[str], copies: int) -> str:
-    """Règle les quantités des unités autorisées pour atteindre le plafond. Renvoie "" si c'est fait et confirmé, sinon la raison
-    pour laquelle la planète doit être sautée (aucune unité n'est alors lancée)."""
-    units, ratio, base = await measure(ep, names, copies)
+async def _fill(ep, names: list[str], copies: int, base: dict, memory) -> tuple[str, dict, dict]:
+    """(raison d'échec, quantités, panneau relu) : calcule avec la mémoire, saisit, relit et compare au calcul."""
+    units = []
+    for name in names:
+        known = memory.unit(name)
+        if base["rows"].get(name) and known and known["weight"] > 0:
+            units.append(Unit(name, base["rows"][name] // copies, known["weight"], known["cargo"]))
     if not units:
-        return "aucune unité autorisée n'est disponible sur cette planète"
-    plan, why = plan_quantities(base["cap"], ratio, units)
+        return "aucune unité autorisée n'est disponible sur cette planète", {}, base
+    plan, why = plan_quantities(base["cap"], memory.ratio, units)
     if why:
-        return why
+        return why, {}, base
     for name, quantity in plan.items():
         await _set_quantity(ep, name, quantity)
     final = await _panel_after(ep, base)
+    expected = sum(q * next(u.weight for u in units if u.name == n) for n, q in plan.items())
+    if final["weight"] != expected:
+        return f"poids lu sur la page ({final['weight']}) différent du calcul ({expected})", plan, final
     if final["gain"] < final["cap"] or final["cargo"] < final["cap"]:
-        return (f"contrôle après saisie : gain potentiel {final['gain']} et fret {final['cargo']} pour un plafond de "
-                f"{final['cap']}, rien n'est lancé")
+        return (f"contrôle après saisie : gain potentiel {_n(final['gain'])} et fret {_n(final['cargo'])} pour un plafond de "
+                f"{_n(final['cap'])}, rien n'est lancé"), plan, final
+    return "", plan, final
+
+
+async def auto_fill(ep, names: list[str], copies: int, planet: str) -> str:
+    """Règle les quantités des unités autorisées pour atteindre le plafond. Renvoie "" si c'est fait et confirmé, sinon la raison
+    pour laquelle la planète doit être sautée (aucune unité n'est alors lancée). Poids et fret viennent de la mémoire ; si le
+    résultat ne convient pas alors que rien n'a été mesuré ce jour-là, la mémoire est jugée périmée : tout est remesuré une fois."""
+    memory = ep.units_memory
+    base = await _zero(ep, names)
+    measured_now = await _measure_missing(ep, names, base, memory)
+    why, plan, final = await _fill(ep, names, copies, base, memory)
+    if why and not measured_now:
+        memory.forget()
+        base = await _zero(ep, names)
+        measured_now = await _measure_missing(ep, names, base, memory)
+        why, plan, final = await _fill(ep, names, copies, base, memory)
+    if why:
+        return why
+    memory.record_sent(planet, plan, final["weight"], final["gain"], final["cap"], final["cargo"], copies)
+    sent = ", ".join(f"{q} × {n}" for n, q in plan.items())
+    ep.bot.log(f"Exploration : {planet} : composition automatique — {sent} ; poids {_n(final['weight'])}, gain potentiel "
+               f"{_n(final['gain'])} sur un plafond de {_n(final['cap'])} ({round(100 * final['gain'] / final['cap'])} %), fret {_n(final['cargo'])} "
+               f"({'poids et fret mesurés' if measured_now else 'poids et fret repris de la mémoire'}).", event=True)
     return ""

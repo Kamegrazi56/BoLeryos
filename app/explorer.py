@@ -23,6 +23,7 @@ from . import builder, human, interruptions
 from .builder import UNCONFIRMED_LIMIT, ConstructionPass
 from .exploration_returns import ReturnsTimer
 from .exploration_auto import auto_fill
+from .exploration_units import UnitMemory
 from .exploration_map import formula_distance, nearest_from_objects, parse_address  # noqa: F401 — réexportés (tests)
 from .explorations import METHODS, plans
 from .slots import MISSIONS_COUNT_JS, allowance
@@ -225,6 +226,7 @@ class ExplorationPass(ReturnsTimer, ConstructionPass):
     def __init__(self, bot, store) -> None:
         super().__init__(bot)
         self.store = store
+        self.units_memory = UnitMemory(self.settings.data_dir)  # poids et fret des unités, dernier envoi (GRAZI-224)
         self.scanning = False
         self._target_debug = ""  # ce que montrait le champ Cible au dernier refus
         self.last_counters: dict | None = None  # derniers compteurs d'exploration lus (quota du jour, places actives)
@@ -636,7 +638,7 @@ class ExplorationPass(ReturnsTimer, ConstructionPass):
         if not await self._fill_target(breach["address"]):
             self._skip(planet, f"cible {breach['address']} refusée par le jeu")
             return None
-        reason = await self._compose(s)
+        reason = await self._compose(s, planet)
         if reason:
             self._skip(planet, reason)
             return None
@@ -667,12 +669,12 @@ class ExplorationPass(ReturnsTimer, ConstructionPass):
         await self._confirm(before, sentence)
         return sentence
 
-    async def _compose(self, s: dict) -> str:
+    async def _compose(self, s: dict, planet: str) -> str:
         """Compose l'envoi (modèle du jeu, quantités du joueur ou quantités calculées). Renvoie "" ou la raison pour sauter la planète."""
         if s["composition"] == "auto":  # les copies d'abord : le stock utilisable par exploration en dépend
             if not await self._choose("Copies", s["copies"]):
                 return f"{s['copies']} copie(s) impossible(s) (places actives)"
-            return await auto_fill(self, s["auto_units"], s["copies"])
+            return await auto_fill(self, s["auto_units"], s["copies"], planet)
         if s["composition"] == "model":
             return "" if await self._apply_model(s["model"]) else f"modèle « {s['model']} » introuvable"
         for name, qty in s["units"].items():

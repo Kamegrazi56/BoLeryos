@@ -134,3 +134,74 @@ def test_a_lower_cap_gives_a_smaller_send(game_client, game):
 
 def client_events(client):
     return client.app.state.bot.events(50)
+
+
+# ------------------------------------------------------------------------------ mémoire entre les passages (GRAZI-224)
+def test_the_unit_memory_is_saved_forgotten_and_reloaded(tmp_path):
+    from app.exploration_units import UnitMemory
+
+    memory = UnitMemory(str(tmp_path))
+    memory.remember({"Soldat": (7, 0), "Grand Transporteur": (13000, 123000)}, 2.0)
+    memory.record_sent("Colonie 2", {"Soldat": 10}, 70, 140, 919262, 0, 1)
+    again = UnitMemory(str(tmp_path))
+    assert again.unit("Soldat") == {"weight": 7, "cargo": 0} and again.ratio == 2.0 and again.unit("Faucheur Cinétique") is None
+    assert again.last_sent("Colonie 2")["plan"] == {"Soldat": 10}
+    again.forget()
+    assert again.unit("Soldat") is None and again.ratio == 0.0 and again.last_sent("Colonie 2") is not None  # le dernier envoi est gardé
+    (tmp_path / "exploration_units.json").write_text("pas du json", encoding="utf8")
+    assert UnitMemory(str(tmp_path)).unit("Soldat") is None  # fichier illisible : tout sera remesuré
+
+
+def _counting(monkeypatch):
+    from app import exploration_auto
+
+    calls = []
+    real = exploration_auto._set_quantity
+
+    async def counting(ep, name, quantity):
+        calls.append((name, quantity))
+        await real(ep, name, quantity)
+
+    monkeypatch.setattr(exploration_auto, "_set_quantity", counting)
+    return calls
+
+
+def test_the_second_pass_reuses_the_remembered_weights_and_does_not_measure_again(game_client, game, monkeypatch):
+    _scan(game_client)
+    _set(game_client)
+    calls = _counting(monkeypatch)
+    _run(game_client)
+    first = len(calls)
+    assert (("Soldat", 1) in calls) and (("Grand Transporteur", 1) in calls)  # première fois : une unité à la fois
+    calls.clear()
+    _run(game_client)
+    assert len(_launched(game)) == 2 and ("Soldat", 1) not in calls and ("Grand Transporteur", 1) not in calls
+    assert len(calls) < first  # remise à zéro + saisie des quantités, sans mesure
+    messages = [e["msg"] for e in client_events(game_client)]
+    assert any("poids et fret mesurés" in m for m in messages) and any("repris de la mémoire" in m for m in messages)
+
+
+def test_each_launch_is_recorded_with_the_gain_against_the_cap(game_client, game):
+    _scan(game_client)
+    _set(game_client)
+    _run(game_client)
+    (action,) = _launched(game)
+    memory = game_client.app.state.bot.explorer.units_memory
+    sent = memory.last_sent(CONCORDE)
+    assert sent["plan"] == action["units"] and sent["cap"] == CAP and sent["gain"] == CAP and sent["cargo"] >= CAP
+    line = next(e["msg"] for e in client_events(game_client) if "composition automatique" in e["msg"])
+    assert "plafond de 919 262 (100 %)" in line and "× Soldat" in line and "× Grand Transporteur" in line
+
+
+def test_stale_remembered_weights_are_detected_and_measured_again(game_client, game, monkeypatch):
+    _scan(game_client)
+    _set(game_client)
+    _run(game_client)
+    new = {"Soldat": [8, 0], "Grand Transporteur": [14000, 130000], "Petit Transporteur": [4500, 24600]}
+    game.set_exp(weights=new)  # le jeu a changé les poids : la mémoire est périmée
+    calls = _counting(monkeypatch)
+    _run(game_client)
+    assert ("Soldat", 1) in calls  # relu après détection
+    second = _launched(game)[1]["units"]
+    assert sum(q * new[n][0] for n, q in second.items()) * 2 >= CAP and sum(q * new[n][1] for n, q in second.items()) >= CAP
+    assert game_client.app.state.bot.explorer.units_memory.unit("Soldat") == {"weight": 8, "cargo": 0}
