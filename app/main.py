@@ -33,6 +33,7 @@ from .populations import POPULATIONS, PopulationError
 from .researches import RESEARCHES, ResearchError
 from .features import FEATURES, FeaturesError
 from .quest_catalog import QUEST_TYPES
+from .quest_settings import QuestSettingsError
 from .preferences import MAX_MENU_ENTRIES, MAX_UNIVERSE_LENGTH, PreferencesError
 from .quantities import LineError
 from .explorations import METHODS, PILLAR_UNITS, ExplorationError
@@ -263,6 +264,11 @@ class MiningRequest(BaseModel):
     slots: int = Field(default=1, ge=0, le=100)
     delay_min: int | None = Field(default=None, ge=0, le=100_000)
     delay_max: int | None = Field(default=None, ge=0, le=100_000)
+
+
+class QuestSettingsRequest(BaseModel):
+    accept: list[str] = Field(default_factory=list, max_length=100)
+    reroll: list[str] = Field(default_factory=list, max_length=100)
 
 
 class AllianceRequest(BaseModel):
@@ -1137,13 +1143,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, detail=exc.errors) from exc
         return JSONResponse({"settings": saved, "persistent": bot.alliance.persistent}, headers=NO_STORE)
 
-    # --- Quêtes quotidiennes : liste de tous les types de quêtes du jeu (lecture seule) -----------
-    @app.get("/api/quests")
-    async def api_quests():
+    # --- Quêtes quotidiennes : tous les types de quêtes du jeu, et les cases « accepter » / « actualiser » -----------
+    def _quests_payload() -> dict:
         labels = {f.id: f.label for f in FEATURES}
         types = [{"key": t.key, "title": t.title, "category": t.category, "method": t.exploration_method,
                   "features": [{"id": f, "label": labels.get(f, f)} for f in t.features]} for t in QUEST_TYPES]
-        return JSONResponse({"types": types}, headers=NO_STORE)
+        store = bot.quest_settings
+        return {"types": types, "settings": store.get(), "customized": store.customized, "persistent": store.persistent}
+
+    @app.get("/api/quests")
+    async def api_quests():
+        return JSONResponse(_quests_payload(), headers=NO_STORE)
+
+    @app.put("/api/quests")
+    async def api_quests_put(body: QuestSettingsRequest, request: Request):
+        _check_origin(request)
+        try:
+            bot.quest_settings.replace(body.model_dump())
+        except QuestSettingsError as exc:
+            raise HTTPException(422, detail=exc.errors) from exc
+        return JSONResponse(_quests_payload(), headers=NO_STORE)
 
     # --- Scan des Errants : classement par points et positions, à la demande ou une fois par jour -----------
     def _errants_payload() -> dict:

@@ -1,8 +1,15 @@
-// Quêtes quotidiennes : liste en lecture seule de tous les types de quêtes du jeu, par catégorie, avec la fonctionnalité du bot liée.
+// Quêtes quotidiennes : tous les types de quêtes du jeu, par catégorie, avec deux cases par type — « Accepter » (le bot accepte la
+// carte quand elle apparaît) et « Actualiser » (le bot a le droit de la remplacer). Enregistré tout seul à chaque case.
 (() => {
   const { el } = window.ui;
   const $ = (id) => document.getElementById(id);
+  const api = "/api/quests";
   const METHODS = { PILLARS: "exploration par les Piliers", FLEET: "exploration par la Flotte" };
+  let types = [];
+  const chosen = { accept: new Set(), reroll: new Set() };
+
+  const say = (text, kind) => { $("quests-msg").textContent = text; $("quests-msg").className = "msg " + (kind || ""); };
+  const errorText = (body) => (Array.isArray(body.detail) ? body.detail.join(" · ") : body.detail || "Refusé.");
 
   function linked(type) {
     if (!type.features.length) return el("span", { className: "quest-none", textContent: "Pas gérée par le bot" });
@@ -10,23 +17,47 @@
     return el("span", { textContent: names + (type.method ? ` (${METHODS[type.method]})` : "") });
   }
 
-  function render(types) {
+  async function save() {
+    say("Enregistrement…");
+    try {
+      const res = await fetch(api, { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accept: [...chosen.accept], reroll: [...chosen.reroll] }) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { say(errorText(body), "error"); await load(); return; }
+      say("Enregistré.", "ok");
+    } catch { say("Enregistrement impossible : le bot ne répond pas.", "error"); }
+  }
+
+  function box(type, field, label) {
+    const input = el("input", { type: "checkbox", checked: chosen[field].has(type.key), ariaLabel: `${label} : ${type.title}` });
+    input.addEventListener("change", () => {
+      chosen[field][input.checked ? "add" : "delete"](type.key);
+      save();
+    });
+    return el("label", { className: "quest-box" }, input, document.createTextNode(" " + label));
+  }
+
+  function render() {
     const groups = new Map();
     types.forEach((t) => groups.set(t.category, [...(groups.get(t.category) || []), t]));
-    const sections = [...groups].map(([name, items]) => el("section", {},
+    $("quests-list").replaceChildren(...[...groups].map(([name, items]) => el("section", {},
       el("h3", { textContent: `${name} (${items.length})` }),
       el("ul", { className: "quest-types" }, ...items.map((t) => el("li", {},
-        el("strong", { textContent: t.title }), document.createTextNode(" — "), linked(t))))));
-    $("quests-list").replaceChildren(...sections);
+        el("div", { className: "quest-line" }, el("strong", { textContent: t.title }), document.createTextNode(" — "), linked(t)),
+        el("div", { className: "quest-boxes" }, box(t, "accept", "Accepter"), box(t, "reroll", "Actualiser"))))))));
     const handled = types.filter((t) => t.features.length).length;
     $("quests-status").textContent = `${types.length} types de quêtes dans le jeu ; le bot sait en remplir ${handled}.`;
   }
 
   async function load() {
     try {
-      const res = await fetch("/api/quests");
+      const res = await fetch(api);
       if (!res.ok) throw new Error(String(res.status));
-      render((await res.json()).types);
+      const body = await res.json();
+      types = body.types;
+      chosen.accept = new Set(body.settings.accept);
+      chosen.reroll = new Set(body.settings.reroll);
+      render();
     } catch { $("quests-status").textContent = "Liste indisponible : le bot ne répond pas."; }
   }
 

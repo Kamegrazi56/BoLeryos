@@ -2,7 +2,8 @@
 
 import pytest
 
-from app.quest_catalog import doable, kind_of
+from app.quest_catalog import QUEST_TYPES, doable, kind_of
+from app.quest_settings import defaults
 from app.quests import decide
 
 
@@ -12,6 +13,12 @@ def _card(title, status="Disponible", buttons=("Accepter", "Actualiser")):
 
 def _board(cards, accepted=0, rerolls=0, occupied=0):
     return {"accepted": accepted, "rerolls": rerolls, "occupied": occupied, "cards": cards}
+
+
+def _decide(board, enabled, method="", accept=None, reroll=None):
+    """`decide` avec les cases par défaut des réglages, sauf indication contraire."""
+    base = defaults()
+    return decide(board, enabled, method, set(base["accept"] if accept is None else accept), set(base["reroll"] if reroll is None else reroll))
 
 
 FOUILLES = "Terminer des fouilles : 5"
@@ -40,12 +47,12 @@ def test_a_quest_needs_an_enabled_feature_and_the_right_exploration_method():
 def test_claim_comes_first_then_accept_then_reroll():
     done = _card("Terminer des bâtiments : 1", "Réussie", ("Récupérer",))
     board = _board([_card(ATTAQUES), done, _card(FOUILLES)], occupied=1)
-    first = decide(board, {"excavations"}, "")
+    first = _decide(board, {"excavations"}, "")
     assert (first.verb, first.index) == ("Récupérer", 1)
     board = _board([_card(ATTAQUES), _card(FOUILLES)])
-    action = decide(board, {"excavations"}, "")
+    action = _decide(board, {"excavations"}, "")
     assert (action.verb, action.index) == ("Accepter", 1)
-    action = decide(_board([_card(ATTAQUES)]), {"excavations"}, "")
+    action = _decide(_board([_card(ATTAQUES)]), {"excavations"}, "")
     assert (action.verb, action.index) == ("Actualiser", 0)
 
 
@@ -54,15 +61,15 @@ def test_claim_comes_first_then_accept_then_reroll():
 ])
 def test_no_accept_or_reroll_when_the_game_limits_are_reached(counters):
     board = _board([_card(FOUILLES), _card(ATTAQUES)], **counters)
-    assert decide(board, {"excavations"}, "") is None
+    assert _decide(board, {"excavations"}, "") is None
 
 
 def test_no_reroll_after_three_and_never_a_disabled_button():
-    assert decide(_board([_card(ATTAQUES)], rerolls=3), {"excavations"}, "") is None
+    assert _decide(_board([_card(ATTAQUES)], rerolls=3), {"excavations"}, "") is None
     locked = _card(FOUILLES)
     locked["buttons"][0]["disabled"] = True
-    assert decide(_board([locked]), {"excavations"}, "") is None
-    assert decide(_board([_card(FOUILLES)], accepted=None), {"excavations"}, "") is None  # compteur illisible : rien
+    assert _decide(_board([locked]), {"excavations"}, "") is None
+    assert _decide(_board([_card(FOUILLES)], accepted=None), {"excavations"}, "") is None  # compteur illisible : rien
 
 
 # --- Passage complet sur le faux jeu -----------------------------------------------------------------------------------
@@ -115,11 +122,78 @@ def test_the_catalog_lists_every_quest_type_of_the_game_once():
     assert all(kind_of(t.title + " : 3") is t for t in QUEST_TYPES)  # chaque intitulé se reconnaît sur une carte
 
 
-def test_api_quests_returns_all_types_with_the_bot_feature_that_fills_them(game_client):
-    data = game_client.get("/api/quests").json()["types"]
-    assert len(data) == 36
-    fouilles = next(t for t in data if t["key"] == "finish_excavations")
+# --- Cases « Accepter » / « Actualiser » par type ---------------------------------------------------------------------------
+
+def test_defaults_reproduce_the_old_behaviour_accept_what_the_bot_fills_reroll_the_rest():
+    base = defaults()
+    assert set(base["accept"]) == {t.key for t in QUEST_TYPES if t.features}
+    assert set(base["reroll"]) == {t.key for t in QUEST_TYPES if not t.features}
+    assert not set(base["accept"]) & set(base["reroll"])
+
+
+def test_an_unticked_type_is_neither_accepted_nor_rerolled():
+    board = _board([_card(FOUILLES), _card(ATTAQUES)])
+    assert _decide(board, {"excavations"}, accept=[], reroll=[]) is None
+
+
+def test_a_ticked_type_the_bot_cannot_fill_is_accepted_for_the_player_to_do():
+    board = _board([_card(ATTAQUES)])
+    action = _decide(board, set(), accept=["perform_pvp_attacks"])
+    assert (action.verb, action.title) == ("Accepter", ATTAQUES)
+
+
+def test_a_ticked_type_the_bot_fills_needs_its_feature_enabled_otherwise_it_is_rerolled_if_allowed():
+    board = _board([_card(FOUILLES)])
+    assert _decide(board, set(), accept=["finish_excavations"], reroll=[]) is None  # fonctionnalité Fouilles désactivée
+    action = _decide(board, set(), accept=["finish_excavations"], reroll=["finish_excavations"])
+    assert action.verb == "Actualiser"
+
+
+def test_a_type_can_be_ticked_for_reroll_even_when_the_bot_fills_it():
+    board = _board([_card(FOUILLES)])
+    action = _decide(board, {"excavations"}, accept=[], reroll=["finish_excavations"])
+    assert action.verb == "Actualiser"
+
+
+def test_api_quests_returns_every_type_and_the_ticked_boxes(game_client):
+    body = game_client.get("/api/quests").json()
+    assert len(body["types"]) == 36 and body["customized"] is False
+    assert set(body["settings"]["accept"]) == {t.key for t in QUEST_TYPES if t.features}
+    fouilles = next(t for t in body["types"] if t["key"] == "finish_excavations")
     assert fouilles["features"] == [{"id": "excavations", "label": "Fouilles"}]
-    pillars = next(t for t in data if t["key"] == "finish_explorations_pillars")
-    assert pillars["method"] == "PILLARS"
-    assert next(t for t in data if t["key"] == "perform_pvp_attacks")["features"] == []  # jamais remplie par le bot
+    assert next(t for t in body["types"] if t["key"] == "finish_explorations_pillars")["method"] == "PILLARS"
+    assert next(t for t in body["types"] if t["key"] == "perform_pvp_attacks")["features"] == []
+
+
+def test_api_saves_the_boxes_and_refuses_unknown_types(game_client):
+    ok = game_client.put("/api/quests", json={"accept": ["finish_excavations"], "reroll": ["spend_echos"]}, headers={"Origin": "http://testserver"})
+    assert ok.status_code == 200 and ok.json()["customized"] is True
+    assert game_client.get("/api/quests").json()["settings"] == {"accept": ["finish_excavations"], "reroll": ["spend_echos"]}
+    assert game_client.app.state.bot.quest_settings.accepts() == {"finish_excavations"}
+    bad = game_client.put("/api/quests", json={"accept": ["inconnu"], "reroll": []}, headers={"Origin": "http://testserver"})
+    assert bad.status_code == 422
+    assert game_client.get("/api/quests").json()["settings"]["accept"] == ["finish_excavations"]  # refus : rien n'a changé
+
+
+def test_the_saved_boxes_survive_a_restart(tmp_path):
+    from app.quest_settings import QuestSettings
+
+    first = QuestSettings(str(tmp_path))
+    first.replace({"accept": ["spend_echos", "finish_buildings"], "reroll": []})
+    again = QuestSettings(str(tmp_path))
+    assert again.customized and again.accepts() == {"spend_echos", "finish_buildings"} and again.rerolls() == set()
+
+
+def test_a_pass_follows_the_boxes_of_the_player(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "excavations")
+    bot.quest_settings.replace({"accept": ["finish_excavations", "finish_excavation_hours"], "reroll": ["perform_pvp_attacks"]})
+    game.set_daily(
+        [{"title": "Terminer des bâtiments : 2", "status": "Disponible", "progress": 0, "goal": 2},
+         {"title": ATTAQUES, "status": "Disponible", "progress": 0, "goal": 3},
+         {"title": FOUILLES, "status": "Disponible", "progress": 0, "goal": 5}],
+        pool=["Terminer des fouilles pour cumuler : 4 h"])
+    result = game_client.portal.call(bot.quest_pass.run_pass)
+    assert result.startswith("quêtes : 2 acceptée(s), 1 actualisée(s)"), result
+    assert _dq(game) == [("accept", FOUILLES), ("reroll", "Terminer des fouilles pour cumuler : 4 h"),
+                         ("accept", "Terminer des fouilles pour cumuler : 4 h")]  # « Terminer des bâtiments » : aucune case, laissée telle quelle

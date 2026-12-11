@@ -1361,13 +1361,26 @@ def test_errants_probe_reset_button_empties_the_list_after_a_confirmation(ui):
     assert errors == []
 
 
-def test_the_quests_tab_lists_every_quest_type_of_the_game_read_only(ui):
-    page, errors, _ = ui
+def test_the_quests_tab_lists_every_type_with_accept_and_reroll_boxes_saved_on_change(ui):
+    page, errors, app = ui
     page.goto(page.base + "/reglages#quests")
     page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
     assert page.locator("#quests-list li").count() == 36
     assert "36 types de quêtes dans le jeu ; le bot sait en remplir 19." in page.locator("#quests-status").inner_text()
-    assert page.locator("#quests-list li", has_text="Terminer des fouilles pour cumuler").inner_text().endswith("Fouilles")
+    assert page.locator("#quests-list li", has_text="Terminer des fouilles pour cumuler").locator(".quest-line").inner_text().endswith("Fouilles")
     assert "Pas gérée par le bot" in page.locator("#quests-list li", has_text="Mener des attaques PvP").inner_text()
-    assert page.locator("#quests-list input, #quests-list select, #quests-list button").count() == 0  # liste en lecture seule à cette étape
+    assert page.locator("#quests-list input[type=checkbox]").count() == 72
+    # réglage de départ : accepte ce que le bot sait remplir, actualise le reste
+    assert page.get_by_label("Accepter : Terminer des fouilles", exact=True).is_checked()
+    assert not page.get_by_label("Actualiser : Terminer des fouilles", exact=True).is_checked()
+    assert page.get_by_label("Actualiser : Mener des attaques PvP", exact=True).is_checked()
+    page.get_by_label("Accepter : Dépenser des Échos", exact=True).check()
+    page.get_by_label("Actualiser : Mener des attaques PvP", exact=True).uncheck()
+    page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
+    store = app.state.bot.quest_settings
+    assert "spend_echos" in store.accepts() and "perform_pvp_attacks" not in store.rerolls()
+    page.reload()
+    page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
+    assert page.get_by_label("Accepter : Dépenser des Échos", exact=True).is_checked()  # les cases reviennent après rechargement
+    assert not page.get_by_label("Actualiser : Mener des attaques PvP", exact=True).is_checked()
     assert errors == []

@@ -753,3 +753,6 @@ ul.quest-types { list-style: none; margin: 4px 0 14px; padding: 0; }
 ul.quest-types li { padding: 4px 0; border-bottom: 1px solid var(--border); }
 #quests-list h3 { margin: 16px 0 4px; }
 .quest-none { color: var(--muted); }
+#quests-list .quest-types li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 18px; align-items: center; }
+#quests-list .quest-boxes { display: flex; gap: 16px; }
+#quests-list .quest-box { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; }

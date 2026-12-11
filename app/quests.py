@@ -4,8 +4,8 @@ Structure d'après le code public du jeu (11/12/2026) : section « Quêtes quoti
 « N/3 actualisations », « N/2 occupées ») et des cartes (`article`) : titre (h3), état (Disponible, Active, Réussie, Réclamée,
 Expirée) et boutons « Accepter » + « Actualiser » (carte disponible) ou « Récupérer » (carte réussie). Limites du jeu : 5 quêtes
 acceptées par jour, 3 actualisations par jour, 2 cartes occupées (active ou réussie non récupérée) en même temps.
-Le bot suit une règle simple : il récupère ce qui est réussi, accepte les quêtes que ses fonctionnalités activées font avancer
-(voir `quest_catalog`), et actualise celles qu'il ne sait pas remplir tant qu'il reste des actualisations. Il ne touche jamais
+Le bot récupère ce qui est réussi, accepte les types cochés « Accepter » et actualise les types cochés « Actualiser » (réglages,
+`quest_settings` ; par défaut : il accepte ce que ses fonctionnalités activées font avancer et actualise le reste). Il ne touche jamais
 aux onglets Missions et Événements ni au reste du jeu.
 """
 
@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from . import human
 from .builder import ConstructionPass
 from .planets import GameUiError, Interrupted
-from .quest_catalog import doable
+from .quest_catalog import doable, kind_of
 
 MISSIONS_PATH = "missions"
 PAGE_WAIT_SECONDS = 10.0
@@ -74,8 +74,12 @@ def _can(card: dict, label: str) -> bool:
     return any(b["label"].casefold() == label.casefold() and not b["disabled"] for b in card["buttons"])
 
 
-def decide(board: dict, enabled: set[str], method: str) -> Action | None:
-    """La prochaine action utile, ou None quand il n'y a plus rien à faire. Pur : ne touche pas à la page."""
+def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll: set[str]) -> Action | None:
+    """La prochaine action utile, ou None quand il n'y a plus rien à faire. Pur : ne touche pas à la page.
+
+    `accept` / `reroll` : clés des types cochés dans les réglages. Un type que le bot sait remplir n'est accepté que si sa
+    fonctionnalité est activée (sinon la quête resterait occupée sans avancer) ; un type qu'il ne sait pas remplir, une fois
+    coché, est accepté : le joueur s'en charge lui-même."""
     cards = board["cards"]
     for i, card in enumerate(cards):
         if _can(card, "Récupérer"):
@@ -83,12 +87,13 @@ def decide(board: dict, enabled: set[str], method: str) -> Action | None:
     accepted, rerolls, occupied = board["accepted"], board["rerolls"], board["occupied"]
     if None in (accepted, rerolls, occupied) or accepted >= MAX_ACCEPTED or occupied >= MAX_OCCUPIED:
         return None
-    for i, card in enumerate(cards):
-        if card["status"].casefold() == "disponible" and doable(card["title"], enabled, method) and _can(card, "Accepter"):
+    free = [(i, card, kind_of(card["title"])) for i, card in enumerate(cards) if card["status"].casefold() == "disponible"]
+    for i, card, kind in free:
+        if kind and kind.key in accept and (not kind.features or doable(card["title"], enabled, method)) and _can(card, "Accepter"):
             return Action("Accepter", i, card["title"])
-    if rerolls < MAX_REROLLS and enabled:  # aucune fonctionnalité liée : actualiser ne servirait qu'à brûler les actualisations du jour
-        for i, card in enumerate(cards):
-            if card["status"].casefold() == "disponible" and not doable(card["title"], enabled, method) and _can(card, "Actualiser"):
+    if rerolls < MAX_REROLLS:
+        for i, card, kind in free:
+            if kind and kind.key in reroll and _can(card, "Actualiser"):
                 return Action("Actualiser", i, card["title"])
     return None
 
@@ -119,7 +124,7 @@ class QuestPass(ConstructionPass):
                 return "aucune quête quotidienne affichée"
             enabled, method = self._enabled(), str(self.bot.explorations.get().get("method", ""))
             for _ in range(MAX_STEPS):
-                action = decide(board, enabled, method)
+                action = decide(board, enabled, method, self.bot.quest_settings.accepts(), self.bot.quest_settings.rerolls())
                 if action is None:
                     break
                 board = await self._apply(action, board)
