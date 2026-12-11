@@ -157,6 +157,9 @@ def initial_state():
                      {"name": "Réaliser 3 attaques", "progress": 0, "goal": 3, "claimed": False, "reward": "+5 Astrium, +5 XP"},
                      {"name": "Cumuler 5 jours de connexion", "progress": 5, "goal": 5, "claimed": True, "reward": "+15 XP"}],
         "quests": [{"name": "Quête d'essai", "progress": 1, "goal": 1, "claimed": False, "reward": "+1 XP"}],
+        # Quêtes quotidiennes (structure du code public du jeu, 11/12/2026) : None = ancien onglet d'essai ; sinon
+        # {"accepted", "rerolls", "cards": [{"title", "status", "progress", "goal"}], "pool": [titres des cartes tirées à l'actualisation]}
+        "daily": None,
         # Alliance › Techs : jetons (6 au plus) et technologies ; une seule est la priorité de dons (vrai jeu, 08/11)
         "alliance": {"tokens": 5, "max": 6, "priority": "Forge du Bastion", "no_effect": False, "leader": True,
                      "techs": [{"name": "Forge du Bastion", "progress": 47, "need": 300},
@@ -568,7 +571,23 @@ function allianceMain() {
     + (ui.allyMsg ? `<div class="toast">${ui.allyMsg}</div>` : '');
 }
 // Missions : onglets Missions / Quêtes / Événements ; « Récupérer » quand l'objectif est atteint (vrai jeu, 08/11).
+function dailyQuestsSection() {
+  const d = state.daily, busy = d.cards.filter((c) => c.status === 'Active' || c.status === 'Réussie').length;
+  const cell = (n, max, word) => `<div><div>${n}/${max}</div><div>${word}</div></div>`;
+  const cards = d.cards.map((c, i) => {
+    const buttons = c.status === 'Disponible'
+      ? `<button type="button" class="dq" data-act="accept" data-i="${i}"${busy >= 2 ? ' disabled aria-disabled="true"' : ''}>Accepter</button><button type="button" class="dq" data-act="reroll" data-i="${i}">Actualiser</button>`
+      : c.status === 'Réussie' ? `<button type="button" class="dq" data-act="claim" data-i="${i}">Récupérer</button>` : '';
+    return `<article><header><span>${c.status}</span><h3>${c.title}</h3></header><div><span>${c.progress}/${c.goal}</span></div><div>${buttons}</div></article>`;
+  }).join('');
+  return `<section aria-label="Quêtes quotidiennes"><h2>Quêtes quotidiennes</h2><div>${cell(d.accepted, 5, 'acceptées')}${cell(d.rerolls, 3, 'actualisations')}${cell(busy, 2, 'occupées')}</div><div>${cards}</div></section>`;
+}
 function missionsMain() {
+  if (ui.missionTab === 'quests' && state.daily) {
+    return '<h2>Missions</h2><div role="tablist">' + [['missions', 'Missions'], ['quests', 'Quêtes'], ['events', 'Événements']].map(([k, n]) =>
+      `<button type="button" role="tab" class="mtab" data-k="${k}" aria-selected="${ui.missionTab === k}">${n}</button>`).join('')
+      + '<button type="button">Actualiser</button></div>' + dailyQuestsSection();
+  }
   const tabs = [['missions', 'Missions'], ['quests', 'Quêtes'], ['events', 'Événements']].map(([k, n]) =>
     `<button type="button" role="tab" class="mtab" data-k="${k}" aria-selected="${ui.missionTab === k}">${n}</button>`).join('');
   const list = ui.missionTab === 'missions' ? state.missions : ui.missionTab === 'quests' ? state.quests : [];
@@ -846,6 +865,7 @@ function render() {
     setTimeout(() => { ui.missionMsg = null; render(); }, 3000);
     await load();
   });
+  document.querySelectorAll('.dq').forEach((b) => b.onclick = async () => { await post('/api/dquest', {action: b.dataset.act, index: +b.dataset.i}); await load(); });
   document.querySelectorAll('.allytab').forEach((b) => b.onclick = () => { ui.allyTab = b.dataset.k; render(); });
   document.querySelectorAll('.star').forEach((b) => b.onclick = () => post('/api/_forbidden', {what: 'Changer la priorité de dons'}));
   document.querySelectorAll('.tok').forEach((b) => b.onclick = async () => {
@@ -1596,6 +1616,32 @@ def create_mock_game() -> FastAPI:
         item["claimed"] = True
         g["actions"].append({"kind": "claim", "list": body["list"], "name": item["name"]})
         return {"message": "5 Astrium et 5 XP réclamés."}
+
+    @app.post("/api/dquest")
+    async def daily_quest(request: Request):
+        """Accepter, actualiser ou récupérer une carte de quête quotidienne (limites du jeu : 5 / 3 / 2 cartes occupées)."""
+        g, body = app.state.game, await request.json()
+        d, card = g["daily"], g["daily"]["cards"][int(body["index"])]
+        busy = sum(1 for c in d["cards"] if c["status"] in ("Active", "Réussie"))
+        act = body["action"]
+        if act == "accept" and card["status"] == "Disponible" and d["accepted"] < 5 and busy < 2:
+            card["status"], d["accepted"] = "Active", d["accepted"] + 1
+            if card["progress"] >= card["goal"]:
+                card["status"] = "Réussie"
+        elif act == "reroll" and card["status"] == "Disponible" and d["rerolls"] < 3 and d["pool"]:
+            card.update(title=d["pool"].pop(0), progress=0, goal=5)
+            d["rerolls"] += 1
+        elif act == "claim" and card["status"] == "Réussie":
+            card["status"] = "Réclamée"
+        else:
+            raise HTTPException(409, "action refusée")
+        g["actions"].append({"kind": "dquest", "verb": act, "title": card["title"]})
+        return {"ok": True}
+
+    @app.post("/api/_daily")
+    async def set_daily(request: Request):
+        app.state.game["daily"] = await request.json()
+        return {"ok": True}
 
     @app.post("/api/token")
     async def token(request: Request):

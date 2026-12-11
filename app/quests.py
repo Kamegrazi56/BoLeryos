@@ -1,0 +1,178 @@
+"""Quêtes quotidiennes : onglet Missions › Quêtes, automatique et sans réglage.
+
+Structure d'après le code public du jeu (11/12/2026) : section « Quêtes quotidiennes » avec trois compteurs (« N/5 acceptées »,
+« N/3 actualisations », « N/2 occupées ») et des cartes (`article`) : titre (h3), état (Disponible, Active, Réussie, Réclamée,
+Expirée) et boutons « Accepter » + « Actualiser » (carte disponible) ou « Récupérer » (carte réussie). Limites du jeu : 5 quêtes
+acceptées par jour, 3 actualisations par jour, 2 cartes occupées (active ou réussie non récupérée) en même temps.
+Le bot suit une règle simple : il récupère ce qui est réussi, accepte les quêtes que ses fonctionnalités activées font avancer
+(voir `quest_catalog`), et actualise celles qu'il ne sait pas remplir tant qu'il reste des actualisations. Il ne touche jamais
+aux onglets Missions et Événements ni au reste du jeu.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from dataclasses import dataclass
+
+from . import human
+from .builder import ConstructionPass
+from .planets import GameUiError, Interrupted
+from .quest_catalog import doable
+
+MISSIONS_PATH = "missions"
+PAGE_WAIT_SECONDS = 10.0
+ACTION_WAIT_SECONDS = 6.0
+MAX_STEPS = 12  # sécurité : 5 acceptations + 3 actualisations + 2 récupérations, avec de la marge
+MAX_ACCEPTED, MAX_REROLLS, MAX_OCCUPIED = 5, 3, 2
+MARK = "data-bot-quest"
+
+# Lit les compteurs et les cartes (texte seulement). Renvoie null tant que la section n'est pas affichée.
+READ_BOARD_JS = """() => {
+  const text = (e) => (e.textContent || '').replace(/\\s+/g, ' ').trim();
+  const shown = (e) => e.getClientRects().length > 0;
+  const section = [...document.querySelectorAll('main section')].find((s) => /^Quêtes quotidiennes$/i.test(s.getAttribute('aria-label') || ''));
+  if (!section) return null;
+  const counter = (word) => {
+    const label = [...section.querySelectorAll('div')].find((e) => !e.children.length && new RegExp('^' + word + '$', 'i').test(text(e)));
+    const m = label && label.previousElementSibling ? /^(\\d+)\\s*\\/\\s*(\\d+)$/.exec(text(label.previousElementSibling)) : null;
+    return m ? Number(m[1]) : null;
+  };
+  const cards = [...section.querySelectorAll('article')].map((a) => {
+    const status = [...a.querySelectorAll('span')].map(text).find((t) => /^(Active|Disponible|Réclamée|Réussie|Expirée)$/i.test(t)) || '';
+    const buttons = [...a.querySelectorAll('button')].filter(shown).map((b) => ({
+      label: text(b).replace(/\\s+/g, ' '), disabled: b.disabled || b.getAttribute('aria-disabled') === 'true'}));
+    return { title: text(a.querySelector('h3') || a), status, buttons };
+  });
+  return { accepted: counter('acceptées'), rerolls: counter('actualisations'), occupied: counter('occupées'), cards };
+}"""
+
+# Marque le bouton `label` de la carte `index` (aucune action) ; faux si la carte ou le bouton a changé entre-temps.
+MARK_BUTTON_JS = """([index, label, attribute]) => {
+  document.querySelectorAll('[' + attribute + ']').forEach((e) => e.removeAttribute(attribute));
+  const section = [...document.querySelectorAll('main section')].find((s) => /^Quêtes quotidiennes$/i.test(s.getAttribute('aria-label') || ''));
+  const card = section ? [...section.querySelectorAll('article')][index] : null;
+  const button = card ? [...card.querySelectorAll('button')].find((b) => b.getClientRects().length && !b.disabled
+    && b.getAttribute('aria-disabled') !== 'true' && (b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase() === label.toLowerCase()) : null;
+  if (!button) return false;
+  button.setAttribute(attribute, '1');
+  return true;
+}"""
+
+CLEAR_JS = "(attribute) => document.querySelectorAll('[' + attribute + ']').forEach((e) => e.removeAttribute(attribute))"
+
+
+@dataclass(frozen=True)
+class Action:
+    verb: str  # « Récupérer », « Accepter » ou « Actualiser » : le texte exact du bouton
+    index: int
+    title: str
+
+
+def _can(card: dict, label: str) -> bool:
+    return any(b["label"].casefold() == label.casefold() and not b["disabled"] for b in card["buttons"])
+
+
+def decide(board: dict, enabled: set[str], method: str) -> Action | None:
+    """La prochaine action utile, ou None quand il n'y a plus rien à faire. Pur : ne touche pas à la page."""
+    cards = board["cards"]
+    for i, card in enumerate(cards):
+        if _can(card, "Récupérer"):
+            return Action("Récupérer", i, card["title"])
+    accepted, rerolls, occupied = board["accepted"], board["rerolls"], board["occupied"]
+    if None in (accepted, rerolls, occupied) or accepted >= MAX_ACCEPTED or occupied >= MAX_OCCUPIED:
+        return None
+    for i, card in enumerate(cards):
+        if card["status"].casefold() == "disponible" and doable(card["title"], enabled, method) and _can(card, "Accepter"):
+            return Action("Accepter", i, card["title"])
+    if rerolls < MAX_REROLLS and enabled:  # aucune fonctionnalité liée : actualiser ne servirait qu'à brûler les actualisations du jour
+        for i, card in enumerate(cards):
+            if card["status"].casefold() == "disponible" and not doable(card["title"], enabled, method) and _can(card, "Actualiser"):
+                return Action("Actualiser", i, card["title"])
+    return None
+
+
+def _signature(board: dict) -> str:
+    return repr((board["accepted"], board["rerolls"], board["occupied"], [(c["title"], c["status"]) for c in board["cards"]]))
+
+
+def summary(board: dict) -> str:
+    return f"{board['accepted']}/{MAX_ACCEPTED} acceptées, {board['rerolls']}/{MAX_REROLLS} actualisations, {board['occupied']}/{MAX_OCCUPIED} occupées"
+
+
+class QuestPass(ConstructionPass):
+    """Récupère, accepte et actualise les quêtes quotidiennes selon les fonctionnalités activées du bot."""
+
+    feature_id = "quests"
+
+    def _enabled(self) -> set[str]:
+        store = self.bot.scheduler.store
+        return {f for f in ("excavations", "minings", "explorations", "constructions", "researches", "populations", "ships",
+                            "components", "alliance_tokens") if store.get(f)["enabled"]}
+
+    async def run_pass(self) -> str:
+        counts = {"Récupérer": 0, "Accepter": 0, "Actualiser": 0}
+        try:
+            board = await self._open()
+            if board is None:
+                return "aucune quête quotidienne affichée"
+            enabled, method = self._enabled(), str(self.bot.explorations.get().get("method", ""))
+            for _ in range(MAX_STEPS):
+                action = decide(board, enabled, method)
+                if action is None:
+                    break
+                board = await self._apply(action, board)
+                counts[action.verb] += 1
+        except Interrupted as exc:
+            return f"interrompu ({exc})"
+        except GameUiError as exc:
+            self.bot.log(f"Quêtes : {exc}.", "warn", event=True)
+            return f"arrêté ({exc})"
+        done = [f"{n} {word}" for word, n in (("récupérée(s)", counts["Récupérer"]), ("acceptée(s)", counts["Accepter"]),
+                                             ("actualisée(s)", counts["Actualiser"])) if n]
+        return ("quêtes : " + ", ".join(done) if done else "rien à faire") + f" ({summary(board)})"
+
+    async def _read(self) -> dict | None:
+        board = await self._eval(READ_BOARD_JS)
+        return board if board and board["cards"] and None not in (board["accepted"], board["rerolls"], board["occupied"]) else None
+
+    async def _open(self) -> dict | None:
+        page = self.page
+        await self._goto(MISSIONS_PATH)
+        end = time.monotonic() + PAGE_WAIT_SECONDS
+        tab = page.get_by_role("tab", name=re.compile(r"^Quêtes", re.I))
+        while time.monotonic() < end and not await tab.count():
+            await asyncio.sleep(0.25)
+        if not await tab.count():
+            raise GameUiError("onglet « Quêtes » introuvable")
+        if await tab.first.get_attribute("aria-selected") != "true":
+            await self._guard()
+            await human.click(page, tab.first, self.settings)
+        while time.monotonic() < end:
+            board = await self._read()
+            if board:
+                await asyncio.sleep(0.5)  # les boutons arrivent avec les cartes
+                return await self._read()
+            await asyncio.sleep(0.25)
+        return None
+
+    async def _apply(self, action: Action, before: dict) -> dict:
+        """Clique le bouton de la carte et attend que le tableau change ; sinon arrête le passage (rien n'est supposé réussi)."""
+        page = self.page
+        if not await page.evaluate(MARK_BUTTON_JS, [action.index, action.verb, MARK]):
+            raise GameUiError(f"bouton « {action.verb} » introuvable sur la carte « {action.title} »")
+        try:
+            await self._guard()
+            await human.click(page, page.locator(f"[{MARK}]").first, self.settings)
+        finally:
+            await page.evaluate(CLEAR_JS, MARK)
+        end = time.monotonic() + ACTION_WAIT_SECONDS
+        while time.monotonic() < end:
+            board = await self._read()
+            if board and _signature(board) != _signature(before):
+                self.bot.log(f"Quêtes : « {action.verb} » sur « {action.title} ».", event=True, kind="launch")
+                await human.micro(self.settings)
+                return board
+            await asyncio.sleep(0.25)
+        raise GameUiError(f"clic sur « {action.verb} » (« {action.title} ») sans effet visible")

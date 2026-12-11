@@ -58,6 +58,7 @@ from .alliance import AllianceSettings, TokenPass
 from .miner import MiningPass
 from .minings import MiningStore
 from .missions import MissionClaimer, MissionsState
+from .quests import QuestPass
 from .planning import PlanningStore
 from .excavations import ExcavationStore
 from .excavator import ExcavationPass
@@ -235,6 +236,7 @@ class BotSession:
         self.pillar = PillarPass(self, self.pillars)  # ouverture / fermeture des Piliers à l'heure programmée
         self.mission_state = MissionsState(settings.data_dir)  # date de la dernière récupération des missions
         self.missions = MissionClaimer(self, self.mission_state)  # « Récupérer » de l'onglet Missions, 1 fois par jour
+        self.quest_pass = QuestPass(self)  # quêtes quotidiennes (Missions › Quêtes) : récupérer, accepter, actualiser
         self._missions_task: asyncio.Task | None = None
         self.planning = PlanningStore(settings.data_dir)  # plages horaires actives par jour (heure française)
         self.on_alert = None  # async (texte) -> bool | None : envoie une alerte d'attaque (Discord) ; fourni par le gestionnaire d'instances
