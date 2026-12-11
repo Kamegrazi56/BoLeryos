@@ -336,6 +336,38 @@ def test_constructions_panel_ends_with_the_roi_section_read_from_the_cards(ui, g
     levels = page.locator("#roi-table tbody tr td:nth-child(3)").evaluate_all("c => c.map(x => x.textContent)")
     assert all(re.fullmatch(r"(\d+) → (\d+)", t) and int(t.split(" → ")[1]) == int(t.split(" → ")[0]) + 1 for t in levels)
     assert "Coûts relevés le" in page.locator("#roi-info").inner_text()
+    # bouton « Ajouter à la file » sur chaque ligne : une ligne de la liste d'objectifs, au niveau suivant, sur la bonne planète
+    assert page.locator("#roi-table tbody tr button.add-queue:not([disabled])").count() == 9
+    first = page.locator("#roi-table tbody tr").first
+    planet, building, level = first.locator("th").text_content(), first.locator("td").nth(0).text_content(), first.locator("td").nth(1).text_content()  # text_content : le style met les titres en capitales
+    target = int(level.split(" → ")[1])
+    first.locator("button.add-queue").click()
+    assert page.locator("#roi-table tbody tr").first.locator("button.add-queue").text_content() == f"Dans la file (niv. {target})"
+    assert page.locator("#roi-table tbody tr").first.locator("button.add-queue").is_disabled()
+    page.wait_for_function("document.getElementById('cons-msg').textContent === 'Enregistré.'", timeout=10000)
+    saved = app.state.bot.constructions.get()["queue"]
+    assert len(saved) == 1 and saved[0]["planet"] == planet and saved[0]["level"] == target
+    assert page.locator(f"#cons-queue li[data-planet='{planet}'] input[type=number]").input_value() == str(target)
+    assert page.locator("#roi-table tbody tr button.add-queue:not([disabled])").count() == 8  # les autres lignes restent ajoutables
+    assert building in ("Mine de Fer", "Extracteur de Cristal", "Synthétiseur d'Éther")
+    assert errors == []
+
+
+def test_roi_never_lowers_a_goal_already_in_the_queue(ui, game):
+    page, errors, app = ui
+    page.click("#scan-run")
+    page.wait_for_function("document.querySelectorAll('#scan-list tr').length === 4", timeout=10000)
+    page.goto(page.base + "/reglages#constructions")
+    page.click("#roi-refresh")
+    page.wait_for_function("document.querySelectorAll('#roi-table tbody tr').length === 9", timeout=30000)
+    first = page.locator("#roi-table tbody tr").first
+    planet = first.locator("th").text_content()
+    mine = {"Mine de Fer": "mine-de-fer", "Extracteur de Cristal": "extracteur-de-cristal", "Synthétiseur d'Éther": "synthetiseur-d-ether"}[first.locator("td").nth(0).text_content()]
+    app.state.bot.constructions.replace({"planets": [], "queue": [{"building": mine, "planet": planet, "level": 99}]})
+    page.reload()  # même adresse (seule l'ancre est là) : un simple goto ne rechargerait pas la page
+    page.wait_for_function("(p) => [...document.querySelectorAll('#roi-table tbody tr')].some(r => r.textContent.includes(p) && r.querySelector('button').disabled)", arg=planet, timeout=10000)
+    assert "dans la file (niv. 99)" in page.locator("#roi-table").inner_text().lower()
+    assert app.state.bot.constructions.get()["queue"] == [{"building": mine, "planet": planet, "level": 99}]
     assert errors == []
 
 

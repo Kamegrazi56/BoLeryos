@@ -15,6 +15,7 @@
   let rev = 0; // change à chaque modification locale : une lecture partie avant ne doit pas écraser la liste
   let inventory = { planets: [], read_at: null, source: "", error: "", reading: false }; // dernier relevé d'Empire › Inventaire
   let refreshing = false; // relevé demandé par le bouton en cours
+  let loaded = false; // la liste du bot a été reçue : avant, un ajout depuis la section ROI écraserait la vraie liste
   let failed = false; // le dernier enregistrement a été refusé : on garde la liste affichée jusqu'au prochain enregistrement réussi
   const MAX_LEVEL = 500;
   const HIDDEN_KEY = "boleryos.constructions.hidden"; // catégories repliées, retenues d'une visite à l'autre (confort : sans stockage, tout est déplié)
@@ -227,7 +228,24 @@
     renderPlanets();
     renderQueue();
     renderInventory();
+    window.dispatchEvent(new Event("constructions-queue")); // la section ROI relit ses boutons « Ajouter à la file »
   }
+
+  /** Pour la section ROI (roi.js) : objectif en vigueur d'un bâtiment sur une planète, et ajout d'une ligne à la liste d'objectifs.
+   * On ne baisse jamais un objectif : un niveau déjà visé aussi haut ou plus haut laisse la liste telle quelle. */
+  window.constructionQueue = {
+    ready: () => loaded,
+    goal: (building, planet) => goalOf(building, planet),
+    add(building, planet, level) {
+      const current = goalOf(building, planet);
+      if (!loaded || level > MAX_LEVEL || (current !== undefined && current >= level)) return false;
+      const own = ownLine(building, planet);
+      if (own) own.level = level; else state.queue.push({ building, planet, level });
+      renderAll();
+      scheduleSave();
+      return true;
+    },
+  };
 
   $("cons-inv-refresh").addEventListener("click", async () => {
     refreshing = true;
@@ -247,6 +265,7 @@
       planets = data.planets;
       inventory = data.inventory;
       if (!saveTimer) state = withModes(data.settings);
+      loaded = true;
       renderAll();
     } catch { /* le bot redémarre : on réessaie */ }
   }

@@ -28,6 +28,22 @@
     return Object.entries(row.costs).map(([k, v]) => `${RESOURCES[k] || k} : ${v === null ? "?" : Math.round(v).toLocaleString("fr-FR")}`).join(" · ");
   }
 
+  /** « Ajouter à la file » : met ce niveau dans la liste d'objectifs de la planète (sans jamais baisser un objectif déjà plus haut). */
+  function queueButton(row) {
+    const queue = window.constructionQueue;
+    const goal = queue && queue.ready() ? queue.goal(row.building, row.planet) : undefined;
+    const inQueue = goal !== undefined && goal >= row.next_level;
+    const name = `${NAMES[row.building] || row.building} niveau ${row.next_level} sur ${row.planet}`;
+    const button = el("button", {
+      type: "button", className: "secondary small add-queue", disabled: !queue || !queue.ready() || inQueue,
+      textContent: inQueue ? `Dans la file (niv. ${goal})` : "Ajouter à la file",
+      title: inQueue ? "Déjà dans la liste d'objectifs de cette planète" : `Ajouter à la liste d'objectifs : ${name}`,
+      ariaLabel: inQueue ? `Déjà dans la file : ${name}` : `Ajouter à la file : ${name}`,
+    });
+    button.addEventListener("click", () => { if (queue.add(row.building, row.planet, row.next_level)) render(); });
+    return button;
+  }
+
   function render() {
     const when = roi.read_at ? `Coûts relevés le ${new Date(roi.read_at * 1000).toLocaleString("fr-FR")}.` : "Pas encore de relevé : cliquez sur « Relever les coûts ».";
     $("roi-info").textContent = (roi.error ? `${roi.error} — ` : "") + (roi.reading ? "Relevé en cours…" : when);
@@ -38,7 +54,7 @@
       box.replaceChildren(el("p", { className: "empty-state", textContent: "Aucun coût relevé pour l'instant." }));
       return;
     }
-    const heads = ["Planète", "Bâtiment", "Niveau", "Coût (éq. Fer)", "Gain par heure (éq. Fer)", "Remboursé en", "Énergie en plus par heure"];
+    const heads = ["Planète", "Bâtiment", "Niveau", "Coût (éq. Fer)", "Gain par heure (éq. Fer)", "Remboursé en", "Énergie en plus par heure", "File de construction"];
     const rows = roi.rows.map((r, i) => el("tr", { className: i === 0 ? "reached" : "" },
       el("th", { scope: "row", className: "bname", textContent: r.planet }),
       el("td", { textContent: NAMES[r.building] || r.building }),
@@ -46,7 +62,8 @@
       el("td", { title: costTitle(r), textContent: compact(r.cost_fer) }),
       el("td", { textContent: compact(r.gain_fer_per_hour) }),
       el("td", { textContent: span(r.payback_hours) }),
-      el("td", { textContent: compact(r.energy_extra) })));
+      el("td", { textContent: compact(r.energy_extra) }),
+      el("td", {}, queueButton(r))));
     box.replaceChildren(el("table", { className: "inv roi-table" }, el("thead", {}, el("tr", {}, ...heads.map((h) => el("th", { scope: "col", textContent: h })))), el("tbody", {}, ...rows)));
   }
 
@@ -68,5 +85,6 @@
     } catch { /* le bot redémarre : on réessaie */ }
   }
   load();
+  window.addEventListener("constructions-queue", render); // la liste d'objectifs a changé (ajout, suppression, relecture du bot)
   setInterval(load, 5000); // le calcul dépend aussi des recherches de l'inventaire, relevé par ailleurs
 })();
