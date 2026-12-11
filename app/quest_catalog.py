@@ -61,6 +61,11 @@ QUEST_TYPES: tuple[QuestType, ...] = (
 )
 
 
+# Gains de base par couleur (wiki public du jeu, question « Quelles sont les récompenses des quêtes journalières ? », 11/12/2026) :
+# (couleur, XP de faction, Échos, durée en heures après l'acceptation). Le même barème pour tous les types.
+LEVELS: tuple[tuple[str, int, int, int], ...] = (("Vert", 200, 1, 2), ("Bleu", 400, 2, 4), ("Violet", 700, 3, 8))
+
+
 def _norm(text: str) -> str:
     return " ".join(text.replace("'", "’").split()).casefold()
 
@@ -81,3 +86,13 @@ def doable(title: str, enabled: set[str], method: str) -> bool:
     if kind is None or not enabled.intersection(kind.features):
         return False
     return kind.exploration_method is None or kind.exploration_method == method
+
+
+def objective_of(title: str) -> str:
+    """La partie chiffrée d'un titre de carte (« 100 », « 96 h », « pour 0,5 % de vos points… ») : ce qui change d'un niveau à l'autre."""
+    kind = kind_of(title)
+    if kind is None:
+        return ""
+    plain = " ".join(title.replace("\u2019", "'").split())
+    rest = plain[len(" ".join(kind.title.replace("\u2019", "'").split())):] if _norm(plain).startswith(_norm(kind.title)) else ""
+    return rest.lstrip(" :").strip()

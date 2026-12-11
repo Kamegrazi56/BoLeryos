@@ -104,7 +104,7 @@ class GameHandle:
         httpx.post(self.url + "/api/_alliance", json=values, timeout=5).raise_for_status()
 
     def set_daily(self, cards: list[dict], pool: list[str] | None = None, accepted: int = 0, rerolls: int = 0) -> None:
-        """Quêtes quotidiennes du faux jeu : cartes {title, status, progress, goal} et titres tirés à chaque actualisation."""
+        """Quêtes quotidiennes du faux jeu : cartes {title, status, progress, goal, xp?, echos?, hours?} et titres tirés à chaque actualisation."""
         httpx.post(self.url + "/api/_daily", json={"cards": cards, "pool": pool or [], "accepted": accepted, "rerolls": rerolls}, timeout=5).raise_for_status()
 
     def set_bonus(self, available: bool) -> None:

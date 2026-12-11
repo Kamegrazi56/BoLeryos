@@ -32,7 +32,7 @@ from .transports import TransportError
 from .populations import POPULATIONS, PopulationError
 from .researches import RESEARCHES, ResearchError
 from .features import FEATURES, FeaturesError
-from .quest_catalog import QUEST_TYPES
+from .quest_catalog import LEVELS, QUEST_TYPES
 from .quest_settings import QuestSettingsError
 from .preferences import MAX_MENU_ENTRIES, MAX_UNIVERSE_LENGTH, PreferencesError
 from .quantities import LineError
@@ -1149,7 +1149,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         types = [{"key": t.key, "title": t.title, "category": t.category, "method": t.exploration_method,
                   "features": [{"id": f, "label": labels.get(f, f)} for f in t.features]} for t in QUEST_TYPES]
         store = bot.quest_settings
-        return {"types": types, "settings": store.get(), "customized": store.customized, "persistent": store.persistent}
+        levels = [{"name": n, "xp": xp, "echos": e, "hours": h} for n, xp, e, h in LEVELS]
+        return {"types": types, "levels": levels, "seen": bot.quest_seen.get(), "settings": store.get(),
+                "customized": store.customized, "persistent": store.persistent}
+
+    @app.post("/api/quests/scan")
+    async def api_quests_scan(request: Request):
+        """Relevé des cartes de quêtes affichées par le jeu (lecture seule : aucun bouton d'action n'est cliqué)."""
+        _check_origin(request)
+        reason = bot.planning_pause() or bot.supervisor.game_blocker()
+        if reason:
+            raise HTTPException(409, detail=f"Relevé impossible maintenant : {reason}.")
+        async with bot.work:
+            result = await bot.quest_pass.observe()
+        return JSONResponse({"result": result, **_quests_payload()}, headers=NO_STORE)
 
     @app.get("/api/quests")
     async def api_quests():

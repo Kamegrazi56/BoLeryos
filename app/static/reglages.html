@@ -697,9 +697,10 @@
         <summary>Comment ça marche ?</summary>
         <p>Le jeu ne montre que quelques quêtes à la fois (5 acceptées par jour, 3 actualisations, 2 cartes occupées). Cette liste donne <strong>tous les types</strong> du jeu (relevé dans le code public du jeu le 11/12/2026 ; le jeu peut en ajouter). Pour chacun : la fonctionnalité du bot qui le fait avancer, ou « Pas gérée par le bot ».</p>
         <p><strong>Accepter</strong> : quand une carte de ce type apparaît, le bot l'accepte. Si le bot sait la remplir, il ne l'accepte que si sa fonctionnalité est activée (sinon elle occuperait une place pour rien). Un type que le bot ne sait pas remplir, une fois coché, est accepté quand même : c'est à vous de le faire. <strong>Actualiser</strong> : le bot a le droit de remplacer une carte de ce type qu'il n'accepte pas, tant qu'il reste des actualisations du jour (3 au plus, perdues une fois utilisées). Un type sans case cochée est laissé tel quel. Au départ : le bot accepte ce qu'il sait remplir et actualise le reste. Les cases s'enregistrent toutes seules.</p>
+        <p><strong>Niveaux</strong> : chaque quête existe en trois couleurs — vert (200 XP de faction, 1 Écho, 2 h pour la réussir), bleu (400 XP, 2 Échos, 4 h) et violet (700 XP, 3 Échos, 8 h) : barème de base donné par le wiki du jeu. Ce que le jeu ne publie pas, c'est l'objectif de chaque niveau (par exemple combien d'Échos à dépenser) : il n'apparaît que sur les cartes tirées chaque jour. Le bot <strong>note les objectifs réellement vus</strong> à chaque passage de la fonctionnalité, ou quand vous cliquez sur « Relever les quêtes affichées » (lecture seule, aucun bouton du jeu n'est cliqué) ; la liste se complète au fil des jours, « pas encore vu » veut dire que le bot n'a encore croisé aucune carte de ce niveau.</p>
       </details>
       <p id="quests-status" class="status-line" role="status" aria-live="polite">Chargement…</p>
-      <p id="quests-msg" class="msg" role="status" aria-live="polite"></p>
+      <div class="row actions"><button id="quests-scan" type="button" class="secondary">Relever les quêtes affichées</button><p id="quests-msg" class="msg" role="status" aria-live="polite"></p></div>
       <div id="quests-list"></div>
     </section>
     <section class="tabpanel card" id="panel-discord" role="tabpanel" aria-labelledby="tab-discord" hidden>

@@ -58,6 +58,7 @@ from .alliance import AllianceSettings, TokenPass
 from .miner import MiningPass
 from .minings import MiningStore
 from .missions import MissionClaimer, MissionsState
+from .quest_seen import QuestSeen
 from .quest_settings import QuestSettings
 from .quests import QuestPass
 from .planning import PlanningStore
@@ -238,6 +239,7 @@ class BotSession:
         self.mission_state = MissionsState(settings.data_dir)  # date de la dernière récupération des missions
         self.missions = MissionClaimer(self, self.mission_state)  # « Récupérer » de l'onglet Missions, 1 fois par jour
         self.quest_settings = QuestSettings(settings.data_dir)  # types de quêtes à accepter / à actualiser (cases des réglages)
+        self.quest_seen = QuestSeen(settings.data_dir)  # relevé des cartes vues : types, gains d'XP, objectifs
         self.quest_pass = QuestPass(self)  # quêtes quotidiennes (Missions › Quêtes) : récupérer, accepter, actualiser
         self._missions_task: asyncio.Task | None = None
         self.planning = PlanningStore(settings.data_dir)  # plages horaires actives par jour (heure française)

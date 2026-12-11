@@ -1370,6 +1370,10 @@ def test_the_quests_tab_lists_every_type_with_accept_and_reroll_boxes_saved_on_c
     assert page.locator("#quests-list li", has_text="Terminer des fouilles pour cumuler").locator(".quest-line").inner_text().endswith("Fouilles")
     assert "Pas gérée par le bot" in page.locator("#quests-list li", has_text="Mener des attaques PvP").inner_text()
     assert page.locator("#quests-list input[type=checkbox]").count() == 72
+    # trois niveaux par type, avec le gain de base ; rien de vu au départ
+    levels = page.locator("#quests-list li", has_text="Dépenser des Échos").locator(".quest-level").all_text_contents()
+    assert levels == ["Vert · 200 XP · 1 Écho · 2 h — pas encore vu", "Bleu · 400 XP · 2 Échos · 4 h — pas encore vu", "Violet · 700 XP · 3 Échos · 8 h — pas encore vu"]
+    assert "Niveaux vus sur des cartes : 0 sur 108." in page.locator("#quests-status").inner_text()
     # réglage de départ : accepte ce que le bot sait remplir, actualise le reste
     assert page.get_by_label("Accepter : Terminer des fouilles", exact=True).is_checked()
     assert not page.get_by_label("Actualiser : Terminer des fouilles", exact=True).is_checked()

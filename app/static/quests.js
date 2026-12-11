@@ -6,6 +6,8 @@
   const api = "/api/quests";
   const METHODS = { PILLARS: "exploration par les Piliers", FLEET: "exploration par la Flotte" };
   let types = [];
+  let levels = [];
+  let seen = {};
   const chosen = { accept: new Set(), reroll: new Set() };
 
   const say = (text, kind) => { $("quests-msg").textContent = text; $("quests-msg").className = "msg " + (kind || ""); };
@@ -37,6 +39,23 @@
     return el("label", { className: "quest-box" }, input, document.createTextNode(" " + label));
   }
 
+  const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
+
+  /** Une ligne par niveau (couleur) : gain de base du jeu, puis les objectifs réellement vus sur des cartes (ou « pas encore vu »). */
+  function levelLines(type) {
+    const known = seen[type.key] || {};
+    const lines = levels.map((lv) => {
+      const got = known[String(lv.xp)];
+      const base = `${lv.name} · ${lv.xp} XP · ${plural(lv.echos, "Écho")} · ${lv.hours} h`;
+      return el("div", { className: got ? "quest-level" : "quest-level quest-none" },
+        document.createTextNode(base + " — " + (got ? "objectifs vus : " + (got.objectives.join(" ; ") || "—") : "pas encore vu")));
+    });
+    const extra = Object.keys(known).filter((xp) => !levels.some((lv) => String(lv.xp) === xp));
+    extra.forEach((xp) => lines.push(el("div", { className: "quest-level" },
+      document.createTextNode(`Autre niveau · ${xp} XP · ${plural(known[xp].echos ?? 0, "Écho")} · ${known[xp].duration || "?"} — objectifs vus : ${known[xp].objectives.join(" ; ") || "—"}`))));
+    return el("div", { className: "quest-levels" }, ...lines);
+  }
+
   function render() {
     const groups = new Map();
     types.forEach((t) => groups.set(t.category, [...(groups.get(t.category) || []), t]));
@@ -44,9 +63,12 @@
       el("h3", { textContent: `${name} (${items.length})` }),
       el("ul", { className: "quest-types" }, ...items.map((t) => el("li", {},
         el("div", { className: "quest-line" }, el("strong", { textContent: t.title }), document.createTextNode(" — "), linked(t)),
-        el("div", { className: "quest-boxes" }, box(t, "accept", "Accepter"), box(t, "reroll", "Actualiser"))))))));
+        el("div", { className: "quest-boxes" }, box(t, "accept", "Accepter"), box(t, "reroll", "Actualiser")),
+        levelLines(t)))))));
     const handled = types.filter((t) => t.features.length).length;
-    $("quests-status").textContent = `${types.length} types de quêtes dans le jeu ; le bot sait en remplir ${handled}.`;
+    const levelsSeen = Object.values(seen).reduce((n, byXp) => n + Object.keys(byXp).length, 0);
+    $("quests-status").textContent = `${types.length} types de quêtes dans le jeu ; le bot sait en remplir ${handled}. `
+      + `Niveaux vus sur des cartes : ${levelsSeen} sur ${types.length * levels.length}.`;
   }
 
   async function load() {
@@ -55,11 +77,25 @@
       if (!res.ok) throw new Error(String(res.status));
       const body = await res.json();
       types = body.types;
+      levels = body.levels;
+      seen = body.seen;
       chosen.accept = new Set(body.settings.accept);
       chosen.reroll = new Set(body.settings.reroll);
       render();
     } catch { $("quests-status").textContent = "Liste indisponible : le bot ne répond pas."; }
   }
+
+  $("quests-scan").addEventListener("click", async () => {
+    say("Relevé en cours…");
+    try {
+      const res = await fetch(api + "/scan", { method: "POST" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { say(errorText(body), "error"); return; }
+      seen = body.seen;
+      render();
+      say("Relevé : " + body.result + ".", "ok");
+    } catch { say("Relevé impossible : le bot ne répond pas.", "error"); }
+  });
 
   load();
 })();

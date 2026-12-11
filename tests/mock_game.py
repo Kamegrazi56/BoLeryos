@@ -578,7 +578,7 @@ function dailyQuestsSection() {
     const buttons = c.status === 'Disponible'
       ? `<button type="button" class="dq" data-act="accept" data-i="${i}"${busy >= 2 ? ' disabled aria-disabled="true"' : ''}>Accepter</button><button type="button" class="dq" data-act="reroll" data-i="${i}">Actualiser</button>`
       : c.status === 'Réussie' ? `<button type="button" class="dq" data-act="claim" data-i="${i}">Récupérer</button>` : '';
-    return `<article><header><span>${c.status}</span><h3>${c.title}</h3></header><div><span>${c.progress}/${c.goal}</span></div><div>${buttons}</div></article>`;
+    return `<article><header><span>${c.status}</span><h3>${c.title}</h3></header><div><span>Durée : ${c.hours || 8} h</span><span aria-label="+${c.xp || 700} XP">+${c.xp || 700}</span><span aria-label="+${c.echos || 3} ÉCHOS">+${c.echos || 3}</span><span>${c.progress}/${c.goal}</span></div><div>${buttons}</div></article>`;
   }).join('');
   return `<section aria-label="Quêtes quotidiennes"><h2>Quêtes quotidiennes</h2><div>${cell(d.accepted, 5, 'acceptées')}${cell(d.rerolls, 3, 'actualisations')}${cell(busy, 2, 'occupées')}</div><div>${cards}</div></section>`;
 }

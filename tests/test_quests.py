@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.quest_catalog import QUEST_TYPES, doable, kind_of
+from app.quest_catalog import LEVELS, QUEST_TYPES, doable, kind_of, objective_of
 from app.quest_settings import defaults
 from app.quests import decide
 
@@ -197,3 +197,55 @@ def test_a_pass_follows_the_boxes_of_the_player(game_client, game):
     assert result.startswith("quêtes : 2 acceptée(s), 1 actualisée(s)"), result
     assert _dq(game) == [("accept", FOUILLES), ("reroll", "Terminer des fouilles pour cumuler : 4 h"),
                          ("accept", "Terminer des fouilles pour cumuler : 4 h")]  # « Terminer des bâtiments » : aucune case, laissée telle quelle
+
+
+# --- Relevé des niveaux vus sur les cartes -------------------------------------------------------------------------------
+
+def test_levels_match_the_base_rewards_given_by_the_game_wiki():
+    assert LEVELS == (("Vert", 200, 1, 2), ("Bleu", 400, 2, 4), ("Violet", 700, 3, 8))
+
+
+def test_the_objective_is_what_follows_the_type_title():
+    assert objective_of("Dépenser des Échos : 100") == "100"
+    assert objective_of("Terminer des fouilles pour cumuler : 96 h") == "96 h"
+    assert objective_of("Faire don de technologies d'alliance : 7") == "7"
+    assert objective_of("Recycler en PvP pour 0,5 % de vos points en valeur de Fer") == "pour 0,5 % de vos points en valeur de Fer"
+    assert objective_of("Une quête inconnue : 3") == ""
+
+
+def test_seen_cards_are_noted_by_type_and_xp_and_kept_across_a_restart(tmp_path):
+    from app.quest_seen import QuestSeen
+
+    seen = QuestSeen(str(tmp_path))
+    cards = [{"title": "Dépenser des Échos : 100", "xp": 700, "echos": 3, "duration": "8 h"},
+             {"title": "Dépenser des Échos : 20", "xp": 200, "echos": 1, "duration": "2 h"},
+             {"title": "Dépenser des Échos : 100", "xp": 700, "echos": 3, "duration": "8 h"},  # déjà vue : pas une nouveauté
+             {"title": "Une quête inconnue : 3", "xp": 400, "echos": 2, "duration": "4 h"},  # type inconnu : ignorée
+             {"title": "Mener des attaques PvP : 3", "xp": None, "echos": None, "duration": ""}]  # gain illisible : ignorée
+    assert seen.record(cards) == 2
+    again = QuestSeen(str(tmp_path)).get()
+    assert set(again) == {"spend_echos"}
+    assert again["spend_echos"]["700"]["objectives"] == ["100"] and again["spend_echos"]["200"]["objectives"] == ["20"]
+    assert again["spend_echos"]["700"]["duration"] == "8 h" and again["spend_echos"]["700"]["echos"] == 3
+
+
+def test_a_pass_notes_every_card_it_reads(game_client, game):
+    bot = game_client.app.state.bot
+    game.set_daily(
+        [{"title": "Dépenser des Échos : 100", "status": "Disponible", "progress": 0, "goal": 100, "xp": 700, "echos": 3, "hours": 8},
+         {"title": "Terminer des fouilles : 2", "status": "Disponible", "progress": 0, "goal": 2, "xp": 200, "echos": 1, "hours": 2}], pool=[])
+    bot.quest_settings.replace({"accept": [], "reroll": []})
+    game_client.portal.call(bot.quest_pass.run_pass)
+    seen = bot.quest_seen.get()
+    assert seen["spend_echos"]["700"]["objectives"] == ["100"] and seen["finish_excavations"]["200"]["objectives"] == ["2"]
+    assert seen["finish_excavations"]["200"]["duration"] == "2 h" and seen["finish_excavations"]["200"]["echos"] == 1
+
+
+def test_the_scan_button_reads_the_cards_without_clicking_any_action(game_client, game):
+    game.set_daily([{"title": "Dépenser des Échos : 50", "status": "Disponible", "progress": 0, "goal": 50, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    res = game_client.post("/api/quests/scan", headers={"Origin": "http://testserver"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["result"] == "1 carte(s) lue(s), 1 nouveauté(s) notée(s)"
+    assert body["seen"]["spend_echos"]["400"]["objectives"] == ["50"] and body["levels"][2]["xp"] == 700
+    assert _dq(game) == []  # lecture seule : ni accepter, ni actualiser, ni récupérer

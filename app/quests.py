@@ -43,7 +43,9 @@ READ_BOARD_JS = """() => {
     const status = [...a.querySelectorAll('span')].map(text).find((t) => /^(Active|Disponible|Réclamée|Réussie|Expirée)$/i.test(t)) || '';
     const buttons = [...a.querySelectorAll('button')].filter(shown).map((b) => ({
       label: text(b).replace(/\\s+/g, ' '), disabled: b.disabled || b.getAttribute('aria-disabled') === 'true'}));
-    return { title: text(a.querySelector('h3') || a), status, buttons };
+    const labelled = (re) => { const e = [...a.querySelectorAll('[aria-label]')].find((x) => re.test(x.getAttribute('aria-label'))); return e ? Number(re.exec(e.getAttribute('aria-label'))[1]) : null; };
+    const duration = ([...a.querySelectorAll('span')].map(text).find((t) => /^Durée\\s*:/i.test(t)) || '').replace(/^Durée\\s*:\\s*/i, '');
+    return { title: text(a.querySelector('h3') || a), status, buttons, xp: labelled(/^\\+(\\d+)\\s*XP/i), echos: labelled(/^\\+(\\d+)\\s*(?:Échos|ÉCHOS)/i), duration };
   });
   return { accepted: counter('acceptées'), rerolls: counter('actualisations'), occupied: counter('occupées'), cards };
 }"""
@@ -122,6 +124,7 @@ class QuestPass(ConstructionPass):
             board = await self._open()
             if board is None:
                 return "aucune quête quotidienne affichée"
+            self.bot.quest_seen.record(board["cards"])
             enabled, method = self._enabled(), str(self.bot.explorations.get().get("method", ""))
             for _ in range(MAX_STEPS):
                 action = decide(board, enabled, method, self.bot.quest_settings.accepts(), self.bot.quest_settings.rerolls())
@@ -181,3 +184,16 @@ class QuestPass(ConstructionPass):
                 return board
             await asyncio.sleep(0.25)
         raise GameUiError(f"clic sur « {action.verb} » (« {action.title} ») sans effet visible")
+
+    async def observe(self) -> str:
+        """Relevé seul : ouvre Missions › Quêtes, note les cartes (type, gain d'XP, objectif) et ne clique sur aucun bouton d'action."""
+        try:
+            board = await self._open()
+        except Interrupted as exc:
+            return f"interrompu ({exc})"
+        except GameUiError as exc:
+            return f"arrêté ({exc})"
+        if board is None:
+            return "aucune quête quotidienne affichée"
+        new = self.bot.quest_seen.record(board["cards"])
+        return f"{len(board['cards'])} carte(s) lue(s), {new} nouveauté(s) notée(s)"
