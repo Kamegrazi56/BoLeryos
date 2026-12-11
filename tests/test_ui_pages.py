@@ -654,9 +654,9 @@ def test_slots_panel_saves_the_places_kept_free_and_the_priority(ui):
 def test_settings_page_has_twenty_one_tabs_and_only_one_panel_shows_at_a_time(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages")
-    # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines, Fonderie), Alliance
-    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "combat", "ruins", "foundry", "alliance"]
-    assert page.locator("[role=tab]").count() == 21
+    # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines, Fonderie), Missions (quêtes), Alliance
+    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "combat", "ruins", "foundry", "quests", "alliance"]
+    assert page.locator("[role=tab]").count() == 22
     for tab in ids:
         page.click(f"#tab-{tab}")
         assert page.get_attribute(f"#tab-{tab}", "aria-selected") == "true"
@@ -697,7 +697,7 @@ def test_settings_menu_tabs_can_be_reordered_inside_their_section_and_the_order_
     page.reload()
     page.wait_for_function("document.querySelector('.side-nav [role=tab]').dataset.tab === 'account'", timeout=5000)
     assert _menu_ids(page) != before
-    assert page.locator(".side-group").all_text_contents() == ["Bot", "Économie", "Opérations", "Événement", "Alliance"]
+    assert page.locator(".side-group").all_text_contents() == ["Bot", "Économie", "Opérations", "Événement", "Missions", "Alliance"]
     assert errors == []
 
 
@@ -1358,4 +1358,16 @@ def test_errants_probe_reset_button_empties_the_list_after_a_confirmation(ui):
     page.wait_for_function("document.querySelectorAll('#probe-body tr').length === 0")
     assert bot.probes.records() == {} and bot.probes.settings()["count"] == 50
     assert "oubliées" in page.text_content("#probe-msg")
+    assert errors == []
+
+
+def test_the_quests_tab_lists_every_quest_type_of_the_game_read_only(ui):
+    page, errors, _ = ui
+    page.goto(page.base + "/reglages#quests")
+    page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
+    assert page.locator("#quests-list li").count() == 36
+    assert "36 types de quêtes dans le jeu ; le bot sait en remplir 19." in page.locator("#quests-status").inner_text()
+    assert page.locator("#quests-list li", has_text="Terminer des fouilles pour cumuler").inner_text().endswith("Fouilles")
+    assert "Pas gérée par le bot" in page.locator("#quests-list li", has_text="Mener des attaques PvP").inner_text()
+    assert page.locator("#quests-list input, #quests-list select, #quests-list button").count() == 0  # liste en lecture seule à cette étape
     assert errors == []

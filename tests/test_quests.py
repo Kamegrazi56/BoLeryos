@@ -23,8 +23,9 @@ def test_catalog_recognises_titles_by_their_beginning():
     assert kind_of(FOUILLES).features == ("excavations",)
     assert kind_of("Terminer des explorations des Piliers : 3").exploration_method == "PILLARS"
     assert kind_of("Faire don de technologies d'alliance : 10").features == ("alliance_tokens",)  # apostrophe droite ou courbe
-    assert kind_of(ATTAQUES) is None
-    assert kind_of("Piller en PvE : 1 000 000") is None
+    assert kind_of(ATTAQUES).features == ()  # type connu, mais jamais rempli par le bot
+    assert kind_of("Piller en PvE : 1 000 000").features == ()
+    assert kind_of("Une quête ajoutée par le jeu depuis : 3") is None  # inconnue : traitée comme hors du bot
 
 
 def test_a_quest_needs_an_enabled_feature_and_the_right_exploration_method():
@@ -102,3 +103,23 @@ def test_the_old_quests_tab_without_a_daily_board_is_left_alone(game_client, gam
     result = game_client.portal.call(bot.quest_pass.run_pass)
     assert result == "aucune quête quotidienne affichée"
     assert _dq(game) == []
+
+
+# --- Liste complète des types de quêtes (onglet Réglages › Quêtes) -------------------------------------------------------
+
+def test_the_catalog_lists_every_quest_type_of_the_game_once():
+    from app.quest_catalog import QUEST_TYPES
+
+    assert len(QUEST_TYPES) == 36
+    assert len({t.key for t in QUEST_TYPES}) == len({t.title for t in QUEST_TYPES}) == 36
+    assert all(kind_of(t.title + " : 3") is t for t in QUEST_TYPES)  # chaque intitulé se reconnaît sur une carte
+
+
+def test_api_quests_returns_all_types_with_the_bot_feature_that_fills_them(game_client):
+    data = game_client.get("/api/quests").json()["types"]
+    assert len(data) == 36
+    fouilles = next(t for t in data if t["key"] == "finish_excavations")
+    assert fouilles["features"] == [{"id": "excavations", "label": "Fouilles"}]
+    pillars = next(t for t in data if t["key"] == "finish_explorations_pillars")
+    assert pillars["method"] == "PILLARS"
+    assert next(t for t in data if t["key"] == "perform_pvp_attacks")["features"] == []  # jamais remplie par le bot

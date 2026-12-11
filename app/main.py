@@ -31,7 +31,8 @@ from .transports import MAX_MARGIN as TRANSPORT_MAX_MARGIN
 from .transports import TransportError
 from .populations import POPULATIONS, PopulationError
 from .researches import RESEARCHES, ResearchError
-from .features import FeaturesError
+from .features import FEATURES, FeaturesError
+from .quest_catalog import QUEST_TYPES
 from .preferences import MAX_MENU_ENTRIES, MAX_UNIVERSE_LENGTH, PreferencesError
 from .quantities import LineError
 from .explorations import METHODS, PILLAR_UNITS, ExplorationError
@@ -1135,6 +1136,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except AllianceError as exc:
             raise HTTPException(422, detail=exc.errors) from exc
         return JSONResponse({"settings": saved, "persistent": bot.alliance.persistent}, headers=NO_STORE)
+
+    # --- Quêtes quotidiennes : liste de tous les types de quêtes du jeu (lecture seule) -----------
+    @app.get("/api/quests")
+    async def api_quests():
+        labels = {f.id: f.label for f in FEATURES}
+        types = [{"key": t.key, "title": t.title, "category": t.category, "method": t.exploration_method,
+                  "features": [{"id": f, "label": labels.get(f, f)} for f in t.features]} for t in QUEST_TYPES]
+        return JSONResponse({"types": types}, headers=NO_STORE)
 
     # --- Scan des Errants : classement par points et positions, à la demande ou une fois par jour -----------
     def _errants_payload() -> dict:

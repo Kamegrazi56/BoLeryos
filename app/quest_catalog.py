@@ -1,9 +1,10 @@
-"""Quêtes quotidiennes : quelles quêtes le bot sait remplir, selon ses propres fonctionnalités.
+"""Quêtes quotidiennes : tous les types de quêtes du jeu, et ceux que le bot sait remplir avec ses propres fonctionnalités.
 
-Les intitulés viennent du code public du jeu (textes français, `missionsPage.dailyQuests.catalog`, relevé du 11/12/2026).
-Le titre affiché sur une carte est « <intitulé> : <valeur> » (ou « <intitulé> de <valeur> »), donc on reconnaît une quête
-par le début de son titre. Seules les quêtes dont le lien avec une fonctionnalité du bot est certain sont listées ; toutes les
-autres (attaques, pillage, recyclage PvE/PvP, échanges, dépenses, objets, appareils, défenses…) sont jugées « hors du bot ».
+La liste vient du code public du jeu (textes français, `missionsPage.dailyQuests.catalog`, relevé du 11/12/2026) : 36 types,
+bien plus que les quelques cartes affichées à la fois. Le jeu peut en ajouter ; une quête inconnue est traitée comme « hors du bot ».
+Le titre affiché sur une carte est « <intitulé> : <valeur> » (ou « <intitulé> de <valeur> »), donc on reconnaît une quête par le
+début de son titre. Seuls les types dont le lien avec une fonctionnalité du bot est certain ont des `features` ; les autres
+(attaques, pillage, recyclage PvE/PvP, échanges, dépenses, objets, appareils, défenses…) ne sont jamais remplis par le bot.
 """
 
 from __future__ import annotations
@@ -12,46 +13,64 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class QuestKind:
-    features: tuple[str, ...]  # il suffit qu'une de ces fonctionnalités soit activée
+class QuestType:
+    key: str  # clé du jeu (`quest_key`)
+    title: str  # intitulé français affiché sur la carte, avant « : valeur »
+    category: str  # regroupement pour l'affichage dans les réglages
+    features: tuple[str, ...]  # il suffit qu'une de ces fonctionnalités du bot soit activée ; vide : le bot ne sait pas la remplir
     exploration_method: str | None = None  # « PILLARS » ou « FLEET » : l'exploration du bot doit utiliser ce moyen
 
 
-_CATALOG: dict[str, QuestKind] = {
-    "Terminer des fouilles pour cumuler": QuestKind(("excavations",)),
-    "Terminer des fouilles": QuestKind(("excavations",)),
-    "Terminer des forages orbitaux": QuestKind(("minings",)),
-    "Terminer des explorations pour cumuler": QuestKind(("explorations",)),
-    "Terminer des explorations de tout type": QuestKind(("explorations",)),
-    "Terminer des explorations de flotte": QuestKind(("explorations",), "FLEET"),
-    "Terminer des explorations des Piliers": QuestKind(("explorations",), "PILLARS"),
-    "Obtenir des gains en exploration, tous types": QuestKind(("explorations",)),
-    "Obtenir des gains en exploration de flotte": QuestKind(("explorations",), "FLEET"),
-    "Obtenir des gains en exploration des Piliers": QuestKind(("explorations",), "PILLARS"),
-    "Terminer des bâtiments": QuestKind(("constructions",)),
-    "Augmenter vos points de bâtiments": QuestKind(("constructions",)),
-    "Terminer des technologies": QuestKind(("researches",)),
-    "Augmenter vos points de technologies": QuestKind(("researches",)),
-    "Produire de la population": QuestKind(("populations",)),
-    "Augmenter vos points de population": QuestKind(("populations",)),
-    "Produire des vaisseaux": QuestKind(("ships", "components")),
-    "Augmenter vos points de vaisseaux": QuestKind(("ships", "components")),
-    "Faire don de technologies d’alliance": QuestKind(("alliance_tokens",)),
-}
-
-# Du plus long au plus court : « Terminer des fouilles pour cumuler » doit passer avant « Terminer des fouilles ».
-_ORDERED = sorted(_CATALOG, key=len, reverse=True)
+QUEST_TYPES: tuple[QuestType, ...] = (
+    QuestType('alliance_technology_donations', 'Faire don de technologies d’alliance', 'Alliance', ('alliance_tokens',), None),
+    QuestType('destroy_pve_value', 'Détruire en PvE', 'Combat', (), None),
+    QuestType('destroy_pvp_value', 'Détruire en PvP', 'Combat', (), None),
+    QuestType('finish_buildings', 'Terminer des bâtiments', 'Constructions et recherches', ('constructions',), None),
+    QuestType('finish_excavation_hours', 'Terminer des fouilles pour cumuler', 'Fouilles', ('excavations',), None),
+    QuestType('finish_excavations', 'Terminer des fouilles', 'Fouilles', ('excavations',), None),
+    QuestType('finish_exploration_hours', 'Terminer des explorations pour cumuler', 'Explorations', ('explorations',), None),
+    QuestType('finish_explorations_all', 'Terminer des explorations de tout type', 'Explorations', ('explorations',), None),
+    QuestType('finish_explorations_fleet', 'Terminer des explorations de flotte', 'Explorations', ('explorations',), 'FLEET'),
+    QuestType('finish_explorations_pillars', 'Terminer des explorations des Piliers', 'Explorations', ('explorations',), 'PILLARS'),
+    QuestType('finish_federation_market_exchanges', 'Terminer des échanges au marché de la Fédération', 'Échanges', (), None),
+    QuestType('finish_mining_operations', 'Terminer des forages orbitaux jusqu’à soute pleine ou épuisement de la planète', 'Forages', ('minings',), None),
+    QuestType('finish_technologies', 'Terminer des technologies', 'Constructions et recherches', ('researches',), None),
+    QuestType('finish_vellambre_exchanges', 'Terminer des échanges avec le Comptoir Vellambre', 'Échanges', (), None),
+    QuestType('gain_building_points', 'Augmenter vos points de bâtiments', 'Points', ('constructions',), None),
+    QuestType('gain_defense_points', 'Augmenter vos points de défense', 'Points', (), None),
+    QuestType('gain_device_points', 'Augmenter vos points d’appareils spécialisés', 'Points', (), None),
+    QuestType('gain_exploration_value_all', 'Obtenir des gains en exploration, tous types confondus', 'Explorations', ('explorations',), None),
+    QuestType('gain_exploration_value_fleet', 'Obtenir des gains en exploration de flotte', 'Explorations', ('explorations',), 'FLEET'),
+    QuestType('gain_exploration_value_pillars', 'Obtenir des gains en exploration des Piliers', 'Explorations', ('explorations',), 'PILLARS'),
+    QuestType('gain_population_points', 'Augmenter vos points de population / d’armée', 'Points', ('populations',), None),
+    QuestType('gain_ship_component_points', 'Augmenter vos points de vaisseaux / de composants', 'Points', ('ships', 'components'), None),
+    QuestType('gain_technology_points', 'Augmenter vos points de technologies', 'Points', ('researches',), None),
+    QuestType('loot_pve_value', 'Piller en PvE', 'Combat', (), None),
+    QuestType('loot_pvp_value', 'Piller en PvP', 'Combat', (), None),
+    QuestType('perform_pve_attacks', 'Mener des attaques PvE', 'Combat', (), None),
+    QuestType('perform_pvp_attacks', 'Mener des attaques PvP', 'Combat', (), None),
+    QuestType('produce_defenses', 'Produire des défenses', 'Production', (), None),
+    QuestType('produce_population_units', 'Produire de la population / des unités', 'Production', ('populations',), None),
+    QuestType('produce_ships_components', 'Produire des vaisseaux / des composants', 'Production', ('ships', 'components'), None),
+    QuestType('produce_special_devices', 'Produire des appareils spécialisés', 'Production', (), None),
+    QuestType('recycle_pve_value', 'Recycler en PvE', 'Combat', (), None),
+    QuestType('recycle_pvp_value', 'Recycler en PvP', 'Combat', (), None),
+    QuestType('spend_astrium', 'Dépenser de l’Astrium', 'Dépenses et objets', (), None),
+    QuestType('spend_echos', 'Dépenser des Échos', 'Dépenses et objets', (), None),
+    QuestType('use_inventory_items', 'Utiliser des objets d’inventaire', 'Dépenses et objets', (), None),
+)
 
 
 def _norm(text: str) -> str:
     return " ".join(text.replace("'", "’").split()).casefold()
 
 
-_BY_PREFIX = [(_norm(name), kind) for name, kind in ((n, _CATALOG[n]) for n in _ORDERED)]
+# Du plus long au plus court : « Terminer des fouilles pour cumuler » doit passer avant « Terminer des fouilles ».
+_BY_PREFIX = sorted(((_norm(t.title), t) for t in QUEST_TYPES), key=lambda item: len(item[0]), reverse=True)
 
 
-def kind_of(title: str) -> QuestKind | None:
-    """La catégorie d'une quête d'après son titre affiché, ou None si le bot ne sait pas la remplir."""
+def kind_of(title: str) -> QuestType | None:
+    """Le type d'une quête d'après son titre affiché, ou None si le jeu l'a ajouté depuis le relevé."""
     wanted = _norm(title)
     return next((kind for prefix, kind in _BY_PREFIX if wanted.startswith(prefix)), None)
 

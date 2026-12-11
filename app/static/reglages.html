@@ -53,6 +53,8 @@
         <p class="side-group" aria-hidden="true">Événement</p>
         <button role="tab" id="tab-ruins" data-tab="ruins" aria-controls="panel-ruins">Ruines<span class="dot" data-dot="ruins" aria-hidden="true"></span></button>
         <button role="tab" id="tab-foundry" data-tab="foundry" aria-controls="panel-foundry">Fonderie<span class="dot" data-dot="foundry" aria-hidden="true"></span></button>
+        <p class="side-group" aria-hidden="true">Missions</p>
+        <button role="tab" id="tab-quests" data-tab="quests" aria-controls="panel-quests">Quêtes<span class="dot" data-dot="quests" aria-hidden="true"></span></button>
         <p class="side-group" aria-hidden="true">Alliance</p>
         <button role="tab" id="tab-alliance" data-tab="alliance" aria-controls="panel-alliance">Jetons d'alliance<span class="dot" data-dot="alliance" aria-hidden="true"></span></button>
       </div>
@@ -686,6 +688,19 @@
       </div>
       <div class="row actions"><button id="ally-save" type="button">Enregistrer</button><p id="ally-msg" class="msg" role="status" aria-live="polite"></p></div>
     </section>
+    <section class="tabpanel card" id="panel-quests" role="tabpanel" aria-labelledby="tab-quests" hidden>
+      <header class="panel-head">
+        <div><p class="eyebrow">Missions</p><h2 id="quests-title">Quêtes quotidiennes</h2><p class="lede">Tous les types de quêtes que le jeu peut proposer, avec la fonctionnalité du bot qui sait les remplir.</p></div>
+        <div class="fhead-slot" data-feature-head="quests"></div>
+      </header>
+      <details class="help-box">
+        <summary>Comment ça marche ?</summary>
+        <p>Le jeu ne montre que quelques quêtes à la fois (5 acceptées par jour, 3 actualisations). Cette liste donne <strong>tous les types</strong> du jeu (relevé dans le code public du jeu le 11/12/2026 ; le jeu peut en ajouter). Pour chacun : la fonctionnalité du bot qui le fait avancer, ou « Pas gérée par le bot » quand le bot ne sait pas la remplir (il n'attaque, ne pille et n'échange jamais pour cela).</p>
+        <p><strong>Pour l'instant, cette liste est en lecture seule.</strong> Le choix des types que le bot accepte viendra à l'étape suivante : aujourd'hui, le bot accepte toute quête liée à une fonctionnalité activée.</p>
+      </details>
+      <p id="quests-status" class="status-line" role="status" aria-live="polite">Chargement…</p>
+      <div id="quests-list"></div>
+    </section>
     <section class="tabpanel card" id="panel-discord" role="tabpanel" aria-labelledby="tab-discord" hidden>
       <header class="panel-head">
         <div><p class="eyebrow">Bot</p><h2 id="dc-title">Discord</h2><p class="lede">Piloter le bot et chaque instance depuis Discord, avec des commandes. Réglage commun à toutes les instances.</p></div>
@@ -738,6 +753,7 @@
   <script src="/static/week-grid.js"></script>
   <script src="/static/planning.js"></script>
   <script src="/static/alliance.js"></script>
+  <script src="/static/quests.js"></script>
   <script src="/static/discord.js"></script>
   <script src="/static/mining.js"></script>
   <script src="/static/pillars.js"></script>
