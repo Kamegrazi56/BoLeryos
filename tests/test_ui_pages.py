@@ -1397,7 +1397,7 @@ def test_the_quests_tab_has_a_saved_safety_margin_and_a_priority_order(ui):
     page, errors, app = ui
     page.goto(page.base + "/reglages#quests")
     page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
-    assert page.locator("#quests-margin").input_value() == "25"
+    assert page.locator("#quests-margin").input_value() == "25" and page.locator("#quests-simulate").count() == 1
     items = page.locator("#quests-priority li")
     assert items.count() == 19 and "Faire don de technologies d’alliance" in items.first.inner_text()  # les 19 types que le bot sait remplir
     page.locator("#quests-margin").fill("40")

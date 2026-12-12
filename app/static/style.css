@@ -764,3 +764,4 @@ ol.quest-priority li { display: flex; align-items: center; gap: 8px; padding: 3p
 ol.quest-priority .rank { min-width: 22px; color: var(--muted); }
 ol.quest-priority li button { margin-left: 4px; }
 ol.quest-priority li button:first-of-type { margin-left: auto; }
+ul.quest-sim { margin: 6px 0 10px; padding-left: 18px; font-size: 13px; color: var(--muted); }

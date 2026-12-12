@@ -702,11 +702,12 @@
         <p><strong>Étape 1 — dons d'alliance</strong> : pour ce type, « Accepter » veut dire « accepter <em>si le bot peut la remplir à temps</em> ». Il lit vos jetons en stock et leur retour (un toutes les 2 h environ, 6 au plus), tient compte du <strong>planning du bot</strong> (il ne donne que pendant ses plages) et de la marge de sécurité. Si ce n'est pas faisable tout de suite mais que ça le sera en laissant les jetons s'accumuler, il <strong>met en pause les dons de jetons</strong>, attend, puis accepte, donne les jetons en stock et donne les suivants à mesure qu'ils reviennent. Les dons de jetons reprennent comme vous les aviez réglés à la fin de la quête. Les autres types n'ont pas encore ce calcul (étapes suivantes, un type à la fois).</p>
       </details>
       <p id="quests-status" class="status-line" role="status" aria-live="polite">Chargement…</p>
-      <div class="row actions"><button id="quests-scan" type="button" class="secondary">Relever les quêtes affichées</button><p id="quests-msg" class="msg" role="status" aria-live="polite"></p></div>
+      <div class="row actions"><button id="quests-scan" type="button" class="secondary">Relever les quêtes affichées</button><button id="quests-simulate" type="button" class="secondary">Simuler les dons d'alliance</button><p id="quests-msg" class="msg" role="status" aria-live="polite"></p></div>
       <div class="row quests-options">
         <label>Marge de sécurité <input id="quests-margin" type="number" min="0" max="90" step="5" aria-label="Marge de sécurité en pourcentage du temps imparti"> % du temps imparti
           <span data-help-text="Avant d'accepter une quête de dons d'alliance, le bot vérifie qu'il peut la finir dans le temps imparti, en gardant cette part du temps en réserve (25 % : il compte sur 75 % de la durée). Plus la marge est grande, plus il est prudent et plus il accepte peu de quêtes. Étape 1 : seuls les dons d'alliance sont concernés. Enregistré tout seul."></span></label>
       </div>
+      <ul id="quests-sim" class="quest-sim" aria-live="polite"></ul>
       <h3>Priorité entre les types que le bot sait remplir</h3>
       <p class="lede">Quand plusieurs cartes sont acceptables, le type le plus haut est accepté d'abord (puis, à type égal, la carte qui donne le plus d'XP). Les deux places occupées sont ainsi réservées aux types qui comptent le plus pour vous.</p>
       <ol id="quests-priority" class="quest-priority"></ol>

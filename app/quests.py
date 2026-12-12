@@ -204,24 +204,41 @@ class QuestPass(ConstructionPass):
         verdicts: dict[str, str] = {}
         waits: list[int] = []
         for card in cards:
-            title, target, window = card["title"], target_of(objective_of(card["title"])), parse_hours(card.get("duration") or "")
-            if state is None or target is None or window is None:
-                verdicts[title] = "no"
-                self._say_once(title, "faisabilité illisible (jetons, objectif ou durée) : non acceptée")
-            elif state["priority"] is None:
-                verdicts[title] = "no"
-                self._say_once(title, "aucune technologie n'est la priorité de dons de l'alliance : non acceptée")
-            else:
-                next_in = state["next_in"] if state["next_in"] is not None else REGEN_MINUTES
-                v = verdict(target, window * 60, state["tokens"], next_in, self._online(), settings.margin_percent())
-                verdicts[title] = v["verdict"]
-                self._say_once(title, f"{v['reason']} ({state['tokens']}/{state['max']} jetons, marge {settings.margin_percent()} %)")
-                if v["verdict"] == "wait":
-                    waits.append(v["accept_in"])
+            title = card["title"]
+            v = self._alliance_verdict(card, state)
+            verdicts[title] = v["verdict"]
+            self._say_once(title, v["reason"] + (f" ({state['tokens']}/{state['max']} jetons, marge {settings.margin_percent()} %)" if state else ""))
+            if v["verdict"] == "wait":
+                waits.append(v["accept_in"])
         if waits:
             self._wait_until = time.time() + min(waits) * 60
             giver.hold_until = self._wait_until + HOLD_AFTER_SECONDS  # dons en pause : les jetons s'accumulent
         return board, verdicts
+
+    def _alliance_verdict(self, card: dict, state: dict | None) -> dict:
+        """Verdict pour une carte de dons d'alliance d'après l'état des jetons lu dans le jeu (voir `quest_plans.verdict`)."""
+        target, window = target_of(objective_of(card["title"])), parse_hours(card.get("duration") or "")
+        if state is None or target is None or window is None:
+            return {"verdict": "no", "accept_in": None, "reason": "faisabilité illisible (jetons, objectif ou durée) : non acceptée"}
+        if state["priority"] is None:
+            return {"verdict": "no", "accept_in": None, "reason": "aucune technologie n'est la priorité de dons de l'alliance : non acceptée"}
+        next_in = state["next_in"] if state["next_in"] is not None else REGEN_MINUTES
+        return verdict(target, window * 60, state["tokens"], next_in, self._online(), self.bot.quest_settings.margin_percent())
+
+    async def simulate(self) -> dict:
+        """Aucun clic, aucune pause des dons, aucun suivi : seulement la lecture et le calcul, pour vérifier sur le vrai jeu."""
+        try:
+            board = await self._open()
+            cards = [c for c in (board or {"cards": []})["cards"] if c["status"].casefold() == "disponible"
+                     and kind_of(c["title"]) and kind_of(c["title"]).key == ALLIANCE_KEY]
+            if not cards:
+                return {"result": "aucune carte de dons d'alliance disponible", "state": None, "cards": []}
+            state = await self.bot.token_giver.read_state()
+        except (Interrupted, GameUiError) as exc:
+            return {"result": f"arrêté ({exc})", "state": None, "cards": []}
+        rows = [{"title": c["title"], "duration": c.get("duration") or "", **{k: v for k, v in self._alliance_verdict(c, state).items()}} for c in cards]
+        return {"result": f"{len(rows)} carte(s) de dons d'alliance étudiée(s)", "state": state, "cards": rows,
+                "margin_percent": self.bot.quest_settings.margin_percent(), "ticked": ALLIANCE_KEY in self.bot.quest_settings.accepts()}
 
     async def _start_alliance_plan(self, action: Action, board: dict) -> dict:
         """Quête de dons acceptée : note-la, lève la pause et donne tout de suite les jetons en stock (les suivants arriveront au fil du temps)."""
@@ -328,6 +345,13 @@ class QuestPass(ConstructionPass):
         return f"{len(board['cards'])} carte(s) lue(s), {new} nouveauté(s) notée(s)"
 
     async def scan_now(self) -> str:
+        return await self._exclusive(self.observe)
+
+    async def simulate_now(self) -> dict:
+        """« Simuler » (bouton) : lit les cartes de dons d'alliance et l'état des jetons, calcule ce que le bot déciderait, sans rien cliquer."""
+        return await self._exclusive(self.simulate)
+
+    async def _exclusive(self, job):
         """Relevé demandé par le joueur (bouton) : fonctionne aussi hors planning. Le jeu est rouvert avec la session gardée (jusqu'à
         5 minutes), le relevé est fait en lecture seule, puis le planning referme la page comme avant. Lève `QuestScanRefused` si
         le relevé est impossible (déjà en cours, contrôle manuel, jeu indisponible pour une autre raison que le planning)."""
@@ -342,7 +366,7 @@ class QuestPass(ConstructionPass):
         try:
             await self._wait_for_game()
             async with bot.work:
-                return await self.observe()
+                return await job()
         finally:
             self.scanning = False
 

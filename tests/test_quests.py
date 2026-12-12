@@ -598,3 +598,31 @@ def test_the_planning_limits_the_time_the_bot_can_give_tokens():
     assert make_online(settings, now, ignore_planning=True)(600) is True and make_online({"enabled": False}, now)(600) is True
     assert verdict(9, 480, 6, 120, online, 25)["verdict"] == "no"  # le bot n'est en plage que 30 min de plus : les 3 jetons suivants ne seraient pas donnés à temps
     assert verdict(6, 480, 6, 120, online, 25)["verdict"] == "accept"  # mais les 6 jetons en stock se donnent tout de suite
+
+
+def test_the_simulation_reads_the_cards_and_the_tokens_but_clicks_nothing(game_client, game):
+    bot = game_client.app.state.bot
+    _alliance_setup(bot, game, tokens=2)
+    res = game_client.post("/api/quests/simulate", headers={"Origin": "http://testserver"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["state"]["tokens"] == 2 and body["state"]["max"] == 6 and body["state"]["next_in"] == 100 and body["state"]["priority"] == "Forge du Bastion"
+    assert [c["title"] for c in body["cards"]] == [DONS7] and body["cards"][0]["verdict"] == "wait" and body["cards"][0]["accept_in"] > 0
+    assert body["margin_percent"] == 25 and body["ticked"] is True
+    assert _dq(game) == [] and _gifts(game) == []  # aucun clic d'action
+    assert bot.token_giver.hold_until == 0.0 and bot.quest_plans.get() == []  # ni pause des dons, ni suivi
+    game.set_alliance(tokens=6)
+    assert game_client.post("/api/quests/simulate", headers={"Origin": "http://testserver"}).json()["cards"][0]["verdict"] == "accept"
+    assert _dq(game) == [] and _gifts(game) == []
+
+
+def test_the_simulation_says_so_when_there_is_no_donation_card(game_client, game):
+    game.set_daily([{"title": FOUILLES, "status": "Disponible", "progress": 0, "goal": 5, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    body = game_client.post("/api/quests/simulate", headers={"Origin": "http://testserver"}).json()
+    assert body["cards"] == [] and "aucune carte de dons" in body["result"]
+
+
+def test_the_countdown_text_of_the_real_game_is_understood():
+    from app.quest_plans import parse_countdown
+
+    assert parse_countdown("1h 40m") == 100 and parse_countdown("45m 12s") == 46 and parse_countdown("30s") == 1 and parse_countdown("") is None

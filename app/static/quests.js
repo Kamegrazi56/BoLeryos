@@ -122,6 +122,20 @@
     } catch { $("quests-status").textContent = "Liste indisponible : le bot ne répond pas."; }
   }
 
+  const VERDICTS = { accept: "serait acceptée maintenant", wait: "attendrait d'avoir assez de jetons", no: "ne serait pas acceptée" };
+  $("quests-simulate").addEventListener("click", async () => {
+    say("Simulation en cours…");
+    try {
+      const res = await fetch(api + "/simulate", { method: "POST" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { say(errorText(body), "error"); return; }
+      const lines = body.cards.map((c) => `${c.title} (durée ${c.duration}) : ${VERDICTS[c.verdict] || c.verdict} — ${c.reason}`);
+      if (body.state) lines.unshift(`Jetons : ${body.state.tokens}/${body.state.max}, prochain jeton ${body.state.next_in === null ? "non affiché (2 h supposées)" : "dans " + body.state.next_in + " min"}, technologie prioritaire : ${body.state.priority || "aucune"} ; marge ${body.margin_percent} %.`);
+      $("quests-sim").replaceChildren(...lines.map((text) => el("li", { textContent: text })));
+      say("Simulation : " + body.result + ".", "ok");
+    } catch { say("Simulation impossible : le bot ne répond pas.", "error"); }
+  });
+
   $("quests-margin").addEventListener("change", () => {
     const value = Number($("quests-margin").value);
     if (!Number.isInteger(value) || value < 0 || value > 90) { say("La marge est un nombre entier de 0 à 90 (% du temps imparti).", "error"); $("quests-margin").value = String(margin); return; }

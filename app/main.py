@@ -1170,6 +1170,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(409, detail=f"Relevé impossible maintenant : {exc}.") from exc
         return JSONResponse({"result": result, **_quests_payload()}, headers=NO_STORE)
 
+    @app.post("/api/quests/simulate")
+    async def api_quests_simulate(request: Request):
+        """Simulation des dons d'alliance sur le jeu réel : lit les cartes et les jetons, dit ce que le bot déciderait ; aucun clic d'action."""
+        _check_origin(request)
+        try:
+            return JSONResponse(await bot.quest_pass.simulate_now(), headers=NO_STORE)
+        except QuestScanRefused as exc:
+            raise HTTPException(409, detail=f"Simulation impossible maintenant : {exc}.") from exc
+
     @app.get("/api/quests")
     async def api_quests():
         return JSONResponse(_quests_payload(), headers=NO_STORE)
