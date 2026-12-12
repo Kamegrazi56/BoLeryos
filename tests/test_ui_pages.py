@@ -1391,3 +1391,27 @@ def test_the_quests_tab_lists_every_type_with_accept_and_reroll_boxes_saved_on_c
     assert page.get_by_label("Accepter : Dépenser des Échos", exact=True).is_checked()  # les cases reviennent après rechargement
     assert not page.get_by_label("Actualiser : Mener des attaques PvP", exact=True).is_checked()
     assert errors == []
+
+
+def test_the_quests_tab_has_a_saved_safety_margin_and_a_priority_order(ui):
+    page, errors, app = ui
+    page.goto(page.base + "/reglages#quests")
+    page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
+    assert page.locator("#quests-margin").input_value() == "25"
+    items = page.locator("#quests-priority li")
+    assert items.count() == 19 and "Faire don de technologies d’alliance" in items.first.inner_text()  # les 19 types que le bot sait remplir
+    page.locator("#quests-margin").fill("40")
+    page.locator("#quests-margin").dispatch_event("change")
+    page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
+    assert app.state.bot.quest_settings.margin_percent() == 40
+    page.get_by_label("Descendre : Faire don de technologies d’alliance", exact=True).click()
+    page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
+    assert app.state.bot.quest_settings.priority()[0] != "alliance_technology_donations"
+    assert "Faire don de technologies d’alliance" not in page.locator("#quests-priority li").first.inner_text()
+    page.locator("#quests-margin").fill("95")
+    page.locator("#quests-margin").dispatch_event("change")
+    assert "de 0 à 90" in page.locator("#quests-msg").inner_text() and page.locator("#quests-margin").input_value() == "40"
+    page.reload()
+    page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
+    assert page.locator("#quests-margin").input_value() == "40" and "Faire don de technologies d’alliance" not in page.locator("#quests-priority li").first.inner_text()
+    assert errors == []

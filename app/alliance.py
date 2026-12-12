@@ -131,6 +131,16 @@ PRIORITY_JS = (
 }"""
 )
 
+# « Prochain jeton dans : 1h 40m » (texte de la zone des jetons) ; null si le jeu ne l'affiche pas.
+COUNTDOWN_JS = (
+    "() => {"
+    + _PRELUDE_JS
+    + """
+  const m = /Prochain jeton dans\\s*:?\\s*((?:\\d+\\s*[hms]\\s*){1,3})/i.exec([...document.querySelectorAll('main')].map(text).join(' | '));
+  return m ? m[1].trim() : null;
+}"""
+)
+
 CLEAR_JS = "(attribute) => document.querySelectorAll('[' + attribute + ']').forEach((e) => e.removeAttribute(attribute))"
 
 
@@ -143,6 +153,7 @@ class TokenPass(ConstructionPass):
         super().__init__(bot)
         self.store = store
         self._tech = ""  # nom de la technologie prioritaire vue au dernier don
+        self.hold_until = 0.0  # epoch : pas de don automatique avant (une quête attend d'avoir assez de jetons en stock)
 
     async def _open_techs(self) -> None:
         page = self.page
@@ -163,8 +174,29 @@ class TokenPass(ConstructionPass):
             await asyncio.sleep(0.25)
         raise GameUiError("le compteur de jetons d'alliance ne s'affiche pas")
 
-    async def run_pass(self) -> str:
-        amount = self.store.get()["amount"]
+    async def read_state(self) -> dict | None:
+        """Jetons en stock, minutes avant le prochain jeton (None : non affiché) et technologie prioritaire ; None si la page n'est pas lisible.
+        Lecture seule : aucun jeton n'est donné."""
+        try:
+            await self._open_techs()
+            tokens = await self._eval(TOKENS_JS)
+            if not tokens:
+                return None
+            countdown = await self._eval(COUNTDOWN_JS)
+            info = await self._find_priority("one")
+            await self.page.evaluate(CLEAR_JS, MARK)
+        except (Interrupted, GameUiError):
+            return None
+        from .quest_plans import parse_countdown  # import tardif : quest_plans ne dépend pas du jeu
+
+        return {"tokens": tokens[0], "max": tokens[1], "next_in": parse_countdown(countdown) if countdown else None,
+                "priority": info["name"] if info and info.get("button") else None}
+
+    async def run_pass(self, amount=None, forced: bool = False) -> str:
+        """Donne les jetons (réglage du joueur, ou `amount` pour une quête). `forced` : même pendant la pause décidée par une quête."""
+        if not forced and time.time() < self.hold_until:
+            return "en pause : une quête de dons attend d'avoir assez de jetons en stock"
+        amount = amount if amount is not None else self.store.get()["amount"]
         try:
             await self._open_techs()
             tokens = await self._eval(TOKENS_JS)

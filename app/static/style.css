@@ -759,3 +759,8 @@ ul.quest-types li { padding: 4px 0; border-bottom: 1px solid var(--border); }
 #quests-list .quest-levels { flex-basis: 100%; font-size: 12.5px; color: var(--muted); padding-left: 12px; }
 #quests-list .quest-level { padding: 1px 0; }
 #quests-list .quest-level.quest-none { opacity: 0.7; }
+ol.quest-priority { list-style: none; margin: 4px 0 14px; padding: 0; max-width: 560px; }
+ol.quest-priority li { display: flex; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--border); }
+ol.quest-priority .rank { min-width: 22px; color: var(--muted); }
+ol.quest-priority li button { margin-left: 4px; }
+ol.quest-priority li button:first-of-type { margin-left: auto; }

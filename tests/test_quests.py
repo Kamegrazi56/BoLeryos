@@ -168,7 +168,8 @@ def test_api_quests_returns_every_type_and_the_ticked_boxes(game_client):
 def test_api_saves_the_boxes_and_refuses_unknown_types(game_client):
     ok = game_client.put("/api/quests", json={"accept": ["finish_excavations"], "reroll": ["spend_echos"]}, headers={"Origin": "http://testserver"})
     assert ok.status_code == 200 and ok.json()["customized"] is True
-    assert game_client.get("/api/quests").json()["settings"] == {"accept": ["finish_excavations"], "reroll": ["spend_echos"]}
+    saved = game_client.get("/api/quests").json()["settings"]
+    assert (saved["accept"], saved["reroll"]) == (["finish_excavations"], ["spend_echos"]) and saved["margin_percent"] == 25  # marge non envoyée : gardée
     assert game_client.app.state.bot.quest_settings.accepts() == {"finish_excavations"}
     bad = game_client.put("/api/quests", json={"accept": ["inconnu"], "reroll": []}, headers={"Origin": "http://testserver"})
     assert bad.status_code == 422
@@ -469,3 +470,131 @@ def test_the_scan_day_is_kept_across_a_restart(tmp_path):
     assert first.due()
     first.mark_today()
     assert not QuestScanDay(str(tmp_path)).due()
+
+
+# --- Étape 1 : dons d'alliance acceptés seulement s'ils sont faisables à temps ----------------------------------------------------
+
+DONS7 = "Faire don de technologies d’alliance : 7"
+
+
+def _gifts(game):
+    return [(a["tech"], a["count"]) for a in game.actions() if a["kind"] == "token"]
+
+
+def _alliance_setup(bot, game, tokens, title=DONS7, hours=4, xp=400):
+    game.set_alliance(tokens=tokens)
+    game.set_daily([{"title": title, "status": "Disponible", "progress": 0, "goal": 7, "xp": xp, "echos": 2, "hours": hours}], pool=[])
+    bot.quest_settings.replace({"accept": ["alliance_technology_donations"], "reroll": []})
+
+
+def test_the_simulation_follows_the_stock_the_return_of_tokens_the_margin_and_the_planning():
+    from app.quest_plans import simulate, verdict
+
+    online = lambda m: True  # noqa: E731
+    assert simulate(7, 240, 6, 100, online, 25)[0] is True  # 6 d'un coup + 1 au bout de 100 min : fini avant 180 min
+    assert simulate(9, 480, 6, 120, online, 25) == (True, 360)  # 6 + 3 jetons (à 120, 240, 360 min) : pile dans les 75 % de 8 h
+    assert simulate(9, 480, 6, 120, online, 40)[0] is False  # marge de 40 % : 288 min seulement, il manque un jeton
+    assert simulate(7, 240, 6, 100, lambda m: m < 50, 25)[0] is False  # bot hors plage quand le 7e jeton revient : il reste 1 jeton non donné
+    assert verdict(9, 480, 6, 120, online, 25)["verdict"] == "accept"
+    assert verdict(7, 240, 2, 100, online, 25)["verdict"] == "wait"  # 2 en stock : faisable en laissant les jetons s'accumuler
+    assert verdict(9, 120, 6, 100, online, 25)["verdict"] == "no"  # 9 jetons en 2 h : impossible, même avec 6 en stock
+    wait = verdict(9, 480, 0, 120, online, 25)
+    assert wait["verdict"] == "wait" and wait["accept_in"] > 0
+
+
+def test_a_donation_quest_is_accepted_when_feasible_and_the_stock_is_given_at_once(game_client, game):
+    bot = game_client.app.state.bot
+    _alliance_setup(bot, game, tokens=6)
+    result = game_client.portal.call(bot.quest_pass.run_pass)
+    assert result.startswith("quêtes : 1 acceptée(s)"), result
+    assert _dq(game) == [("accept", DONS7)]
+    assert _gifts(game) == [("Forge du Bastion", 6)]  # tout le stock, dès l'acceptation
+    plans = bot.quest_plans.get()
+    assert len(plans) == 1 and plans[0]["title"] == DONS7 and plans[0]["target"] == 7 and plans[0]["next_token_at"] > plans[0]["accepted_at"]
+    assert bot.token_giver.hold_until == 0.0
+    assert bot.quest_pass.next_due() is not None and not bot.quest_pass.needs_loop()  # repasse au prochain jeton
+
+
+def test_a_donation_quest_waits_and_pauses_the_token_donations_when_the_stock_is_too_low(game_client, game):
+    bot = game_client.app.state.bot
+    _alliance_setup(bot, game, tokens=2)
+    result = game_client.portal.call(bot.quest_pass.run_pass)
+    assert result.startswith("rien à faire"), result
+    assert _dq(game) == [] and _gifts(game) == []  # pas acceptée, aucun don
+    assert bot.token_giver.hold_until > 0  # les dons de jetons sont en pause : les jetons s'accumulent
+    assert game_client.portal.call(bot.token_giver.run_pass).startswith("en pause")
+    assert _gifts(game) == []
+    assert bot.quest_pass.next_due() is not None  # repasse à l'heure prévue pour accepter
+    assert any("faisable dans" in e["msg"] for e in bot.logs(30))
+
+
+def test_a_donation_quest_that_cannot_be_done_in_time_is_not_accepted_and_rerolled_if_allowed(game_client, game):
+    bot = game_client.app.state.bot
+    _alliance_setup(bot, game, tokens=6, title="Faire don de technologies d’alliance : 9", hours=2, xp=200)
+    result = game_client.portal.call(bot.quest_pass.run_pass)
+    assert result.startswith("rien à faire") and _dq(game) == [] and bot.token_giver.hold_until == 0.0  # impossible : pas d'attente non plus
+    bot.quest_settings.replace({"accept": ["alliance_technology_donations"], "reroll": ["alliance_technology_donations"]})
+    game.set_daily([{"title": "Faire don de technologies d’alliance : 9", "status": "Disponible", "progress": 0, "goal": 9, "xp": 200, "echos": 1, "hours": 2}],
+                   pool=["Terminer des fouilles : 2"])
+    game_client.portal.call(bot.quest_pass.run_pass)
+    assert _dq(game) == [("reroll", "Terminer des fouilles : 2")]  # la carte est actualisée au lieu d'être acceptée
+
+
+def test_the_pass_gives_the_returned_tokens_to_an_active_donation_quest_then_stops_following_it(game_client, game):
+    bot = game_client.app.state.bot
+    _alliance_setup(bot, game, tokens=6)
+    game_client.portal.call(bot.quest_pass.run_pass)  # acceptée, 6 donnés
+    game.set_alliance(tokens=1)  # un jeton est revenu
+    game_client.portal.call(bot.quest_pass.run_pass)
+    assert _gifts(game) == [("Forge du Bastion", 6), ("Forge du Bastion", 1)]
+    game.set_daily([{"title": DONS7, "status": "Réussie", "progress": 7, "goal": 7, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    game_client.portal.call(bot.quest_pass.run_pass)  # carte réussie : suivi abandonné, récompense récupérée
+    assert bot.quest_plans.get() == [] and ("claim", DONS7) in [(a["verb"], a["title"]) for a in game.actions() if a["kind"] == "dquest"]
+
+
+def test_the_priority_decides_which_acceptable_card_comes_first_then_the_xp():
+    from app.quest_settings import default_priority
+
+    cards = [_card("Terminer des bâtiments : 2"), _card(FOUILLES)]
+    cards[0]["xp"], cards[1]["xp"] = 700, 200
+    board = _board(cards)
+    accept, enabled = {"finish_buildings", "finish_excavations"}, {"constructions", "excavations"}
+    assert decide(board, enabled, "", accept, set(), None, ["finish_excavations", "finish_buildings"]).title == FOUILLES  # la priorité d'abord
+    assert decide(board, enabled, "", accept, set(), None, []).title == "Terminer des bâtiments : 2"  # sinon le plus d'XP
+    assert default_priority()[0] == "alliance_technology_donations"
+
+
+def test_margin_and_priority_are_saved_validated_and_kept(game_client):
+    ok = game_client.put("/api/quests", json={"accept": [], "reroll": [], "margin_percent": 40, "priority": ["finish_excavations"]}, headers={"Origin": "http://testserver"})
+    assert ok.status_code == 200
+    saved = ok.json()["settings"]
+    assert saved["margin_percent"] == 40 and saved["priority"][0] == "finish_excavations" and len(saved["priority"]) == 36  # les absents suivent
+    again = game_client.put("/api/quests", json={"accept": ["finish_buildings"], "reroll": []}, headers={"Origin": "http://testserver"}).json()["settings"]
+    assert again["margin_percent"] == 40 and again["priority"][0] == "finish_excavations"  # champs non envoyés : gardés
+    assert game_client.put("/api/quests", json={"accept": [], "reroll": [], "margin_percent": 95}, headers={"Origin": "http://testserver"}).status_code == 422
+    assert game_client.put("/api/quests", json={"accept": [], "reroll": [], "priority": ["inconnu"]}, headers={"Origin": "http://testserver"}).status_code == 422
+
+
+def test_the_active_plans_survive_a_restart(tmp_path):
+    from app.quest_plans import QuestPlans
+
+    first = QuestPlans(str(tmp_path))
+    first.add("alliance_technology_donations", DONS7, 7, 4)
+    assert [p["title"] for p in QuestPlans(str(tmp_path)).get()] == [DONS7]
+    first.drop(DONS7)
+    assert QuestPlans(str(tmp_path)).get() == []
+
+
+def test_the_planning_limits_the_time_the_bot_can_give_tokens():
+    from datetime import datetime
+
+    from app import planning
+    from app.quest_plans import make_online, verdict
+
+    settings = {"enabled": True, "offset_min": 0, "offset_max": 0, "days": {d: [{"start": "08:00", "end": "09:00"}] for d in planning.DAYS}}
+    now = datetime(2026, 12, 14, 8, 30, tzinfo=planning.TIMEZONE)
+    online = make_online(settings, now)
+    assert online(0) and online(29) and not online(31) and online(24 * 60 - 30)  # plage de 8 h à 9 h, tous les jours
+    assert make_online(settings, now, ignore_planning=True)(600) is True and make_online({"enabled": False}, now)(600) is True
+    assert verdict(9, 480, 6, 120, online, 25)["verdict"] == "no"  # le bot n'est en plage que 30 min de plus : les 3 jetons suivants ne seraient pas donnés à temps
+    assert verdict(6, 480, 6, 120, online, 25)["verdict"] == "accept"  # mais les 6 jetons en stock se donnent tout de suite

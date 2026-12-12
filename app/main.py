@@ -271,6 +271,8 @@ class MiningRequest(BaseModel):
 class QuestSettingsRequest(BaseModel):
     accept: list[str] = Field(default_factory=list, max_length=100)
     reroll: list[str] = Field(default_factory=list, max_length=100)
+    margin_percent: int | None = Field(default=None, ge=0, le=90)  # % du temps imparti gardé en réserve avant d'accepter
+    priority: list[str] | None = Field(default=None, max_length=100)  # ordre des types : le premier passe d'abord
 
 
 class AllianceRequest(BaseModel):
@@ -1155,7 +1157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Relevés de toutes les instances réunis (même catalogue de quêtes), y compris celles qui sont arrêtées (lus sur le disque).
         seen = merge_seen(all_surveys(settings.data_dir, bot.quest_seen.get()))
         return {"types": types, "levels": levels, "seen": seen, "declared": declared_view(seen), "settings": store.get(),
-                "customized": store.customized, "persistent": store.persistent}
+                "customized": store.customized, "persistent": store.persistent, "plans": bot.quest_plans.get()}
 
     @app.post("/api/quests/scan")
     async def api_quests_scan(request: Request):
@@ -1176,7 +1178,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def api_quests_put(body: QuestSettingsRequest, request: Request):
         _check_origin(request)
         try:
-            bot.quest_settings.replace(body.model_dump())
+            current = bot.quest_settings.get()  # les champs non envoyés gardent leur valeur
+            bot.quest_settings.replace({**current, **{k: v for k, v in body.model_dump().items() if v is not None}})
         except QuestSettingsError as exc:
             raise HTTPException(422, detail=exc.errors) from exc
         return JSONResponse(_quests_payload(), headers=NO_STORE)

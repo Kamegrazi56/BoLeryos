@@ -24,9 +24,21 @@ class QuestSettingsError(Exception):
         self.errors = errors
 
 
+DEFAULT_MARGIN = 25  # % du temps imparti gardé en réserve avant d'accepter une quête
+MAX_MARGIN = 90
+FIRST_PRIORITY = "alliance_technology_donations"  # premier type géré « à la faisabilité » (étape 1)
+
+
+def default_priority() -> list[str]:
+    """Types que le bot sait remplir d'abord (les dons d'alliance en tête), puis les autres, dans l'ordre du catalogue."""
+    handled = [t.key for t in QUEST_TYPES if t.features and t.key != FIRST_PRIORITY]
+    return [FIRST_PRIORITY, *handled, *(t.key for t in QUEST_TYPES if not t.features)]
+
+
 def defaults() -> dict:
     handled = [t.key for t in QUEST_TYPES if t.features]
-    return {"accept": handled, "reroll": [t.key for t in QUEST_TYPES if not t.features]}
+    return {"accept": handled, "reroll": [t.key for t in QUEST_TYPES if not t.features],
+            "margin_percent": DEFAULT_MARGIN, "priority": default_priority()}
 
 
 def validate(data) -> dict:
@@ -41,7 +53,26 @@ def validate(data) -> dict:
         if unknown:
             raise QuestSettingsError([f"Quêtes : type inconnu ({', '.join(unknown)})."])
         out[field] = [t.key for t in QUEST_TYPES if t.key in keys]  # ordre du catalogue, sans doublon
+    out["margin_percent"] = _margin(data.get("margin_percent", DEFAULT_MARGIN))
+    out["priority"] = _priority(data.get("priority", default_priority()))
     return out
+
+
+def _margin(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_MARGIN:
+        raise QuestSettingsError([f"Quêtes : la marge de sécurité est un nombre entier de 0 à {MAX_MARGIN} (% du temps imparti)."])
+    return value
+
+
+def _priority(keys) -> list[str]:
+    """Ordre de priorité entre types : l'ordre donné d'abord, puis les types absents dans l'ordre par défaut."""
+    if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+        raise QuestSettingsError(["Quêtes : la priorité doit être une liste de types."])
+    unknown = sorted(set(keys) - KNOWN)
+    if unknown:
+        raise QuestSettingsError([f"Quêtes : type inconnu dans la priorité ({', '.join(unknown)})."])
+    first = list(dict.fromkeys(keys))
+    return [*first, *(k for k in default_priority() if k not in first)]
 
 
 class QuestSettings:
@@ -67,13 +98,19 @@ class QuestSettings:
         return self._saved
 
     def get(self) -> dict:
-        return {k: list(v) for k, v in self._data.items()}
+        return {k: (list(v) if isinstance(v, list) else v) for k, v in self._data.items()}
 
     def accepts(self) -> set[str]:
         return set(self._data["accept"])
 
     def rerolls(self) -> set[str]:
         return set(self._data["reroll"])
+
+    def margin_percent(self) -> int:
+        return self._data["margin_percent"]
+
+    def priority(self) -> list[str]:
+        return list(self._data["priority"])
 
     def replace(self, data) -> dict:
         self._data = validate(data)

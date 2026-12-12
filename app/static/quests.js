@@ -10,6 +10,8 @@
   let seen = {};
   let declared = {};
   const chosen = { accept: new Set(), reroll: new Set() };
+  let margin = 25;
+  let priority = [];
 
   const say = (text, kind) => { $("quests-msg").textContent = text; $("quests-msg").className = "msg " + (kind || ""); };
   const errorText = (body) => (Array.isArray(body.detail) ? body.detail.join(" · ") : body.detail || "Refusé.");
@@ -24,7 +26,7 @@
     say("Enregistrement…");
     try {
       const res = await fetch(api, { method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accept: [...chosen.accept], reroll: [...chosen.reroll] }) });
+        body: JSON.stringify({ accept: [...chosen.accept], reroll: [...chosen.reroll], margin_percent: margin, priority }) });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { say(errorText(body), "error"); await load(); return; }
       say("Enregistré.", "ok");
@@ -59,7 +61,35 @@
     return el("div", { className: "quest-levels" }, ...lines);
   }
 
+  /** Priorité entre types que le bot sait remplir : le premier de la liste est accepté d'abord (puis, à type égal, la carte qui donne le plus d'XP). */
+  function renderPriority() {
+    const handled = new Set(types.filter((t) => t.features.length).map((t) => t.key));
+    const shown = priority.filter((k) => handled.has(k));
+    const title = (k) => (types.find((t) => t.key === k) || { title: k }).title;
+    const move = (key, step) => {
+      const at = shown.indexOf(key), other = shown[at + step];
+      if (other === undefined) return;
+      const next = [...priority];
+      const i = next.indexOf(key), j = next.indexOf(other);
+      [next[i], next[j]] = [next[j], next[i]];
+      priority = next;
+      renderPriority();
+      save();
+    };
+    $("quests-priority").replaceChildren(...shown.map((k, i) => {
+      const button = (text, label, step, off) => {
+        const b = el("button", { type: "button", className: "secondary small icon", textContent: text, title: label, ariaLabel: `${label} : ${title(k)}`, disabled: off });
+        b.addEventListener("click", () => move(k, step));
+        return b;
+      };
+      return el("li", {}, el("span", { className: "rank", textContent: String(i + 1) }), document.createTextNode(" " + title(k) + " "),
+        button("▲", "Monter", -1, i === 0), button("▼", "Descendre", 1, i === shown.length - 1));
+    }));
+  }
+
   function render() {
+    $("quests-margin").value = String(margin);
+    renderPriority();
     const groups = new Map();
     types.forEach((t) => groups.set(t.category, [...(groups.get(t.category) || []), t]));
     $("quests-list").replaceChildren(...[...groups].map(([name, items]) => el("section", {},
@@ -86,9 +116,18 @@
       declared = body.declared;
       chosen.accept = new Set(body.settings.accept);
       chosen.reroll = new Set(body.settings.reroll);
+      margin = body.settings.margin_percent;
+      priority = body.settings.priority;
       render();
     } catch { $("quests-status").textContent = "Liste indisponible : le bot ne répond pas."; }
   }
+
+  $("quests-margin").addEventListener("change", () => {
+    const value = Number($("quests-margin").value);
+    if (!Number.isInteger(value) || value < 0 || value > 90) { say("La marge est un nombre entier de 0 à 90 (% du temps imparti).", "error"); $("quests-margin").value = String(margin); return; }
+    margin = value;
+    save();
+  });
 
   $("quests-scan").addEventListener("click", async () => {
     say("Relevé en cours…");

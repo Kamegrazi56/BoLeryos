@@ -15,11 +15,14 @@ import asyncio
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime
 
 from . import human
 from .builder import ConstructionPass
 from .planets import GameUiError, Interrupted
-from .quest_catalog import doable, kind_of
+from .planning import TIMEZONE
+from .quest_catalog import doable, kind_of, objective_of
+from .quest_plans import REGEN_MINUTES, make_online, parse_hours, target_of, verdict
 
 MISSIONS_PATH = "missions"
 PAGE_WAIT_SECONDS = 10.0
@@ -31,6 +34,9 @@ AUTO_RETRY_SECONDS = 600.0  # après un échec, nouvel essai au plus tôt 10 min
 MAX_STEPS = 12  # sécurité : 5 acceptations + 3 actualisations + 2 récupérations, avec de la marge
 MAX_ACCEPTED, MAX_REROLLS, MAX_OCCUPIED = 5, 3, 2
 MARK = "data-bot-quest"
+ALLIANCE_KEY = "alliance_technology_donations"  # étape 1 : seul type accepté d'après sa faisabilité
+HOLD_AFTER_SECONDS = 1800  # la pause des dons reste valable 30 min après l'heure prévue pour accepter (puis les dons reprennent seuls)
+PLAN_GRACE_SECONDS = 300
 
 # Lit les compteurs et les cartes (texte seulement). Renvoie null tant que la section n'est pas affichée.
 READ_BOARD_JS = """() => {
@@ -80,12 +86,16 @@ def _can(card: dict, label: str) -> bool:
     return any(b["label"].casefold() == label.casefold() and not b["disabled"] for b in card["buttons"])
 
 
-def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll: set[str]) -> Action | None:
+def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll: set[str],
+           verdicts: dict[str, str] | None = None, priority: list[str] | None = None) -> Action | None:
     """La prochaine action utile, ou None quand il n'y a plus rien à faire. Pur : ne touche pas à la page.
 
     `accept` / `reroll` : clés des types cochés dans les réglages. Un type que le bot sait remplir n'est accepté que si sa
     fonctionnalité est activée (sinon la quête resterait occupée sans avancer) ; un type qu'il ne sait pas remplir, une fois
-    coché, est accepté : le joueur s'en charge lui-même."""
+    coché, est accepté : le joueur s'en charge lui-même.
+    `verdicts` (titre de carte → « accept », « wait » ou « no ») : pour les dons d'alliance, la quête n'est acceptée que si le bot peut
+    la remplir à temps (« accept »), et n'est pas actualisée tant qu'il attend d'avoir assez de jetons (« wait »).
+    `priority` : ordre des types ; entre plusieurs cartes acceptables, le type le plus haut passe d'abord, puis le plus d'XP."""
     cards = board["cards"]
     for i, card in enumerate(cards):
         if _can(card, "Récupérer"):
@@ -94,12 +104,23 @@ def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll
     if None in (accepted, rerolls, occupied) or accepted >= MAX_ACCEPTED or occupied >= MAX_OCCUPIED:
         return None
     free = [(i, card, kind_of(card["title"])) for i, card in enumerate(cards) if card["status"].casefold() == "disponible"]
-    for i, card, kind in free:
-        if kind and kind.key in accept and (not kind.features or doable(card["title"], enabled, method)) and _can(card, "Accepter"):
-            return Action("Accepter", i, card["title"])
+
+    def acceptable(card: dict, kind) -> bool:
+        if not (kind and kind.key in accept and _can(card, "Accepter")):
+            return False
+        if verdicts is not None and kind.key == ALLIANCE_KEY:
+            return verdicts.get(card["title"]) == "accept"
+        return not kind.features or doable(card["title"], enabled, method)
+
+    rank = {key: n for n, key in enumerate(priority or [])}
+    candidates = sorted(((rank.get(kind.key, len(rank)), -(card.get("xp") or 0), i, card) for i, card, kind in free if acceptable(card, kind)),
+                        key=lambda c: c[:3])
+    if candidates:
+        _, _, i, card = candidates[0]
+        return Action("Accepter", i, card["title"])
     if rerolls < MAX_REROLLS:
         for i, card, kind in free:
-            if kind and kind.key in reroll and _can(card, "Actualiser"):
+            if kind and kind.key in reroll and _can(card, "Actualiser") and (verdicts or {}).get(card["title"]) != "wait":
                 return Action("Actualiser", i, card["title"])
     return None
 
@@ -118,7 +139,12 @@ class QuestPass(ConstructionPass):
     feature_id = "quests"
     _timer: asyncio.Task | None = None
     _retry_at = 0.0
+    _wait_until = 0.0  # epoch où une quête de dons attendue devient acceptable (0 : aucune attente)
     scanning = False  # relevé manuel en cours : garde la page du jeu ouverte même hors planning (voir `Bot.planning_pause`)
+
+    def __init__(self, bot) -> None:
+        super().__init__(bot)
+        self._last_say: dict[str, str] = {}  # dernier commentaire écrit au journal par carte (pas de répétition)
 
     def _enabled(self) -> set[str]:
         store = self.bot.scheduler.store
@@ -133,13 +159,18 @@ class QuestPass(ConstructionPass):
                 return "aucune quête quotidienne affichée"
             self.bot.quest_seen.record(board["cards"])
             self.bot.quest_scan_day.mark_today()  # les cartes du jour sont relevées : pas de relevé automatique en plus
+            board = await self._serve_plans(board)
+            board, verdicts = await self._assess_alliance(board)
             enabled, method = self._enabled(), str(self.bot.explorations.get().get("method", ""))
+            settings = self.bot.quest_settings
             for _ in range(MAX_STEPS):
-                action = decide(board, enabled, method, self.bot.quest_settings.accepts(), self.bot.quest_settings.rerolls())
+                action = decide(board, enabled, method, settings.accepts(), settings.rerolls(), verdicts, settings.priority())
                 if action is None:
                     break
                 board = await self._apply(action, board)
                 counts[action.verb] += 1
+                if action.verb == "Accepter" and kind_of(action.title) and kind_of(action.title).key == ALLIANCE_KEY:
+                    board = await self._start_alliance_plan(action, board)
         except Interrupted as exc:
             return f"interrompu ({exc})"
         except GameUiError as exc:
@@ -148,6 +179,95 @@ class QuestPass(ConstructionPass):
         done = [f"{n} {word}" for word, n in (("récupérée(s)", counts["Récupérer"]), ("acceptée(s)", counts["Accepter"]),
                                              ("actualisée(s)", counts["Actualiser"])) if n]
         return ("quêtes : " + ", ".join(done) if done else "rien à faire") + f" ({summary(board)})"
+
+    # ------------------------------------------------------------------ dons d'alliance : accepter seulement si faisable (étape 1)
+    def _online(self):
+        ignore = bool(self.bot.scheduler.store.get("quests")["ignore_planning"])
+        return make_online(self.bot.planning.get(), datetime.now(TIMEZONE), ignore)
+
+    def _say_once(self, title: str, text: str) -> None:
+        if self._last_say.get(title) != text:
+            self._last_say[title] = text
+            self.bot.log(f"Quêtes : « {title} » — {text}.", event=True)
+
+    async def _assess_alliance(self, board: dict) -> tuple[dict, dict[str, str]]:
+        """Pour chaque carte de dons d'alliance cochée « Accepter » : « accept » (faisable maintenant), « wait » (faisable en laissant les jetons
+        s'accumuler : les dons de jetons sont mis en pause) ou « no ». Renvoie le tableau relu et les verdicts par titre de carte."""
+        giver, settings = self.bot.token_giver, self.bot.quest_settings
+        cards = [c for c in board["cards"] if c["status"].casefold() == "disponible" and _can(c, "Accepter")
+                 and (kind_of(c["title"]) and kind_of(c["title"]).key == ALLIANCE_KEY) and ALLIANCE_KEY in settings.accepts()]
+        giver.hold_until = self._wait_until = 0.0
+        if not cards:
+            return board, {}
+        state = await giver.read_state()
+        board = await self._open() or board  # la lecture des jetons a quitté la page des quêtes
+        verdicts: dict[str, str] = {}
+        waits: list[int] = []
+        for card in cards:
+            title, target, window = card["title"], target_of(objective_of(card["title"])), parse_hours(card.get("duration") or "")
+            if state is None or target is None or window is None:
+                verdicts[title] = "no"
+                self._say_once(title, "faisabilité illisible (jetons, objectif ou durée) : non acceptée")
+            elif state["priority"] is None:
+                verdicts[title] = "no"
+                self._say_once(title, "aucune technologie n'est la priorité de dons de l'alliance : non acceptée")
+            else:
+                next_in = state["next_in"] if state["next_in"] is not None else REGEN_MINUTES
+                v = verdict(target, window * 60, state["tokens"], next_in, self._online(), settings.margin_percent())
+                verdicts[title] = v["verdict"]
+                self._say_once(title, f"{v['reason']} ({state['tokens']}/{state['max']} jetons, marge {settings.margin_percent()} %)")
+                if v["verdict"] == "wait":
+                    waits.append(v["accept_in"])
+        if waits:
+            self._wait_until = time.time() + min(waits) * 60
+            giver.hold_until = self._wait_until + HOLD_AFTER_SECONDS  # dons en pause : les jetons s'accumulent
+        return board, verdicts
+
+    async def _start_alliance_plan(self, action: Action, board: dict) -> dict:
+        """Quête de dons acceptée : note-la, lève la pause et donne tout de suite les jetons en stock (les suivants arriveront au fil du temps)."""
+        card = next((c for c in board["cards"] if c["title"] == action.title), {})
+        target, window = target_of(objective_of(action.title)), parse_hours(card.get("duration") or "")
+        self.bot.token_giver.hold_until = self._wait_until = 0.0
+        if target is None or window is None:
+            return board
+        self.bot.quest_plans.add(ALLIANCE_KEY, action.title, target, window)
+        self.bot.log(f"Quêtes : dons d'alliance — « {action.title} » acceptée, objectif {target} jeton(s) en {window:g} h.", event=True)
+        return await self._donate_for_plan(action.title, board)
+
+    async def _donate_for_plan(self, title: str, board: dict) -> dict:
+        """Donne tous les jetons en stock (même si les dons automatiques sont en pause), note l'heure du prochain jeton, revient aux quêtes."""
+        result = await self.bot.token_giver.run_pass(amount="all", forced=True)
+        self.bot.log(f"Quêtes : dons pour « {title} » — {result}.", event=True)
+        state = await self.bot.token_giver.read_state()
+        next_in = state["next_in"] if state and state["next_in"] is not None else REGEN_MINUTES
+        self.bot.quest_plans.update(title, next_token_at=time.time() + next_in * 60)
+        return await self._open() or board
+
+    async def _serve_plans(self, board: dict) -> dict:
+        """Quêtes de dons déjà acceptées : donne les jetons revenus ; abandonne le suivi d'une quête réussie, réclamée ou expirée."""
+        for plan in self.bot.quest_plans.get():
+            card = next((c for c in board["cards"] if c["title"] == plan["title"]), None)
+            status = card["status"].casefold() if card else ""
+            if card is None or status in ("réussie", "réclamée", "expirée") or time.time() > plan["expires_at"] + PLAN_GRACE_SECONDS:
+                self.bot.quest_plans.drop(plan["title"])
+                self.bot.log(f"Quêtes : suivi des dons terminé pour « {plan['title']} » ({status or 'carte absente'}).", event=True)
+            elif status == "active":
+                board = await self._donate_for_plan(plan["title"], board)
+        return board
+
+    def next_due(self) -> float | None:
+        """Heure (epoch) où repasser : prochain jeton d'une quête de dons en cours, ou moment prévu pour accepter une quête qui attend ses jetons."""
+        now, times = time.time(), []
+        for plan in self.bot.quest_plans.get():
+            if plan["expires_at"] > now:
+                times.append(min(plan["expires_at"], (plan.get("next_token_at") or now + REGEN_MINUTES * 60) + 60))
+        if self._wait_until > now:
+            times.append(self._wait_until + 30)
+        return max(min(times), now + 60) if times else None
+
+    def needs_loop(self) -> bool:
+        """Sans heure attendue, le minuteur du joueur s'applique."""
+        return self.next_due() is None
 
     async def _read(self) -> dict | None:
         board = await self._eval(READ_BOARD_JS)
