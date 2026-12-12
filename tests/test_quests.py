@@ -618,8 +618,10 @@ def test_the_simulation_reads_the_cards_and_the_tokens_but_clicks_nothing(game_c
 
 def test_the_simulation_says_so_when_there_is_no_donation_card(game_client, game):
     game.set_daily([{"title": FOUILLES, "status": "Disponible", "progress": 0, "goal": 5, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    game.set_alliance(tokens=4)
     body = game_client.post("/api/quests/simulate", headers={"Origin": "http://testserver"}).json()
     assert body["cards"] == [] and "aucune carte de dons" in body["result"]
+    assert body["state"]["tokens"] == 4 and body["state"]["next_in"] == 100  # l'état des jetons est lu quand même
 
 
 def test_the_countdown_text_of_the_real_game_is_understood():

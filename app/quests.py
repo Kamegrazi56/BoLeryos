@@ -231,9 +231,10 @@ class QuestPass(ConstructionPass):
             board = await self._open()
             cards = [c for c in (board or {"cards": []})["cards"] if c["status"].casefold() == "disponible"
                      and kind_of(c["title"]) and kind_of(c["title"]).key == ALLIANCE_KEY]
+            state = await self.bot.token_giver.read_state()  # lu même sans carte : sert à vérifier la lecture des jetons sur le jeu réel
             if not cards:
-                return {"result": "aucune carte de dons d'alliance disponible", "state": None, "cards": []}
-            state = await self.bot.token_giver.read_state()
+                return {"result": "aucune carte de dons d'alliance disponible (état des jetons lu quand même)", "state": state, "cards": [],
+                        "margin_percent": self.bot.quest_settings.margin_percent(), "ticked": ALLIANCE_KEY in self.bot.quest_settings.accepts()}
         except (Interrupted, GameUiError) as exc:
             return {"result": f"arrêté ({exc})", "state": None, "cards": []}
         rows = [{"title": c["title"], "duration": c.get("duration") or "", **{k: v for k, v in self._alliance_verdict(c, state).items()}} for c in cards]
