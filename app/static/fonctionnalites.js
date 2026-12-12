@@ -110,8 +110,8 @@
 
   function card(f, index, total, waiting) {
     const { switchBox, timing } = controls(f);
-    const up = el("button", { type: "button", className: "secondary small icon", textContent: "↑", title: "Plus prioritaire", ariaLabel: `Monter ${f.label}`, disabled: index === 0 });
-    const down = el("button", { type: "button", className: "secondary small icon", textContent: "↓", title: "Moins prioritaire", ariaLabel: `Descendre ${f.label}`, disabled: index === total - 1 });
+    const up = el("button", { type: "button", className: "secondary small icon ic ic-only ic-arrow-up", title: "Plus prioritaire", ariaLabel: `Monter ${f.label}`, disabled: index === 0 });
+    const down = el("button", { type: "button", className: "secondary small icon ic ic-only ic-arrow-down", title: "Moins prioritaire", ariaLabel: `Descendre ${f.label}`, disabled: index === total - 1 });
     up.addEventListener("click", () => move(f.id, -1));
     down.addEventListener("click", () => move(f.id, 1));
     const tab = FEATURE_TAB[f.id];

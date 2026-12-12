@@ -1,0 +1,64 @@
+/* BoLeryos — jetons de la charte graphique (docs/design-system.md). Les polices sont hébergées ici : aucun appel réseau. */
+@font-face {
+  font-family: "Space Grotesk"; font-style: normal; font-weight: 300 700; font-display: swap;
+  src: url("/static/fonts/space-grotesk-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Space Grotesk"; font-style: normal; font-weight: 300 700; font-display: swap;
+  src: url("/static/fonts/space-grotesk-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap;
+  src: url("/static/fonts/jetbrains-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap;
+  src: url("/static/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  /* Couleurs : neutres (60 %), textes (30 %), un seul accent (10 %), quatre états */
+  --bg-base: #070B16;  --bg-surface: #0E1526;  --bg-elevated: #172038;
+  --text-primary: #E7F0FF;  --text-secondary: #9AA9C7;  --text-muted: #7383A3;
+  --accent: #4FD8FF;  --accent-hover: #7DE6FF;
+  --accent-subtle: rgba(79, 216, 255, 0.15);  --accent-faint: rgba(79, 216, 255, 0.07);
+  --state-ok-light: #5EF0B0;  /* haut du dégradé du bouton « BOT : ON » */
+  --state-ok: #34D399;  --state-warn: #FBBF24;  --state-err: #FB7185;  --state-info: #60A5FA;
+  --ok-subtle: rgba(52, 211, 153, 0.15);  --warn-subtle: rgba(251, 191, 36, 0.15);
+  --err-subtle: rgba(251, 113, 133, 0.15);  --info-subtle: rgba(96, 165, 250, 0.15);
+  --ok-edge: color-mix(in srgb, var(--state-ok) 50%, transparent);  --warn-edge: color-mix(in srgb, var(--state-warn) 50%, transparent);
+  --err-edge: color-mix(in srgb, var(--state-err) 50%, transparent);
+  --border: rgba(255, 255, 255, 0.08);  --border-strong: rgba(255, 255, 255, 0.14);
+  --on-accent: #03121A;  /* texte posé sur un fond d'accent ou d'état plein */
+  /* Fonds opaques des éléments à coins coupés (un fond translucide laisserait voir le liseré dessous) */
+  --fill-accent: color-mix(in srgb, var(--accent) 15%, var(--bg-surface));
+  --fill-ok: color-mix(in srgb, var(--state-ok) 15%, var(--bg-surface));
+  --fill-warn: color-mix(in srgb, var(--state-warn) 15%, var(--bg-surface));
+  --fill-err: color-mix(in srgb, var(--state-err) 15%, var(--bg-surface));
+  --fill-neutral: color-mix(in srgb, #fff 5%, var(--bg-surface));
+  /* Typographie : base 16 px, ratio 1,25 */
+  --font-ui: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --fs-h1: 31px;  --fs-h2: 25px;  --fs-h3: 20px;  --fs-body: 16px;  --fs-label: 14px;  --fs-small: 12px;
+  /* Espacements : multiples de 4 px */
+  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px;  --sp-4: 16px;  --sp-6: 24px;  --sp-8: 32px;  --sp-12: 48px;  --sp-16: 64px;
+  --container: 1280px;
+  /* Formes : champs 6 px, cartes 12 px, coins coupés 8 px (éléments d'action) et 12 px (menus, fenêtres) */
+  --r-field: 6px;  --r-card: 12px;
+  --cut-s: 8px;  --cut-l: 12px;
+  --bevel-s: calc(var(--cut-s) * 0.7071);  --bevel-l: calc(var(--cut-l) * 0.7071);  /* distance le long de la diagonale */
+  /* Profondeur : bordures sur les surfaces au repos, ombre seulement sur ce qui flotte */
+  --shadow-float: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.6));
+  --halo: 0 0 8px rgba(79, 216, 255, 0.7);  /* lueur du survol */
+  --halo-filter: drop-shadow(0 0 8px rgba(79, 216, 255, 0.7));
+  /* Mouvement et états */
+  --dur-fast: 200ms;  --dur-slow: 250ms;
+  --disabled: 0.4;
+  --focus: #FFFFFF;  /* contour du focus clavier */
+  --focus-ring: drop-shadow(2px 0 0 var(--focus)) drop-shadow(-2px 0 0 var(--focus)) drop-shadow(0 2px 0 var(--focus)) drop-shadow(0 -2px 0 var(--focus));
+  --header-h: 64px;  --chip-h: 32px;
+}

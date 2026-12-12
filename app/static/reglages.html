@@ -7,9 +7,9 @@
   <link rel="icon" href="/static/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
   <link rel="icon" type="image/svg+xml" sizes="any" href="/static/favicon.svg">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/tokens.css">
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/icons.css">
 </head>
 <body>
   <header class="top">
@@ -220,7 +220,7 @@
         <span id="shp-add-repeat"></span>
         <label id="shp-add-amount-label">quantité <input id="shp-add-amount" type="number" min="1" step="1" value="1"></label>
         <div id="shp-add-planets" class="add-planets"></div>
-        <button id="shp-add" type="button" class="secondary">+ Ajouter à la liste</button>
+        <button id="shp-add" type="button" class="secondary ic ic-plus">Ajouter à la liste</button>
       </div>
       <p id="shp-msg" class="msg" role="status" aria-live="polite"></p>
     </section>
@@ -556,7 +556,7 @@
           <label><input type="radio" name="pil-action" value="close" checked> Fermer</label>
         </span>
         <label>Effectif le <input id="pil-at" type="datetime-local" aria-label="Date et heure où le changement est effectif"></label>
-        <button id="pil-add" type="button" class="secondary">+ Programmer</button>
+        <button id="pil-add" type="button" class="secondary ic ic-plus">Programmer</button>
       </div>
       <p id="pil-hint" class="hint"></p>
       <p id="pil-msg" class="msg" role="status" aria-live="polite"></p>
@@ -584,7 +584,7 @@
       <div class="row add-row">
         <label>Flotte <select id="flt-fleet" aria-label="Flotte"></select></label>
         <label>Rentrée le <input id="flt-at" type="datetime-local" step="1" aria-label="Date et heure où la flotte doit être rentrée"></label>
-        <button id="flt-add" type="button" class="secondary">+ Programmer</button>
+        <button id="flt-add" type="button" class="secondary ic ic-plus">Programmer</button>
       </div>
       <div class="row">
         <label>Marge d'avance du clic <input id="flt-margin" type="number" min="0" max="120" step="1" aria-label="Marge en secondes"> secondes</label>

@@ -36,7 +36,34 @@
     node.setAttribute("aria-label", text);
     return node;
   };
-  window.ui = { el, fmt, dur, ago, table, help };
+  /** Flèches des boutons Monter / Descendre : le symbole reçu donne la classe d'icône (icons.css). */
+  const arrow = { "↑": "ic-arrow-up", "▲": "ic-arrow-up", "↓": "ic-arrow-down", "▼": "ic-arrow-down" };
+  window.ui = { el, fmt, dur, ago, table, help, arrow };
+
+  // Bouton « Enregistrer » : il passe en état « chargement » (aria-busy : icône qui tourne, plus de clic) tant que les requêtes
+  // lancées par son clic sont en vol. Le clic est repéré en phase de capture, avant le gestionnaire propre au bouton.
+  let clicked = null;
+  const inFlight = new WeakMap();
+  document.addEventListener("click", (ev) => {
+    const b = ev.target.closest && ev.target.closest('button[id$="-save"]');
+    if (!b || b.disabled) return;
+    clicked = b;
+    setTimeout(() => { if (clicked === b) clicked = null; }, 0);
+  }, true);
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = (...args) => {
+    const b = clicked, request = nativeFetch(...args);
+    if (b) {
+      inFlight.set(b, (inFlight.get(b) || 0) + 1);
+      b.setAttribute("aria-busy", "true");
+      request.catch(() => {}).finally(() => {
+        const left = inFlight.get(b) - 1;
+        inFlight.set(b, left);
+        if (left <= 0) b.removeAttribute("aria-busy");
+      });
+    }
+    return request;
+  };
   const LABELS = { idle: "Non connecté", logging_in: "Connexion…", logged_in: "Connecté", error: "Échec" };
 
   // ------------------------------------------------------------------------- navigation

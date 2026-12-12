@@ -60,7 +60,7 @@
           scheduleSave();
         } });
         const button = (text, title, onClick, disabled = false) => {
-          const b = el("button", { type: "button", className: "secondary small", textContent: text, title, ariaLabel: `${title} : ${name}`, disabled });
+          const b = el("button", { type: "button", className: `secondary small ic ic-only ${ui.arrow[text]}`, title, ariaLabel: `${title} : ${name}`, disabled });
           b.addEventListener("click", onClick);
           return b;
         };

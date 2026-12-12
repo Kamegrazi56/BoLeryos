@@ -5,10 +5,11 @@ Bot d'automatisation pour Aleryos, destiné aux **tests de protection anti-bot r
 > Le règlement du jeu (§12) interdit les bots sur les comptes de joueurs. Ce projet ne doit être utilisé que dans le cadre de l'accord avec l'éditeur, de préférence avec un compte de test dédié.
 
 > Plan de développement, décisions prises et feuille de route : [`docs/PLAN.md`](docs/PLAN.md).
+> Charte graphique de l'interface (couleurs, polices, espacements, formes, icônes, états) : [`docs/design-system.md`](docs/design-system.md).
 
 ## Pages
 
-Interface au style inspiré d'Aleryos (espace profond, panneaux translucides, accents cyan et violet).
+Interface spatiale et futuriste, sombre uniquement, qui suit la charte graphique [`docs/design-system.md`](docs/design-system.md) (GRAZI-243) : un seul accent cyan, polices Space Grotesk et JetBrains Mono hébergées (`app/static/fonts/`), espacements en multiples de 4 px, coins coupés en biais sur les boutons, pastilles, menus et fenêtres, icônes Lucide embarquées (`app/static/icons/`, posées par `app/static/icons.css`), halo cyan au survol et contour blanc au focus clavier. Les jetons (couleurs, tailles, espacements, durées) sont dans `app/static/tokens.css` ; dans `style.css`, les couleurs viennent de ces jetons (restent en dur : le fond d'étoiles décoratif, les ombres, et le noir de la zone qui affiche l'écran du jeu).
 
 | Page | Rôle |
 |---|---|

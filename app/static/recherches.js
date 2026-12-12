@@ -59,7 +59,7 @@
       const level = el("input", { type: "number", min: "1", max: "500", step: "1", value: line.level, ariaLabel: `Niveau cible de ${label(line.research)}` });
       level.addEventListener("input", () => { if (level.value !== "") { line.level = Number(level.value); scheduleSave(); } });
       const button = (text, title, onClick, disabled = false) => {
-        const b = el("button", { type: "button", className: "secondary small", textContent: text, title, ariaLabel: `${title} : ${label(line.research)}`, disabled });
+        const b = el("button", { type: "button", className: `secondary small ic ic-only ${ui.arrow[text]}`, title, ariaLabel: `${title} : ${label(line.research)}`, disabled });
         b.addEventListener("click", onClick);
         return b;
       };
@@ -90,7 +90,7 @@
     ["Civil", "Militaire"].forEach((tab) => {
       const tabResearches = researches.filter((r) => r.tab === tab);
       const open = !hidden.has(tab);
-      const toggle = el("button", { type: "button", className: "group-toggle", textContent: `${open ? "▾" : "▸"} ${tab} · ${tabResearches.length}`, ariaExpanded: String(open) });
+      const toggle = el("button", { type: "button", className: "group-toggle", textContent: `${tab} · ${tabResearches.length}`, ariaExpanded: String(open) });
       const head = el("td", { className: "inv-group", colSpan: 3 }, toggle);
       head.addEventListener("click", () => { // toute la ligne (et le bouton, au clavier) masque ou réaffiche les recherches de la catégorie
         if (hidden.has(tab)) hidden.delete(tab); else hidden.add(tab);

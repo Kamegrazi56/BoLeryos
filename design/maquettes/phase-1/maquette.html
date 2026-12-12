@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Maquette phase 1 — tempérament et densité</title>
+<style>
+/* Maquette jetable : même écran (Constructions), 3 tempéraments. Aucune relation avec l'app. */
+:root { --bg:#030712; --bg2:#07112a; --panel:#0b1630; --text:#e7f0ff; --muted:#8ea3c7; --accent:#4fd8ff; --ok:#34d399; --warn:#fbbf24; --err:#fb7185;
+  --line:rgba(110,200,255,.16); }
+* { box-sizing:border-box; }
+body { margin:0; color:var(--text); font-family:Inter,"Segoe UI",system-ui,sans-serif; width:1100px;
+  background:radial-gradient(900px 400px at 85% -10%,rgba(167,139,250,.14),transparent 60%),radial-gradient(1px 1px at 20% 30%,#fff8,transparent 60%),radial-gradient(1px 1px at 70% 80%,#fff6,transparent 60%),radial-gradient(1px 1px at 40% 70%,#fff5,transparent 60%),linear-gradient(180deg,var(--bg2),var(--bg) 70%); }
+.tag { padding:6px 16px; font:700 13px/1 system-ui; letter-spacing:.1em; text-transform:uppercase; color:#03121a; background:var(--accent); }
+header { display:flex; align-items:center; gap:var(--g); padding:var(--pad); border-bottom:1px solid var(--line); background:rgba(8,16,38,.9); }
+header b { letter-spacing:.2em; font-size:var(--h); text-transform:uppercase; }
+header nav { display:flex; gap:var(--g); flex:1; color:var(--muted); font-size:var(--fs); text-transform:uppercase; letter-spacing:.08em; }
+header nav .on { color:var(--text); border-bottom:2px solid var(--accent); }
+.chip { padding:var(--chip); border:1px solid var(--line); font-size:var(--fs-s); color:var(--ok); border-radius:var(--rb); }
+main { padding:var(--pad2); display:grid; gap:var(--g2); grid-template-columns:2fr 1fr; }
+.card { background:rgba(11,22,48,.85); border:1px solid var(--line); border-radius:var(--rc); padding:var(--pc); box-shadow:var(--sh); }
+h2 { margin:0 0 var(--g); font-size:var(--h2); text-transform:uppercase; letter-spacing:.06em; font-weight:700; }
+table { width:100%; border-collapse:collapse; font-size:var(--fs); }
+th { text-align:left; color:var(--muted); font-weight:600; font-size:var(--fs-s); padding:var(--cell); border-bottom:1px solid var(--line); }
+td { padding:var(--cell); border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
+td.n, th.n { text-align:right; }
+.ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+.btn { display:inline-block; padding:var(--btn); border:1px solid var(--accent); color:#03121a; background:var(--accent); font-weight:700; font-size:var(--fs); border-radius:var(--rb); text-transform:uppercase; letter-spacing:.06em; }
+.btn.ghost { background:none; color:var(--accent); }
+.kv { display:grid; grid-template-columns:1fr auto; gap:var(--gk) 12px; font-size:var(--fs); }
+.kv span:nth-child(odd) { color:var(--muted); }
+.row { display:flex; gap:var(--g); margin-top:var(--g2); }
+
+/* A — technique et rigoureux, dense (coins coupés, bordures visibles) */
+.A { --g:8px; --g2:12px; --gk:4px; --pad:8px 16px; --pad2:12px; --pc:12px; --cell:4px 8px; --fs:13px; --fs-s:11px; --h:18px; --h2:14px; --rc:0; --rb:0; --sh:none; --chip:3px 10px; --btn:5px 12px; }
+.A .card, .A .chip, .A .btn { clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px); }
+.A .card { border-color:rgba(110,200,255,.38); }
+/* B — moderne et fluide (arrondis doux, ombres, intermédiaire) */
+.B { --g:12px; --g2:20px; --gk:8px; --pad:12px 24px; --pad2:24px; --pc:20px; --cell:9px 12px; --fs:14px; --fs-s:12px; --h:20px; --h2:16px; --rc:16px; --rb:10px; --sh:0 10px 30px rgba(0,0,0,.45),0 0 24px rgba(79,216,255,.08); --chip:5px 14px; --btn:9px 18px; }
+.B h2, .B header b, .B header nav, .B .btn { text-transform:none; letter-spacing:.01em; }
+/* C — minimaliste, très aéré (peu de séparateurs) */
+.C { --g:16px; --g2:32px; --gk:14px; --pad:20px 40px; --pad2:40px; --pc:32px 8px; --cell:14px 12px; --fs:15px; --fs-s:12px; --h:20px; --h2:15px; --rc:0; --rb:6px; --sh:none; --chip:6px 14px; --btn:11px 24px; }
+.C .card { background:none; border:0; }
+.C th, .C td { border-bottom-color:rgba(110,200,255,.07); }
+.C header { background:none; border:0; }
+.C h2 { color:var(--muted); font-weight:500; letter-spacing:.14em; font-size:12px; }
+</style>
+</head>
+<body class="VARIANT">
+<div class="tag">LABEL</div>
+<header><b>BoLeryos</b><nav><span>Accueil</span><span class="on">Constructions</span><span>Flottes</span><span>Recherches</span><span>Suivi</span></nav><span class="chip">● Connecté</span><span class="chip">Kael</span></header>
+<main>
+  <section class="card">
+    <h2>Niveaux actuels</h2>
+    <table>
+      <thead><tr><th>Bâtiment</th><th class="n">Terra</th><th class="n">Aurora</th><th class="n">Nova</th><th class="n">Objectif</th><th>État</th></tr></thead>
+      <tbody>
+        <tr><td>Mine de métal</td><td class="n">24</td><td class="n">21</td><td class="n">18</td><td class="n">25</td><td class="warn">En retard</td></tr>
+        <tr><td>Centrale solaire</td><td class="n">22</td><td class="n">22</td><td class="n">19</td><td class="n">22</td><td class="ok">Atteint</td></tr>
+        <tr><td>Chantier spatial</td><td class="n">12</td><td class="n">10</td><td class="n">8</td><td class="n">12</td><td class="warn">En retard</td></tr>
+        <tr><td>Laboratoire</td><td class="n">15</td><td class="n">15</td><td class="n">14</td><td class="n">15</td><td class="ok">Atteint</td></tr>
+        <tr><td>Bouclier</td><td class="n">6</td><td class="n">4</td><td class="n">—</td><td class="n">8</td><td class="err">Bloqué</td></tr>
+      </tbody>
+    </table>
+    <div class="row"><span class="btn">Lancer le passage</span><span class="btn ghost">Actualiser</span></div>
+  </section>
+  <section class="card">
+    <h2>Bot</h2>
+    <div class="kv"><span>Mode</span><span>Réel</span><span>Prochain passage</span><span>14:32</span><span>File d'attente</span><span>7</span><span>Ressources</span><span class="ok">Suffisantes</span><span>Dernière erreur</span><span class="err">Aucune</span></div>
+  </section>
+</main>
+</body>
+</html>

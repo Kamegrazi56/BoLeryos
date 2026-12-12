@@ -85,7 +85,7 @@
   /** Titre d'une planète : un bouton qui plie / déplie ses lignes, et le choix du mode de lancement de cette planète. */
   function groupHead(planet, count, open) {
     const name = planet || "Toutes les planètes";
-    const toggle = el("button", { type: "button", className: "group-toggle", textContent: `${open ? "▾" : "▸"} ${name} · ${count}`, ariaExpanded: String(open), ariaLabel: `${open ? "Masquer" : "Afficher"} les constructions de ${name}` });
+    const toggle = el("button", { type: "button", className: "group-toggle", textContent: `${name} · ${count}`, ariaExpanded: String(open), ariaLabel: `${open ? "Masquer" : "Afficher"} les constructions de ${name}` });
     toggle.addEventListener("click", () => {
       if (hidden.has(groupKey(planet))) hidden.delete(groupKey(planet)); else hidden.add(groupKey(planet));
       remember();
@@ -118,7 +118,7 @@
         const level = el("input", { type: "number", min: "1", max: String(MAX_LEVEL), step: "1", value: line.level, ariaLabel: `Niveau cible de ${name}` });
         level.addEventListener("input", () => { if (level.value !== "") { line.level = Number(level.value); renderInventory(); scheduleSave(); } });
         const button = (text, title, onClick, disabled = false) => {
-          const b = el("button", { type: "button", className: "secondary small", textContent: text, title, ariaLabel: `${title} : ${name}`, disabled });
+          const b = el("button", { type: "button", className: `secondary small ic ic-only ${ui.arrow[text]}`, title, ariaLabel: `${title} : ${name}`, disabled });
           b.addEventListener("click", onClick);
           return b;
         };
@@ -182,7 +182,7 @@
     ["Industrie", "Infrastructures"].forEach((page) => {
       const pageBuildings = buildings.filter((b) => b.page === page);
       const open = !hidden.has(page);
-      const toggle = el("button", { type: "button", className: "group-toggle", textContent: `${open ? "▾" : "▸"} ${page} · ${pageBuildings.length}`, ariaExpanded: String(open) });
+      const toggle = el("button", { type: "button", className: "group-toggle", textContent: `${page} · ${pageBuildings.length}`, ariaExpanded: String(open) });
       const groupCell = el("td", { className: "inv-group", colSpan: cols.length + 1 }, toggle);
       groupCell.addEventListener("click", () => { // toute la ligne (et le bouton, au clavier) masque ou réaffiche les bâtiments de la catégorie
         if (hidden.has(page)) hidden.delete(page); else hidden.add(page);

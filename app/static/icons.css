@@ -1,0 +1,42 @@
+/* BoLeryos — icônes Lucide (filaires, trait de 1,5 px) dessinées par masque : elles prennent la couleur du texte et ne demandent
+   ni JavaScript ni réseau. Tailles de la charte : 16 px (boutons, tableaux), 20 px (navigation), 24 px (états vides).
+   Usage : class="ic ic-plus" sur un bouton ou un lien (+ ic-20 ou ic-24 pour changer de taille). */
+.ic::before, header.top nav a::before, .group-toggle::before, .planet-picker > summary::after, .help::before, details.help-box > summary::before,
+button[aria-busy="true"]::before {
+  content: ""; display: inline-block; flex: none; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat;
+}
+.ic-20::before, header.top nav a::before { width: 20px; height: 20px; }
+.ic-24::before { width: 24px; height: 24px; }
+.ic-plus { --icon: url("/static/icons/plus.svg"); }
+.ic-x { --icon: url("/static/icons/x.svg"); }
+.ic-check { --icon: url("/static/icons/check.svg"); }
+.ic-arrow-up { --icon: url("/static/icons/arrow-up.svg"); }
+.ic-arrow-down { --icon: url("/static/icons/arrow-down.svg"); }
+.ic-alert { --icon: url("/static/icons/triangle-alert.svg"); }
+.ic-info { --icon: url("/static/icons/info.svg"); }
+.ic-only { gap: 0; }  /* bouton réduit à son icône (son nom accessible est donné par aria-label) */
+
+/* Navigation du bandeau */
+header.top nav a[href="/"] { --icon: url("/static/icons/house.svg"); }
+header.top nav a[href="/ecran"] { --icon: url("/static/icons/monitor.svg"); }
+header.top nav a[href="/reglages"] { --icon: url("/static/icons/settings.svg"); }
+header.top nav a[href="/suivi"] { --icon: url("/static/icons/scroll-text.svg"); }
+/* Groupes repliables : la flèche suit l'état (aria-expanded), le texte du bouton n'en contient plus */
+.group-toggle { --icon: url("/static/icons/chevron-right.svg"); }
+.group-toggle[aria-expanded="true"] { --icon: url("/static/icons/chevron-down.svg"); }
+.group-toggle::before { margin-right: var(--sp-2); vertical-align: -3px; }
+.planet-picker > summary { --icon: url("/static/icons/chevron-down.svg"); }
+.planet-picker > summary::after { margin-left: var(--sp-2); vertical-align: -3px; color: var(--text-secondary); }
+.help { --icon: url("/static/icons/circle-help.svg"); }
+.help::before { width: 20px; height: 20px; }
+details.help-box > summary { --icon: url("/static/icons/info.svg"); }
+/* Chargement : le bouton qui travaille (aria-busy) affiche une icône qui tourne et ne réagit plus */
+button[aria-busy="true"] { --icon: url("/static/icons/loader-circle.svg"); pointer-events: none; }
+button[aria-busy="true"]::before { animation: ic-spin 1s linear infinite; }
+@keyframes ic-spin { to { transform: rotate(360deg); } }
+
+/* Moins d'animations si le système le demande */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

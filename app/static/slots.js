@@ -27,7 +27,7 @@
     const order = data.settings.order;
     $("slots-order").replaceChildren(...order.map((id, i) => {
       const button = (text, title, j) => {
-        const b = el("button", { type: "button", className: "secondary small icon", textContent: text, title, ariaLabel: `${title} : ${data.labels[id]}`, disabled: j < 0 || j >= order.length });
+        const b = el("button", { type: "button", className: `secondary small icon ic ic-only ${ui.arrow[text]}`, title, ariaLabel: `${title} : ${data.labels[id]}`, disabled: j < 0 || j >= order.length });
         b.addEventListener("click", () => {
           const next = [...order];
           [next[i], next[j]] = [next[j], next[i]];

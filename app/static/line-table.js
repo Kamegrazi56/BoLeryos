@@ -102,7 +102,7 @@
         } });
         amount.addEventListener("input", () => { if (amount.value !== "") { line.amount = Number(amount.value); renderTable(); scheduleSave(); } });
         const button = (text, title, onClick, disabled = false) => {
-          const b = el("button", { type: "button", className: "secondary small", textContent: text, title, ariaLabel: `${title} : ${name}`, disabled });
+          const b = el("button", { type: "button", className: `secondary small ic ic-only ${ui.arrow[text]}`, title, ariaLabel: `${title} : ${name}`, disabled });
           b.addEventListener("click", onClick);
           return b;
         };
@@ -272,7 +272,7 @@
       [...new Set(catalog.map((c) => c.group))].forEach((group) => {
         const members = catalog.filter((c) => c.group === group);
         const open = !hidden.has(group);
-        const toggle = el("button", { type: "button", className: "group-toggle", textContent: `${open ? "▾" : "▸"} ${group} · ${members.length}`, ariaExpanded: String(open) });
+        const toggle = el("button", { type: "button", className: "group-toggle", textContent: `${group} · ${members.length}`, ariaExpanded: String(open) });
         const groupCell = el("td", { className: "inv-group", colSpan: cols.length + 1 }, toggle);
         groupCell.addEventListener("click", () => { // toute la ligne (et le bouton, au clavier) masque ou réaffiche les éléments de la catégorie
           if (hidden.has(group)) hidden.delete(group); else hidden.add(group);

@@ -80,7 +80,7 @@
     };
     $("quests-priority").replaceChildren(...shown.map((k, i) => {
       const button = (text, label, step, off) => {
-        const b = el("button", { type: "button", className: "secondary small icon", textContent: text, title: label, ariaLabel: `${label} : ${title(k)}`, disabled: off });
+        const b = el("button", { type: "button", className: `secondary small icon ic ic-only ${ui.arrow[text]}`, title: label, ariaLabel: `${label} : ${title(k)}`, disabled: off });
         b.addEventListener("click", () => move(k, step));
         return b;
       };

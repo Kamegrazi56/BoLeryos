@@ -380,7 +380,7 @@ def test_constructions_panel_raises_targets_from_the_levels_table(ui, game):
     assert page.locator("#cons-add, #cons-add-building, #cons-add-level").count() == 0  # plus de liste déroulante : on ne passe que par le tableau
     page.click("#cons-inv-refresh")
     page.wait_for_function("document.querySelectorAll('#cons-inv td[data-planet]').length === 16 * 3", timeout=20000)
-    assert page.locator("#cons-inv button[aria-expanded]").evaluate_all("b => b.map(x => x.textContent.trim())") == ["▾ Industrie · 8", "▾ Infrastructures · 8"]
+    assert page.locator("#cons-inv button[aria-expanded]").evaluate_all("b => b.map(x => x.textContent.trim())") == ["Industrie · 8", "Infrastructures · 8"]
     # tableau affiché en entier : ni hauteur maximale ni barre de défilement
     assert page.locator("#cons-inv").evaluate("e => getComputedStyle(e).maxHeight === 'none' && e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1")
     # un clic sur la ligne de catégorie masque, puis réaffiche, ses bâtiments
@@ -406,7 +406,7 @@ def test_constructions_panel_raises_targets_from_the_levels_table(ui, game):
     assert page.locator("#cons-queue li[data-building]").count() == 4  # la liste montre une ligne par bâtiment et par planète
     # la liste est regroupée par planète (ordre du scan), un titre par planète, et la priorité se règle au sein de chaque planète
     assert page.locator("#cons-queue li[data-planet]").evaluate_all("l => l.map(x => x.dataset.planet)") == ["6-79-Egide", "6-79-Egide", "8-50-Concorde", "9-169-Strate"]
-    assert page.locator("#cons-queue li.group-head .group-toggle").evaluate_all("h => h.map(x => x.textContent)") == ["▾ 6-79-Egide · 2", "▾ 8-50-Concorde · 1", "▾ 9-169-Strate · 1"]
+    assert page.locator("#cons-queue li.group-head .group-toggle").evaluate_all("h => h.map(x => x.textContent)") == ["6-79-Egide · 2", "8-50-Concorde · 1", "9-169-Strate · 1"]
     # menu déroulant par planète : un clic masque (puis réaffiche) les lignes de cette planète seulement
     page.click("#cons-queue .group-toggle:has-text('6-79-Egide')")
     assert page.locator("#cons-queue li[data-planet='6-79-Egide']").count() == 0 and page.locator("#cons-queue li[data-building]").count() == 2
@@ -452,7 +452,7 @@ def test_researches_panel_builds_an_ordered_list_with_one_research_planet(ui):
     page.goto(page.base + "/reglages#researches")
     assert page.locator("#res-add, #res-add-research, #res-add-level").count() == 0  # plus de liste déroulante : on ne passe que par le tableau
     page.wait_for_function("document.querySelectorAll('#res-levels tr[data-research]').length === 23", timeout=5000)
-    assert page.locator("#res-levels button[aria-expanded]").evaluate_all("b => b.map(x => x.textContent.trim())") == ["▾ Civil · 11", "▾ Militaire · 12"]
+    assert page.locator("#res-levels button[aria-expanded]").evaluate_all("b => b.map(x => x.textContent.trim())") == ["Civil · 11", "Militaire · 12"]
     assert page.locator("#res-levels tr[data-research='technologie-laser'] button.add-level").is_disabled()  # niveau pas encore relevé
     page.click("#res-inv-refresh")
     page.wait_for_function("document.querySelector('#res-levels tr[data-research=technologie-laser] td').textContent === '24'", timeout=20000)
@@ -494,7 +494,7 @@ def test_population_panel_buttons_create_lines_in_the_chosen_mode(ui):
     assert "Aucun effectif relevé" in page.text_content("#pop-inv")
     page.click("#pop-inv-refresh")
     page.wait_for_function("document.querySelectorAll('#pop-inv td[data-planet]').length === 10 * 3", timeout=20000)
-    assert page.locator("#pop-inv button[aria-expanded]").evaluate_all("b => b.map(x => x.textContent.trim())") == ["▾ Assaut · 4", "▾ Logistique · 3", "▾ Administration · 3"]
+    assert page.locator("#pop-inv button[aria-expanded]").evaluate_all("b => b.map(x => x.textContent.trim())") == ["Assaut · 4", "Logistique · 3", "Administration · 3"]
     # tableau affiché en entier : ni hauteur maximale ni barre de défilement
     assert page.locator("#pop-inv").evaluate("e => getComputedStyle(e).maxHeight === 'none' && e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1")
     # un clic sur la ligne de catégorie masque, puis réaffiche, ses populations
@@ -1277,7 +1277,7 @@ def test_a_line_removed_by_the_bot_disappears_from_the_page(ui):
     page.click("#cmp-inv-refresh")
     page.wait_for_function("document.querySelector('#cmp-inv tr[data-item=\"canon-laser\"] td[data-planet] .lv').textContent !== '—'", timeout=30000)
     assert page.text_content(cell + " .lv") == "100"  # effectif lu dans l'onglet Composants du Chantier spatial
-    assert page.locator("#cmp-inv button[aria-expanded]").evaluate_all("b => b.map(x => x.textContent.trim().split(' ')[1])") == ["Infrastructures", "Hangars", "Armement", "Blindages", "Boucliers", "Propulsion"]
+    assert page.locator("#cmp-inv button[aria-expanded]").evaluate_all("b => b.map(x => x.textContent.trim().split(' · ')[0])") == ["Infrastructures", "Hangars", "Armement", "Blindages", "Boucliers", "Propulsion"]
     assert page.locator("#cmp-inv tr[data-item]").count() == 37
     assert page.locator("#cmp-inv").evaluate("e => getComputedStyle(e).maxHeight === 'none' && e.scrollHeight <= e.clientHeight + 1")
     page.fill("#cmp-tool-amount", "")  # champ vidé : les boutons se grisent au lieu de garder l'ancien nombre
