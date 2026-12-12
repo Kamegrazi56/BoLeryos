@@ -78,6 +78,15 @@ def _dq(game):
     return [(a["verb"], a["title"]) for a in game.actions() if a["kind"] == "dquest"]
 
 
+EXC_BASE = {"duration": 3, "units": {"Scientifique": 100}, "copies": 1, "fouilles": [], "planets": [{"name": "6-79-Egide", "copies": 6}],
+            "per_slot": False, "mira": "", "delay_min": 0, "delay_max": 0, "max_rt": None}
+
+
+def _excavations(bot, **patch):
+    """Fouilles réglées pour les tests de faisabilité : par défaut 6 Fouilles simultanées de 3 h, sans délai de relance."""
+    bot.excavations.replace({**EXC_BASE, **patch})
+
+
 def _enable(bot, *ids):
     for fid in ids:
         bot.scheduler.store.update(fid, {"enabled": True, "min_minutes": 30, "max_minutes": 60})
@@ -86,6 +95,7 @@ def _enable(bot, *ids):
 def test_a_pass_claims_accepts_and_rerolls_what_the_bot_can_do(game_client, game):
     bot = game_client.app.state.bot
     _enable(bot, "excavations")
+    _excavations(bot)
     game.set_daily(
         [{"title": "Terminer des bâtiments : 2", "status": "Réussie", "progress": 2, "goal": 2},
          {"title": ATTAQUES, "status": "Disponible", "progress": 0, "goal": 3},
@@ -188,6 +198,7 @@ def test_the_saved_boxes_survive_a_restart(tmp_path):
 def test_a_pass_follows_the_boxes_of_the_player(game_client, game):
     bot = game_client.app.state.bot
     _enable(bot, "excavations")
+    _excavations(bot)
     bot.quest_settings.replace({"accept": ["finish_excavations", "finish_excavation_hours"], "reroll": ["perform_pvp_attacks"]})
     game.set_daily(
         [{"title": "Terminer des bâtiments : 2", "status": "Disponible", "progress": 0, "goal": 2},
@@ -628,3 +639,95 @@ def test_the_countdown_text_of_the_real_game_is_understood():
     from app.quest_plans import parse_countdown
 
     assert parse_countdown("1h 40m") == 100 and parse_countdown("45m 12s") == 46 and parse_countdown("30s") == 1 and parse_countdown("") is None
+
+
+# --- Étape 2 : fouilles et explorations acceptées seulement si la capacité estimée suffit ---------------------------------------
+
+def test_excavation_capacity_counts_cycles_running_excavations_the_delay_and_the_planning():
+    from app.quest_fiches import excavation_capacity
+
+    always = lambda m: True  # noqa: E731
+    slots = [{"planet": "P", "index": 0, "duration": 3}, {"planet": "P", "index": 1, "duration": 3}]
+    assert excavation_capacity(slots, [], 1000.0, 360, always).count == 4  # 2 Fouilles × 2 cycles de 3 h dans 6 h
+    assert excavation_capacity(slots, [], 1000.0, 360, always).hours == 12.0
+    assert excavation_capacity(slots, [], 1000.0, 359, always).count == 2  # un cycle de moins pour 1 minute de moins
+    assert excavation_capacity(slots, [], 1000.0, 360, always, delay_min=30).count == 2  # délai de relance de 30 min : 2e cycle trop tard
+    running = [{"planet": "P", "slot": 0, "duration": 3, "end": 1000.0 + 60 * 60}]  # Fouille 1 déjà partie, finit dans 1 h
+    assert excavation_capacity(slots[:1], running, 1000.0, 360, always).count == 2  # elle finit à +60 min (compte), relance, finit à +240
+    assert excavation_capacity(slots[:1], running, 1000.0, 50, always).count == 0  # ne finit pas dans la fenêtre
+    assert excavation_capacity(slots, [], 1000.0, 400, lambda m: m >= 200).count == 2  # bot hors plage pendant 200 min : un seul cycle par Fouille
+
+
+def test_exploration_capacity_is_bounded_by_free_places_the_daily_quota_and_the_duration():
+    from app.quest_fiches import exploration_capacity
+
+    always = lambda m: True  # noqa: E731
+    assert exploration_capacity([(4, 1.0)], 0, 10, 0, 100, 240, always).count == 12  # 4 expéditions, 1 h + 2 min de relance : 3 tours dans 4 h
+    assert exploration_capacity([(4, 1.0)], 8, 10, 0, 100, 240, always).count == 6  # 2 places libres seulement
+    assert exploration_capacity([(4, 1.0)], 0, 10, 95, 100, 240, always).count == 5  # quota du jour : 5 restantes
+    assert exploration_capacity([(2, 3.0)], 0, 10, 0, 100, 120, always).count == 0  # une exploration de 3 h ne finit pas en 2 h
+    assert exploration_capacity([(2, 1.0)], 0, 10, 0, 100, 240, lambda m: False).count == 0  # bot jamais en plage
+
+
+def test_a_fouilles_quest_is_accepted_only_when_the_set_excavations_can_finish_it_in_time(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "excavations")
+    bot.quest_settings.replace({"accept": ["finish_excavations"], "reroll": []})
+    cards = [{"title": "Terminer des fouilles : 10", "status": "Disponible", "progress": 0, "goal": 10, "xp": 400, "echos": 2, "hours": 8}]
+    game.set_daily(cards, pool=[])
+    _excavations(bot, planets=[{"name": "6-79-Egide", "copies": 1}], duration=6)  # 1 seule Fouille de 6 h : 1 terminée dans 6 h
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire") and _dq(game) == []
+    assert any("pas faisable" in e["msg"] for e in bot.logs(30))
+    _excavations(bot)  # 6 Fouilles de 3 h : 12 terminées dans 6 h (75 % de 8 h) : faisable
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("quêtes : 1 acceptée(s)")
+    assert _dq(game) == [("accept", "Terminer des fouilles : 10")]
+    assert any("faisable" in e["msg"] for e in bot.logs(40))
+
+
+def test_a_fouilles_quest_is_not_accepted_when_the_feature_is_off_or_nothing_is_set(game_client, game):
+    bot = game_client.app.state.bot
+    bot.quest_settings.replace({"accept": ["finish_excavations"], "reroll": []})
+    game.set_daily([{"title": "Terminer des fouilles : 2", "status": "Disponible", "progress": 0, "goal": 2, "xp": 200, "echos": 1, "hours": 2}], pool=[])
+    _excavations(bot)
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")  # fonctionnalité Fouilles désactivée
+    _enable(bot, "excavations")
+    _excavations(bot, planets=[{"name": "6-79-Egide", "copies": 6}], duration=3)
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")  # 2 h × 75 % = 90 min : une Fouille de 3 h ne finit pas
+    assert _dq(game) == []
+
+
+def test_a_cumulated_hours_quest_counts_hours_not_excavations(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "excavations")
+    bot.quest_settings.replace({"accept": ["finish_excavation_hours"], "reroll": []})
+    _excavations(bot)  # 6 × 2 cycles de 3 h dans 6 h = 36 h cumulées
+    game.set_daily([{"title": "Terminer des fouilles pour cumuler : 40 h", "status": "Disponible", "progress": 0, "goal": 40, "xp": 400, "echos": 2, "hours": 8}], pool=[])
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")  # 36 h < 40 h
+    game.set_daily([{"title": "Terminer des fouilles pour cumuler : 30 h", "status": "Disponible", "progress": 0, "goal": 30, "xp": 400, "echos": 2, "hours": 8}], pool=[])
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("quêtes : 1 acceptée(s)")
+
+
+def test_an_explorations_quest_needs_the_counters_and_enough_capacity(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "explorations")
+    bot.quest_settings.replace({"accept": ["finish_explorations_all"], "reroll": []})
+    bot.explorations._settings = {**bot.explorations.get(), "duration": 1, "copies": 2, "planets": []}  # réglage direct : le modèle du jeu n'est pas l'objet du test
+    game.set_daily([{"title": "Terminer des explorations de tout type : 6", "status": "Disponible", "progress": 0, "goal": 6, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")  # compteurs jamais lus : prudence
+    assert any("compteurs d'exploration pas encore lus" in e["msg"] for e in bot.logs(30))
+    bot.explorer.last_counters = {"daily": [0, 100], "active": [0, 10]}
+    planets = len(bot.explorer._all_planets())
+    result = game_client.portal.call(bot.quest_pass.run_pass)
+    # 2 expéditions par planète × planètes connues, 1 h + 2 min : 2 tours dans 3 h (75 % de 4 h) : accepté si ≥ 6
+    assert (result.startswith("quêtes : 1 acceptée(s)")) == (planets * 2 * 2 >= 6), (planets, result)
+
+
+def test_an_explorations_quest_follows_the_exploration_method(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "explorations")
+    bot.quest_settings.replace({"accept": ["finish_explorations_fleet"], "reroll": []})
+    bot.explorations._settings = {**bot.explorations.get(), "method": "PILLARS", "duration": 1, "copies": 10, "planets": []}
+    bot.explorer.last_counters = {"daily": [0, 100], "active": [0, 100]}
+    game.set_daily([{"title": "Terminer des explorations de flotte : 2", "status": "Disponible", "progress": 0, "goal": 2, "xp": 200, "echos": 1, "hours": 2}], pool=[])
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")  # les Piliers ne font pas une quête « de flotte »
+    assert _dq(game) == []

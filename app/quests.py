@@ -22,6 +22,8 @@ from .builder import ConstructionPass
 from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
 from .quest_catalog import doable, kind_of, objective_of
+from .excavations import slots as excavation_slots
+from .quest_fiches import FORECAST_TYPES, Capacity, excavation_capacity, exploration_capacity, judge
 from .quest_plans import REGEN_MINUTES, make_online, parse_hours, target_of, verdict
 
 MISSIONS_PATH = "missions"
@@ -110,6 +112,8 @@ def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll
             return False
         if verdicts is not None and kind.key == ALLIANCE_KEY:
             return verdicts.get(card["title"]) == "accept"
+        if verdicts is not None and kind.key in FORECAST_TYPES:  # fouilles, explorations : accepter seulement si la capacité estimée suffit
+            return doable(card["title"], enabled, method) and verdicts.get(card["title"]) == "accept"
         return not kind.features or doable(card["title"], enabled, method)
 
     rank = {key: n for n, key in enumerate(priority or [])}
@@ -164,6 +168,7 @@ class QuestPass(ConstructionPass):
             enabled, method = self._enabled(), str(self.bot.explorations.get().get("method", ""))
             settings = self.bot.quest_settings
             for _ in range(MAX_STEPS):
+                verdicts.update(self._assess_forecasts(board))  # à chaque tour : une carte actualisée vient d'arriver, il faut la juger aussi
                 action = decide(board, enabled, method, settings.accepts(), settings.rerolls(), verdicts, settings.priority())
                 if action is None:
                     break
@@ -214,6 +219,47 @@ class QuestPass(ConstructionPass):
             self._wait_until = time.time() + min(waits) * 60
             giver.hold_until = self._wait_until + HOLD_AFTER_SECONDS  # dons en pause : les jetons s'accumulent
         return board, verdicts
+
+    # ------------------------------------------------------------------ fouilles, explorations : accepter seulement si la capacité estimée suffit
+    def _capacity(self, key: str, horizon: float, online) -> tuple[Capacity | None, str]:
+        """Ce que les réglages et l'état du bot permettent de terminer dans `horizon` minutes ; (None, raison) si on ne peut pas l'estimer."""
+        bot = self.bot
+        feature = FORECAST_TYPES[key][0]
+        if not bot.scheduler.store.get(feature)["enabled"]:
+            return None, f"la fonctionnalité « {'Fouilles' if feature == 'excavations' else 'Explorations'} » est désactivée : non acceptée"
+        if feature == "excavations":
+            settings = bot.excavations.get()
+            lines = excavation_slots(settings, bot.excavator._all_planets())
+            cap = bot.excavations.daily().get("max_active")
+            lines = lines[:cap] if isinstance(cap, int) and cap > 0 else lines
+            if not lines:
+                return None, "aucune Fouille n'est réglée : non acceptée"
+            return excavation_capacity(lines, bot.excavations.tracked(), time.time(), horizon, online, float(settings.get("delay_max") or 0)), ""
+        counters = getattr(bot.explorer, "last_counters", None)
+        if not counters:
+            return None, "compteurs d'exploration pas encore lus (un passage Exploration doit d'abord les relever) : non acceptée"
+        settings = bot.explorations.get()
+        planets = settings["planets"] or [{"name": n, "copies": settings["copies"], "send": None} for n in bot.explorer._all_planets()]
+        pairs = [(p["copies"], float(((p.get("send") or {}) if settings["per_planet"] else {}).get("duration") or settings["duration"])) for p in planets]
+        return exploration_capacity(pairs, counters["active"][0], counters["active"][1], counters["daily"][0], counters["daily"][1], horizon, online), ""
+
+    def _assess_forecasts(self, board: dict) -> dict[str, str]:
+        """Verdicts (« accept » ou « no ») des cartes disponibles de type fouilles / explorations cochées « Accepter »."""
+        verdicts: dict[str, str] = {}
+        settings, online = self.bot.quest_settings, self._online()
+        for card in board["cards"]:
+            kind = kind_of(card["title"])
+            if not (kind and kind.key in FORECAST_TYPES and kind.key in settings.accepts() and card["status"].casefold() == "disponible" and _can(card, "Accepter")):
+                continue
+            target, window = target_of(objective_of(card["title"])), parse_hours(card.get("duration") or "")
+            if target is None or window is None:
+                v = {"verdict": "no", "reason": "objectif ou durée illisible : non acceptée"}
+            else:
+                capacity, why = self._capacity(kind.key, window * 60 * (100 - settings.margin_percent()) / 100, online)
+                v = judge(kind.key, target, window * 60, settings.margin_percent(), capacity, why)
+            verdicts[card["title"]] = v["verdict"]
+            self._say_once(card["title"], v["reason"])
+        return verdicts
 
     def _alliance_verdict(self, card: dict, state: dict | None) -> dict:
         """Verdict pour une carte de dons d'alliance d'après l'état des jetons lu dans le jeu (voir `quest_plans.verdict`)."""
