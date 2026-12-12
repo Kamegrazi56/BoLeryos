@@ -651,12 +651,12 @@ def test_slots_panel_saves_the_places_kept_free_and_the_priority(ui):
     assert errors == []
 
 
-def test_settings_page_has_twenty_one_tabs_and_only_one_panel_shows_at_a_time(ui):
+def test_settings_page_has_twenty_three_tabs_and_only_one_panel_shows_at_a_time(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages")
     # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines, Fonderie), Missions (quêtes), Alliance
-    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "combat", "ruins", "foundry", "quests", "alliance"]
-    assert page.locator("[role=tab]").count() == 22
+    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "devices", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "combat", "ruins", "foundry", "quests", "alliance"]
+    assert page.locator("[role=tab]").count() == 23
     for tab in ids:
         page.click(f"#tab-{tab}")
         assert page.get_attribute(f"#tab-{tab}", "aria-selected") == "true"
@@ -1290,6 +1290,29 @@ def test_a_line_removed_by_the_bot_disappears_from_the_page(ui):
     assert page.text_content(cell + " .lv") == "100 → 150"
     app.state.bot.components.replace({"queue": []})  # le bot retire la ligne atteinte
     page.wait_for_function("document.querySelectorAll('#cmp-queue li.empty-state').length === 1", timeout=8000)
+    assert errors == []
+
+
+def test_the_devices_tab_creates_a_quantity_line_and_a_minimum_line_from_the_table(ui):
+    """Appareils spé (GRAZI-241) : un bouton de case crée la ligne de la planète, en « quantité » ou en « minimum »."""
+    page, errors, app = ui
+    page.click("#scan-run")
+    page.wait_for_function("document.querySelectorAll('#scan-list tr').length === 4", timeout=10000)
+    page.goto(page.base + "/reglages#devices")
+    assert page.locator("#tab-devices").text_content().strip() == "Appareils spé"
+    assert page.locator(".side-nav").evaluate("n => n.textContent.indexOf('Appareils spé') > n.textContent.indexOf('Composants') && n.textContent.indexOf('Appareils spé') < n.textContent.indexOf('Opérations')")
+    page.wait_for_function("document.querySelectorAll('#dev-inv td[data-planet]').length > 0", timeout=5000)
+    page.click("#dev-inv-refresh")
+    cell = "#dev-inv tr[data-item='sonde-spatiale'] td[data-planet='6-79-Egide']"
+    page.wait_for_function("document.querySelector('#dev-inv tr[data-item=\"sonde-spatiale\"] td[data-planet] .lv').textContent !== '—'", timeout=30000)
+    assert "".join(ch for ch in page.text_content(cell + " .lv") if ch.isdigit()) == "3987"  # effectif lu sur la page du jeu (espaces fines ignorées)
+    assert page.locator("#dev-inv tr[data-item]").count() == 7
+    page.fill("#dev-tool-amount", "4000")  # mode par défaut : nombre à atteindre = quantité minimum sur la planète
+    page.click(cell + " button.add-level")
+    page.wait_for_function("document.querySelector('#dev-msg').textContent.includes('Enregistré')", timeout=5000)
+    assert app.state.bot.devices.get()["queue"] == [{"item": "sonde-spatiale", "mode": "target", "amount": 4000, "planets": ["6-79-Egide"], "repeat": False}]
+    app.state.bot.devices.replace({"queue": []})
+    page.wait_for_function("document.querySelectorAll('#dev-queue li.empty-state').length === 1", timeout=8000)
     assert errors == []
 
 

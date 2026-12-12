@@ -40,6 +40,7 @@
         <button role="tab" id="tab-populations" data-tab="populations" aria-controls="panel-populations">Population<span class="dot" data-dot="populations" aria-hidden="true"></span></button>
         <button role="tab" id="tab-ships" data-tab="ships" aria-controls="panel-ships">Assemblages<span class="dot" data-dot="ships" aria-hidden="true"></span></button>
         <button role="tab" id="tab-components" data-tab="components" aria-controls="panel-components">Composants<span class="dot" data-dot="components" aria-hidden="true"></span></button>
+        <button role="tab" id="tab-devices" data-tab="devices" aria-controls="panel-devices">Appareils spé<span class="dot" data-dot="devices" aria-hidden="true"></span></button>
         <p class="side-group" aria-hidden="true">Opérations</p>
         <button role="tab" id="tab-slots" data-tab="slots" aria-controls="panel-slots">Places de mission</button>
         <button role="tab" id="tab-explorations" data-tab="explorations" aria-controls="panel-explorations">Exploration<span class="dot" data-dot="explorations" aria-hidden="true"></span></button>
@@ -244,6 +245,28 @@
       </div>
       <div id="cmp-tools" class="row pop-tools" role="group" aria-label="Réglages des boutons du tableau"></div>
       <div id="cmp-inv" class="cons-wrap" role="region" aria-label="Effectifs de composants par planète"></div>
+    </section>
+
+    <section class="tabpanel card" id="panel-devices" role="tabpanel" aria-labelledby="tab-devices" hidden>
+      <header class="panel-head">
+        <div><p class="eyebrow">Économie</p><h2 id="dev-title">Appareils spé</h2><p class="lede">Produire des appareils spécialisés : une quantité à construire, ou une quantité minimum à garder sur la planète.</p></div>
+        <div class="fhead-slot" data-feature-head="devices"></div>
+      </header>
+      <details class="help-box">
+        <summary>Comment ça marche ?</summary>
+        <p>Chaque ligne règle <strong>un appareil spécialisé</strong> (Sonde Spatiale, Drone Terrestre, Petit et Grand Transporteur, Recycleur I et II, Foreuse orbitale) sur <strong>une planète</strong>. Deux fonctionnements : <strong>quantité à construire</strong> (« Quantité définie » : le bot en lance N, <strong>une seule fois</strong> ou <strong>à chaque passage</strong> de la boucle ; « Max » lance le maximum payable) et <strong>quantité minimum sur la planète</strong> (« Nombre à atteindre » : le bot lance seulement ce qui manque pour atteindre N sur cette planète, puis la ligne disparaît). Chaque planète est traitée séparément, et la ligne d'une planète l'emporte sur une ligne « toutes les planètes » du même appareil. L'ordre de la liste est la priorité quand plusieurs appareils se partagent les mêmes ressources. Quand la fonctionnalité est activée et le bot sur ON, il clique sur « Lancer » dans la page Appareils spécialisés et <strong>dépense les ressources de la planète</strong> : attention au MAX, qui vide les stocks. Quand la dernière ligne est terminée et que la liste est vide, la fonctionnalité <strong>se désactive d'elle-même</strong>. Lancement non vérifié sur le vrai jeu pour l'instant.</p>
+        <p>Le tableau « Effectifs actuels » montre le nombre de chaque appareil sur chaque planète, tel qu'il s'affiche dans la page Appareils spécialisés : le bot le note à chaque passage de la production, ou à la demande avec « Relever maintenant » (il visite alors chaque planète, sans rien produire ; le bot doit être dans une partie). C'est <strong>par là qu'on ajoute des lignes</strong> : au-dessus du tableau, choisissez ce que font les boutons — <strong>Max</strong>, <strong>Quantité définie</strong> ou <strong>Nombre à atteindre</strong> — avec le nombre N, et l'interrupteur <strong>À chaque passage de la boucle / Une seule fois</strong> (un effectif à atteindre ne se répète jamais). Un clic sur le bouton d'une case crée la ligne de <strong>cette planète</strong> (ou remplace la sienne) ; le bouton en début de ligne le fait sur chaque planète. Une case jaune est sous son effectif voulu (« 57 → 100 »), une case verte l'a atteint ; « — » signale un appareil jamais relevé sur cette planète.</p>
+      </details>
+      <h3>Lignes de production</h3>
+      <ol id="dev-queue" class="cons-queue"></ol>
+      <p id="dev-msg" class="msg" role="status" aria-live="polite"></p>
+      <h3>Effectifs actuels</h3>
+      <div class="row inv-bar">
+        <p id="dev-inv-info" class="inv-info" role="status" aria-live="polite"></p>
+        <button id="dev-inv-refresh" type="button" class="secondary small" title="Visite la page Appareils spécialisés de chaque planète et relit les effectifs (le bot doit être dans une partie)">Relever maintenant</button>
+      </div>
+      <div id="dev-tools" class="row pop-tools" role="group" aria-label="Réglages des boutons du tableau"></div>
+      <div id="dev-inv" class="cons-wrap" role="region" aria-label="Effectifs d'appareils par planète"></div>
     </section>
 
     <section class="tabpanel card" id="panel-slots" role="tabpanel" aria-labelledby="tab-slots" hidden>
@@ -756,6 +779,7 @@
   <script src="/static/line-table.js"></script>
   <script src="/static/population.js"></script>
   <script src="/static/composants.js"></script>
+  <script src="/static/appareils.js"></script>
   <script src="/static/chantier.js"></script>
   <script src="/static/exploration.js"></script>
   <script src="/static/excavation.js"></script>

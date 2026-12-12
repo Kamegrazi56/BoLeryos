@@ -26,7 +26,7 @@ from .recruiter import TAB_SWITCH_SECONDS, UNVERIFIABLE_WAIT_SECONDS, PopCard, R
 
 TARGET_ATTRIBUTE = "data-bot-target"
 PENDING_FACTOR = 3.0  # un effectif visé reste « en cours » (donc compté) pendant 3 fois la durée présumée de la production
-MAX_BUTTON = re.compile(r"^MAX$", re.I)
+MAX_BUTTON = re.compile(r"^(MAX|Quantité maximale)", re.I)  # Composants : « MAX » ; Appareils spécialisés : « Quantité maximale pour … »
 CLEAR_MARK_JS = "(attribute) => document.querySelectorAll('[' + attribute + ']').forEach((e) => e.removeAttribute(attribute))"
 
 
@@ -35,7 +35,8 @@ class QuantityPass(ConstructionPass):
 
     feature_id = ""  # « ships » ou « components » : fonctionnalité à désactiver en cas de doute
     title = ""  # « Assemblages » ou « Composants » : début des lignes du journal
-    tab = ""  # onglet du Chantier spatial qui affiche les cartes
+    tab = ""  # onglet du Chantier spatial qui affiche les cartes ; vide si la page n'en a pas
+    page_path = "shipyard"  # dernier segment de l'adresse de la page (les appareils spécialisés ont la leur : « specialized »)
     read_js = ""  # () => { cards: [{name, owned, costs: {F, C, E}, duration, can}] }
     mark_js = ""  # ([nom normalisé, attribut]) => bool : marque la carte voulue
     go_name = re.compile(r"^$")  # nom du bouton de lancement
@@ -60,22 +61,22 @@ class QuantityPass(ConstructionPass):
 
     async def _open_yard(self) -> None:
         page = self.page
-        if page.url.split("?")[0].rstrip("/").rsplit("/", 1)[-1] != "shipyard":
+        if page.url.split("?")[0].rstrip("/").rsplit("/", 1)[-1] != self.page_path:
             await self._guard()
             root = page.url.split("/game/")[0] + "/game/" + page.url.split("/game/")[1].split("/")[0]
-            await page.goto(f"{root}/shipyard", wait_until="domcontentloaded", timeout=30_000)
+            await page.goto(f"{root}/{self.page_path}", wait_until="domcontentloaded", timeout=30_000)
         end = time.monotonic() + TAB_SWITCH_SECONDS
         clicked = False
         while time.monotonic() < end:
             if (await self._eval(self.read_js))["cards"]:
                 return
-            tab = page.get_by_role("tab", name=self.tab, exact=True)
-            if not clicked and await tab.count():
+            tab = page.get_by_role("tab", name=self.tab, exact=True) if self.tab else None
+            if tab is not None and not clicked and await tab.count():
                 await self._guard()
                 await human.click(page, tab.first, self.settings)
                 clicked = True
             await asyncio.sleep(0.25)
-        raise GameUiError(f"l'onglet « {self.tab} » du Chantier spatial n'affiche rien")
+        raise GameUiError(f"l'onglet « {self.tab} » du Chantier spatial n'affiche rien" if self.tab else f"la page « {self.title} » n'affiche aucune carte")
 
     async def _ready(self, label: str) -> None:
         """Prépare la carte avant lecture (les vaisseaux doivent être en mode Construction). Rien par défaut."""

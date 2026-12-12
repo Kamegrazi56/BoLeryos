@@ -22,9 +22,11 @@ FILE_NAME = "component_counts.json"
 _IDS = {norm(c.label): c.id for c in COMPONENTS}
 
 
-def counts_from_cards(cards: dict) -> dict[str, int]:
-    """{id du composant: effectif} d'après les cartes lues sur la page (clés = noms normalisés ; effectif illisible : écarté)."""
-    return {_IDS[name]: card.owned for name, card in cards.items() if name in _IDS and card.owned is not None}
+def counts_from_cards(cards: dict, ids: dict[str, str] | None = None) -> dict[str, int]:
+    """{id de l'élément: effectif} d'après les cartes lues sur la page (clés = noms normalisés ; effectif illisible : écarté).
+    `ids` : {nom normalisé: id} ; les composants par défaut (les appareils spécialisés passent le leur)."""
+    known = _IDS if ids is None else ids
+    return {known[name]: card.owned for name, card in cards.items() if name in known and card.owned is not None}
 
 
 def _empty() -> dict:
@@ -42,9 +44,9 @@ def _valid(counts) -> bool:
 class ComponentCounts:
     """Dernier effectif connu de chaque composant sur chaque planète (gardé sur disque : il survit au redémarrage)."""
 
-    def __init__(self, data_dir: str | None) -> None:
+    def __init__(self, data_dir: str | None, file_name: str = FILE_NAME) -> None:
         folder = Path(data_dir) if data_dir and os.path.isdir(data_dir) else None
-        self._path = folder / FILE_NAME if folder else None
+        self._path = folder / file_name if folder else None
         self._data = _empty()
         if self._path is not None and self._path.exists():
             try:

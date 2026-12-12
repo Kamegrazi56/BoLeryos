@@ -63,6 +63,10 @@ async def _run_components(bot) -> str:
     return await bot.producer.run_pass()
 
 
+async def _run_devices(bot) -> str:
+    return await bot.device_producer.run_pass()
+
+
 async def _run_explorations(bot) -> str:
     return await bot.explorer.run_pass()
 
@@ -127,6 +131,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature("populations", "Recrutement de population", "Recrute les populations de la liste (onglet Population) : quantité fixe ou MAX à chaque passage, ou effectif à atteindre, population par population et planète par planète. Clique sur « Recruter » et dépense les ressources de la planète.", _run_populations),
     Feature("ships", "Assemblages de vaisseaux", "Construit les vaisseaux de la liste (onglet Assemblages) : quantité fixe ou MAX à chaque passage ou une seule fois, ou effectif à atteindre, sur toutes les planètes, une seule ou plusieurs. Construit avec des ressources (mode Construction), clique sur « Lancer » et dépense les ressources de la planète.", _run_ships),
     Feature("components", "Production de composants", "Produit les composants de la liste (onglet Composants) : quantité fixe ou MAX à chaque passage ou une seule fois, ou effectif à atteindre, sur toutes les planètes, une seule ou plusieurs. Clique sur « Produire » et dépense les ressources de la planète.", _run_components),
+    Feature("devices", "Appareils spécialisés", "Produit les appareils spécialisés de la liste (onglet Appareils spé) : quantité à produire (à chaque passage ou une seule fois) ou quantité minimum à garder sur la planète, sur toutes les planètes, une seule ou plusieurs. Clique sur « Lancer » (page Appareils spécialisés) et dépense les ressources de la planète.", _run_devices),
     Feature("explorations", "Explorations", "Envoie des explorations (onglet Exploration) vers la brèche la plus proche de chaque planète choisie : Piliers ou Flotte, modèle du jeu ou quantités, copies et durée au choix. Relève brèches et modèles une fois par jour, respecte les quotas quotidien et d'explorations actives, et saute une planète à qui il manque quelque chose. Le bot lit l'heure de retour de chaque exploration en cours (retards compris) et repasse au plus proche retour ; le minuteur sert de contrôle quand il ne peut pas s'y fier.", _run_explorations,
             timer_label="Contrôler toutes les", next_due=lambda bot: bot.explorer.next_due(), needs_loop=lambda bot: bot.explorer.needs_loop()),
     Feature("excavations", "Fouilles", "Lance les Fouilles réglées (onglet Fouilles) : planètes de départ, Fouilles simultanées, durée et équipe (1 à 5 000 unités) de chaque Fouille, Mira Venn. Vise le site libre le plus proche sans Fouille en cours, relève les sites une fois par jour, et relance chaque Fouille à l'identique à sa fin plus le délai choisi.", _run_excavations,

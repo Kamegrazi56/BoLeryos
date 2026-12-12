@@ -54,7 +54,7 @@ const buttonLabel = (b) => b.getAttribute('aria-label') || text(b);
 
 # Cartes de la page : pastille d'effectif AVANT le titre, coûts « F: … / C: … / E: … » (par unité), durée d'une unité, champ de
 # quantité, boutons MAX et « Recruter » ; file d'attente = `queue-operation-units` (« nom », « xN »).
-READ_POP_JS = (
+_READ_CARDS_JS = (
     "() => {"
     + _PRELUDE_JS
     + """
@@ -93,13 +93,21 @@ READ_POP_JS = (
     let duration = '';
     for (let i = firstCost + 1; firstCost >= 0 && i < ls.length; i++) { if (DURATION.test(text(ls[i]))) { duration = text(ls[i]); break; } }
     const buttons = [...card.querySelectorAll('button')];
-    const go = buttons.find((b) => /^recruter\\b/i.test(buttonLabel(b)));
+    const go = buttons.find((b) => /^__VERBE__\\b/i.test(buttonLabel(b)));
     const max = buttons.find((b) => /^(max|quantité maximale)/i.test(buttonLabel(b)));
     return { name: text(h), owned, costs, duration, can: !!go && !!max && !go.disabled && !max.disabled };
   });
   return { cards, queue };
 }"""
 )
+
+
+def read_cards_js(verb: str) -> str:
+    """Script de lecture des cartes dont le bouton de lancement commence par `verb` (« recruter », « lancer »…), en minuscules."""
+    return _READ_CARDS_JS.replace("__VERBE__", verb)
+
+
+READ_POP_JS = read_cards_js("recruter")
 
 # Marque la carte voulue (data-bot-target) pour que Playwright retrouve son champ et ses boutons ; false si elle est introuvable.
 MARK_POP_JS = (

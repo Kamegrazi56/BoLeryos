@@ -1,0 +1,151 @@
+"""Appareils spé : produire une quantité (une ou plusieurs fois) ou garder une quantité minimum sur la planète (GRAZI-241)."""
+
+import asyncio
+
+import pytest
+
+from app.devices import DEVICES
+from app.features import FEATURES
+
+CONCORDE = "8-50-Concorde"
+EGIDE = "6-79-Egide"
+STRATE = "9-169-Strate"
+
+
+def _bot(client):
+    return client.app.state.bot
+
+
+def _scan(client):
+    assert len(client.post("/api/planets/scan").json()["planets"]) == 3
+
+
+def _set(client, queue):
+    res = client.put("/api/devices", json={"queue": queue})
+    assert res.status_code == 200, res.text
+
+
+def _line(item, mode, amount=0, planets=(), repeat=True):
+    return {"item": item, "mode": mode, "amount": amount, "planets": list(planets), "repeat": repeat}
+
+
+def _run(client):
+    return client.portal.call(_bot(client).device_producer.run_pass)
+
+
+def _made(game):
+    return [(a["planet"], a["name"], a["qty"]) for a in game.actions() if a["kind"] == "production" and a["section"] == "specialized"]
+
+
+def _queue(client):
+    return client.get("/api/devices").json()["settings"]["queue"]
+
+
+# ------------------------------------------------------------------------------ catalogue et API
+def test_the_feature_exists_after_the_components_and_an_empty_list_does_nothing(game_client):
+    ids = [f.id for f in FEATURES]
+    assert ids.index("components") < ids.index("devices") < ids.index("explorations")
+    feature = next(f for f in FEATURES if f.id == "devices")
+    assert "rien à faire" in asyncio.run(feature.run(_bot(game_client)))
+
+
+def test_the_api_lists_the_devices_and_saves_the_lines(game_client):
+    data = game_client.get("/api/devices").json()
+    assert [d["label"] for d in data["devices"]] == [d.label for d in DEVICES] and data["settings"] == {"queue": []}
+    assert data["inventory"]["counts"] == {} and data["inventory"]["reading"] is False
+    line = _line("sonde-spatiale", "fixed", 3, [EGIDE], repeat=False)
+    _set(game_client, [line])
+    assert _queue(game_client) == [line]
+
+
+def test_the_api_refuses_bad_lines_in_french_and_a_foreign_origin(game_client):
+    res = game_client.put("/api/devices", json={"queue": [_line("canon-laser", "max")]})
+    assert res.status_code == 422 and "appareil inconnu" in " ".join(res.json()["detail"])
+    res = game_client.put("/api/devices", json={"queue": [_line("sonde-spatiale", "fixed", 0)]})
+    assert res.status_code == 422 and "quantité" in " ".join(res.json()["detail"])
+    assert game_client.put("/api/devices", json={}, headers={"Origin": "http://evil.example"}).status_code == 403
+    assert game_client.post("/api/devices/inventory/refresh", headers={"Origin": "http://evil.example"}).status_code == 403
+
+
+# ------------------------------------------------------------------------------ fonctionnement 1 : une quantité à construire
+def test_a_quantity_is_built_once_on_the_chosen_planet_then_the_line_leaves(game_client, game):
+    _scan(game_client)
+    _set(game_client, [_line("sonde-spatiale", "fixed", 5, [CONCORDE], repeat=False)])
+    assert "5 × Sonde Spatiale sur 8-50-Concorde" in _run(game_client)
+    assert _made(game) == [(CONCORDE, "Sonde Spatiale", 5)]
+    assert _queue(game_client) == []  # « une seule fois » faite : la ligne disparaît
+    assert "rien à faire" in _run(game_client)
+
+
+def test_a_repeated_quantity_stays_in_the_list_and_is_built_again_at_the_next_pass(game_client, game):
+    _scan(game_client)
+    _set(game_client, [_line("drone-terrestre", "fixed", 2, [EGIDE], repeat=True)])
+    _run(game_client)
+    assert len(_queue(game_client)) == 1
+    _bot(game_client).device_producer._cooldown.clear()  # le délai de fabrication présumé est passé
+    _run(game_client)
+    assert _made(game) == [(EGIDE, "Drone Terrestre", 2), (EGIDE, "Drone Terrestre", 2)]
+
+
+def test_max_builds_what_the_planet_can_pay(game_client, game):
+    _scan(game_client)
+    _set(game_client, [_line("grand-transporteur", "max", planets=[STRATE], repeat=False)])
+    _run(game_client)
+    made = _made(game)
+    assert len(made) == 1 and made[0][0] == STRATE and made[0][2] >= 1
+
+
+def test_one_line_for_every_planet_when_none_is_chosen_and_the_listed_planet_wins(game_client, game):
+    _scan(game_client)
+    _set(game_client, [_line("sonde-spatiale", "fixed", 3, [EGIDE]), _line("sonde-spatiale", "fixed", 7)])
+    _run(game_client)
+    assert [(p, q) for p, _, q in _made(game)] == [(CONCORDE, 7), (EGIDE, 3), (STRATE, 7)]
+
+
+# ------------------------------------------------------------------------------ fonctionnement 2 : une quantité minimum sur la planète
+def test_a_minimum_builds_only_what_is_missing(game_client, game):
+    _scan(game_client)
+    _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE])])  # 3 987 au départ
+    _run(game_client)
+    assert _made(game) == [(CONCORDE, "Sonde Spatiale", 13)]
+    assert _queue(game_client) == []
+
+
+def test_a_minimum_already_reached_builds_nothing(game_client, game):
+    _scan(game_client)
+    _set(game_client, [_line("sonde-spatiale", "target", 3000, [CONCORDE])])
+    assert "rien" in _run(game_client)
+    assert _made(game) == []
+
+
+def test_each_planet_is_compared_with_its_own_count(game_client, game):
+    _scan(game_client)
+    _set(game_client, [_line("drone-terrestre", "target", 10400)])  # 10 382 au départ sur chaque planète
+    _run(game_client)
+    assert [(p, q) for p, _, q in _made(game)] == [(CONCORDE, 18), (EGIDE, 18), (STRATE, 18)]
+
+
+# ------------------------------------------------------------------------------ effectifs et relevé
+def test_the_counts_are_noted_at_each_pass_and_by_the_manual_survey(game_client, game):
+    _scan(game_client)
+    _set(game_client, [_line("sonde-spatiale", "target", 3000, [CONCORDE])])
+    _run(game_client)
+    counts = game_client.get("/api/devices").json()["inventory"]["counts"]
+    assert counts[CONCORDE]["sonde-spatiale"] == 3987 and counts[CONCORDE]["drone-terrestre"] == 10382
+    assert EGIDE not in counts  # le passage n'a visité que la planète de la ligne
+    data = game_client.post("/api/devices/inventory/refresh").json()["inventory"]
+    assert set(data["counts"]) == {CONCORDE, EGIDE, STRATE} and data["source"] == "manuel" and data["error"] == ""
+    assert game.actions() == []  # le relevé ne produit rien
+
+
+def test_the_survey_is_refused_with_a_reason_outside_a_game(game_client):
+    bot = _bot(game_client)
+    bot._manual = True
+    data = game_client.post("/api/devices/inventory/refresh").json()["inventory"]
+    assert "contrôle manuel" in data["error"].lower() and data["counts"] == {}
+
+
+@pytest.mark.parametrize("item", [d.id for d in DEVICES])
+def test_every_catalog_device_is_accepted_in_a_line(game_client, item):
+    _set(game_client, [_line(item, "max")])
+    assert _queue(game_client)[0]["item"] == item

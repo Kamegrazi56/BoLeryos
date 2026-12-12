@@ -39,7 +39,7 @@ from .builder import ConstructionPass
 from .constructions import ConstructionSettings
 from .inventory import InventoryReader, InventoryStore
 from .roi_reader import RoiReader, RoiStore
-from . import components
+from . import components, devices
 from .populations import PopulationSettings
 from .quantities import LineSettings, LineSpec
 from .recruiter import PopulationPass
@@ -47,6 +47,7 @@ from .researcher import ResearchPass
 from .researches import ResearchSettings
 from .component_counts import ComponentCounts
 from .shipyard import ComponentPass, ShipPass
+from .devices import DevicePass
 from .explorations import ExplorationStore
 from .explorer import ExplorationPass
 from .transporter import TransportPass
@@ -213,6 +214,9 @@ class BotSession:
         self.components = LineSettings(settings.data_dir, components.SPEC)  # Composants : composant + mode + quantité + planètes
         self.component_counts = ComponentCounts(settings.data_dir)  # effectif de chaque composant sur chaque planète (tableau de l'onglet Composants)
         self.producer = ComponentPass(self, self.components, self.component_counts)  # production de composants (bouton « Produire »)
+        self.devices = LineSettings(settings.data_dir, devices.SPEC)  # Appareils spé : appareil + mode + quantité + planètes
+        self.device_counts = ComponentCounts(settings.data_dir, devices.COUNTS_FILE)  # effectif de chaque appareil sur chaque planète
+        self.device_producer = DevicePass(self, self.devices, self.device_counts)  # production d'appareils spécialisés (bouton « Lancer »)
         self.slots = SlotSettings(settings.data_dir)  # places de mission : places gardées libres, priorités entre fonctionnalités
         self.explorations = ExplorationStore(settings.data_dir)  # réglages d'exploration + relevé du jour (brèches, modèles)
         self.explorer = ExplorationPass(self, self.explorations)  # explorations vers la brèche la plus proche de chaque planète
@@ -284,7 +288,7 @@ class BotSession:
     def reset_failures(self, feature_id: str) -> None:
         """Remet à zéro les lancements non confirmés d'une fonctionnalité (appelé quand l'utilisateur la réactive)."""
         passes = {"constructions": self.builder, "researches": self.researcher, "populations": self.recruiter,
-                  "ships": self.shipper, "components": self.producer, "explorations": self.explorer, "excavations": self.excavator, "hackings": self.hacker, "minings": self.miner, "ruins": self.ruiner}
+                  "ships": self.shipper, "components": self.producer, "devices": self.device_producer, "explorations": self.explorer, "excavations": self.excavator, "hackings": self.hacker, "minings": self.miner, "ruins": self.ruiner}
         if feature_id in passes:
             passes[feature_id]._unconfirmed = 0
 

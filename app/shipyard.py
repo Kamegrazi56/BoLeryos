@@ -166,22 +166,25 @@ class ComponentPass(QuantityPass):
     read_js = READ_COMPONENTS_JS
     mark_js = MARK_COMPONENT_JS
     go_name = re.compile(r"^Produire$", re.I)
+    ids: dict[str, str] | None = None  # {nom normalisé: id} pour le tableau des effectifs ; None = les composants
+    where = "l'onglet Composants"  # où le jeu affiche les effectifs : pour les messages
+    noun = "composants"
 
-    def __init__(self, bot, store, counts: ComponentCounts | None = None) -> None:
-        super().__init__(bot, store, COMPONENT_LABELS)
+    def __init__(self, bot, store, counts: ComponentCounts | None = None, labels: dict[str, str] | None = None) -> None:
+        super().__init__(bot, store, labels or COMPONENT_LABELS)
         self.counts = counts  # effectif de chaque composant sur chaque planète, pour le tableau de l'onglet Composants
         self.reading = False  # relevé de toutes les planètes en cours
 
     async def _observe(self, planet: str) -> None:
-        """Note l'effectif des composants de la planète visitée (page à jour, avant la production du passage)."""
+        """Note l'effectif des éléments de la planète visitée (page à jour, avant la production du passage)."""
         if self.counts is None:
             return
-        counts = counts_from_cards(await self._read_pop_cards())
+        counts = counts_from_cards(await self._read_pop_cards(), self.ids)
         if counts:
             self.counts.set_planet(planet, counts, "passage")
 
     async def survey(self, source: str) -> dict:
-        """Relevé à la demande : visite chaque planète du scan, lit l'onglet Composants et note les effectifs, sans rien produire.
+        """Relevé à la demande : visite chaque planète du scan, lit les cartes et note les effectifs, sans rien produire.
         Ne lève jamais : un échec est gardé dans `error` (les effectifs déjà connus restent)."""
         if self.counts is None or self.reading:
             return self.counts.get() if self.counts is not None else {}
@@ -212,7 +215,7 @@ class ComponentPass(QuantityPass):
                 await self._open_yard()
                 await self._select_planet(planet)
                 await self._settle(planet, self._cards_signature)
-                counts = counts_from_cards(await self._read_pop_cards())
+                counts = counts_from_cards(await self._read_pop_cards(), self.ids)
                 if counts:
                     self.counts.set_planet(planet, counts, source)
                     read += 1
@@ -224,12 +227,12 @@ class ComponentPass(QuantityPass):
         if failures:
             reason = " ; ".join(failures[:3]) + (f" (et {len(failures) - 3} autre(s))" if len(failures) > 3 else "")
             self.counts.set_error(f"Relevé incomplet ({read} planète(s) sur {len(planets)}) : {reason}")
-            self.bot.log(f"Composants : relevé incomplet ({reason}).", "warn", event=True)
+            self.bot.log(f"{self.title} : relevé incomplet ({reason}).", "warn", event=True)
         elif not read:
-            self.counts.set_error("Aucun effectif lisible dans l'onglet Composants")
-            self.bot.log("Composants : aucun effectif lisible dans l'onglet Composants.", "warn", event=True)
+            self.counts.set_error(f"Aucun effectif lisible dans {self.where}")
+            self.bot.log(f"{self.title} : aucun effectif lisible dans {self.where}.", "warn", event=True)
             return
-        self.bot.log(f"Effectifs de composants relevés ({source}) : {read} planète(s) sur {len(planets)}.", event=source == "manuel")
+        self.bot.log(f"Effectifs de {self.noun} relevés ({source}) : {read} planète(s) sur {len(planets)}.", event=source == "manuel")
 
 
 class ModelScanner(ConstructionPass):
