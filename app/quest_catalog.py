@@ -112,6 +112,11 @@ def declared_view(seen: dict) -> dict[str, dict[str, dict[str, str]]]:
     return out
 
 
+# Types dont l'objectif est un pourcentage (de vos points, ou de votre valeur totale en Fer) : une fois la carte acceptée, le jeu remplace le
+# pourcentage par la valeur qu'il a calculée (vu sur Kael : « de 4 % » devient « 8 922 »). Seule l'écriture avec « % » est l'objectif du niveau.
+PERCENT_KEYS = frozenset(t.key for t in QUEST_TYPES if t.key.startswith("gain_") or t.key.endswith(("_pve_value", "_pvp_value")))
+
+
 def _norm(text: str) -> str:
     return " ".join(text.replace("'", "’").split()).casefold()
 

@@ -346,3 +346,23 @@ def test_api_quests_returns_the_declared_objectives_with_their_status(game_clien
     body = game_client.get("/api/quests").json()
     assert body["declared"]["spend_echos"]["Bleu"] == {"objective": "50", "status": "à vérifier"}
     assert body["declared"]["finish_excavations"]["Violet"]["objective"] == "12"
+
+
+def test_a_computed_value_shown_after_acceptance_is_not_noted_as_a_percent_objective(tmp_path):
+    from app.quest_seen import QuestSeen
+
+    seen = QuestSeen(str(tmp_path))
+    seen.record([{"title": "Augmenter vos points de bâtiments de 4 %", "xp": 400, "echos": 2, "duration": "4 h"}])
+    seen.record([{"title": "Augmenter vos points de bâtiments : 8 922", "xp": 400, "echos": 2, "duration": "4 h"}])  # carte acceptée : valeur calculée
+    seen.record([{"title": "Terminer des fouilles : 6", "xp": 400, "echos": 2, "duration": "4 h"}])  # type en nombre : gardé
+    got = seen.get()
+    assert got["gain_building_points"]["400"]["objectives"] == ["de 4 %"] and got["finish_excavations"]["400"]["objectives"] == ["6"]
+
+
+def test_an_old_survey_with_a_computed_value_is_cleaned_when_loaded(tmp_path):
+    import json
+
+    from app.quest_seen import QuestSeen
+
+    (tmp_path / "quest_seen.json").write_text(json.dumps({"gain_building_points": {"400": {"echos": 2, "duration": "4 h", "objectives": ["de 4 %", "8 922"]}}}), encoding="utf8")
+    assert QuestSeen(str(tmp_path)).get()["gain_building_points"]["400"]["objectives"] == ["de 4 %"]

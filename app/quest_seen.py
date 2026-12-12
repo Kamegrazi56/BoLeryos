@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .planning import TIMEZONE
-from .quest_catalog import kind_of, objective_of
+from .quest_catalog import PERCENT_KEYS, kind_of, objective_of
 
 FILE_NAME = "quest_seen.json"
 MAX_OBJECTIVES = 12  # par type et par niveau : un barème contient quelques valeurs, pas des centaines
@@ -30,8 +30,16 @@ class QuestSeen:
                 saved = json.loads(self._path.read_text(encoding="utf8"))
                 if isinstance(saved, dict):
                     self._data = {k: v for k, v in saved.items() if isinstance(v, dict)}
+                    self._purge_computed_values()
             except (OSError, ValueError):
                 pass
+
+    def _purge_computed_values(self) -> None:
+        """Retire d'un ancien relevé les valeurs calculées par le jeu après acceptation (type en pourcentage, objectif sans « % »)."""
+        for key in PERCENT_KEYS & set(self._data):
+            for level in self._data[key].values():
+                if isinstance(level, dict) and isinstance(level.get("objectives"), list):
+                    level["objectives"] = [o for o in level["objectives"] if "%" in o]
 
     def get(self) -> dict:
         return json.loads(json.dumps(self._data))
@@ -46,6 +54,8 @@ class QuestSeen:
             level = self._data.setdefault(kind.key, {}).setdefault(str(xp), {"echos": card.get("echos"), "duration": card.get("duration") or "", "objectives": []})
             level.update(echos=card.get("echos"), duration=card.get("duration") or level["duration"], last_seen=today)
             objective = objective_of(card["title"])
+            if kind.key in PERCENT_KEYS and "%" not in objective:
+                objective = ""  # valeur calculée par le jeu après acceptation : pas l'objectif du niveau
             if objective and objective not in level["objectives"] and len(level["objectives"]) < MAX_OBJECTIVES:
                 level["objectives"].append(objective)
                 new += 1
