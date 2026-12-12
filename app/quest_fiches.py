@@ -11,6 +11,7 @@ l'acceptation et l'expiration : une Fouille ou une exploration partie avant l'ac
 Ce module ne contient que des calculs purs (aucun accès au jeu ni au disque) ; la lecture des réglages et de l'état du bot est faite par
 `quests.QuestPass`. Estimation **prudente** : ce qui est inconnu (compteurs jamais lus, fonctionnalité désactivée) compte pour zéro.
 Étape 2 : Fouilles (nombre et heures cumulées) et Explorations (nombre et heures cumulées).
+Étape 3 : Forages, Constructions de bâtiments et Recherches : on ne compte que ce dont l'heure de fin est **connue** (voir `ends_capacity`).
 """
 
 from __future__ import annotations
@@ -28,6 +29,9 @@ FORECAST_TYPES: dict[str, tuple[str, str]] = {
     "finish_explorations_pillars": ("explorations", "count"),
     "finish_explorations_fleet": ("explorations", "count"),
     "finish_exploration_hours": ("explorations", "hours"),
+    "finish_mining_operations": ("minings", "count"),
+    "finish_buildings": ("constructions", "count"),
+    "finish_technologies": ("researches", "count"),
 }
 
 
@@ -91,6 +95,13 @@ def exploration_capacity(lines: list[tuple[int, float]], active: int, active_max
         hours = hours * quota / count
         count = quota
     return Capacity(count, hours)
+
+
+def ends_capacity(ends: list[float], now: float, horizon_min: float) -> Capacity:
+    """Actions dont la fin est connue et tombe dans la fenêtre (`ends` : heures de fin en epoch). Pour les Forages (la flotte revient seule : fin
+    connue seulement au retour), les Constructions (fin de la file de chaque planète) et les Recherches (fin de la recherche en cours), le
+    bot ne connaît pas la durée des actions qu'il lancerait ensuite : elles ne sont pas comptées (estimation prudente)."""
+    return Capacity(sum(1 for t in ends if now < t <= now + horizon_min * 60.0), 0.0)
 
 
 def judge(key: str, objective: int, window_min: float, margin_pct: int, capacity: Capacity | None, why_unknown: str = "") -> dict:

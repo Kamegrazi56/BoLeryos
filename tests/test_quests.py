@@ -1,5 +1,7 @@
 """Quêtes quotidiennes : règle de décision (pure) puis passage complet sur le faux jeu."""
 
+import time
+
 import pytest
 
 from app.quest_catalog import DECLARED_OBJECTIVES, LEVELS, QUEST_TYPES, declared_view, doable, kind_of, objective_of
@@ -731,3 +733,54 @@ def test_an_explorations_quest_follows_the_exploration_method(game_client, game)
     game.set_daily([{"title": "Terminer des explorations de flotte : 2", "status": "Disponible", "progress": 0, "goal": 2, "xp": 200, "echos": 1, "hours": 2}], pool=[])
     assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")  # les Piliers ne font pas une quête « de flotte »
     assert _dq(game) == []
+
+
+# --- Étape 3 : forages, constructions, recherches : seules les fins connues comptent ------------------------------------------------
+
+def test_known_ends_are_counted_only_inside_the_window():
+    from app.quest_fiches import ends_capacity
+
+    now = 1000.0
+    assert ends_capacity([now + 600, now + 3000, now - 10, now + 100000], now, 60).count == 2  # +10 min et +50 min ; passée et trop lointaine : non
+    assert ends_capacity([], now, 600).count == 0
+
+
+def test_a_forages_quest_counts_the_forages_coming_home_in_time(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "minings")
+    bot.quest_settings.replace({"accept": ["finish_mining_operations"], "reroll": []})
+    now = time.time()
+    bot.minings.set_tracked([
+        {"planet": "P", "site": "A1", "resource": "fer", "phase": "retour", "end": now + 1800, "ready": now + 1900, "delay": 100.0},
+        {"planet": "P", "site": "A2", "resource": "fer", "phase": "retour", "end": now + 3000, "ready": now + 3100, "delay": 100.0},
+        {"planet": "P", "site": "A3", "resource": "fer", "phase": "extraction", "end": None, "ready": None, "delay": 100.0}])  # fin inconnue : non comptée
+    game.set_daily([{"title": "Terminer des forages orbitaux jusqu’à soute pleine ou épuisement de la planète : 3", "status": "Disponible", "progress": 0, "goal": 3,
+                     "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")  # 2 forages de retour à temps pour 3 demandés
+    game.set_daily([{"title": "Terminer des forages orbitaux jusqu’à soute pleine ou épuisement de la planète : 2", "status": "Disponible", "progress": 0, "goal": 2,
+                     "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("quêtes : 1 acceptée(s)")
+
+
+def test_a_constructions_quest_counts_the_planet_queues_ending_in_time(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "constructions")
+    bot.quest_settings.replace({"accept": ["finish_buildings"], "reroll": []})
+    now = time.time()
+    bot.builder._states = {"P1": {"end": now + 1200, "wait": None, "loop": False}, "P2": {"end": now + 2400, "wait": None, "loop": False},
+                           "P3": {"end": now + 50000, "wait": None, "loop": False}, "P4": {"end": None, "wait": None, "loop": False}}
+    game.set_daily([{"title": "Terminer des bâtiments : 3", "status": "Disponible", "progress": 0, "goal": 3, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")  # 2 files finissent dans 3 h (75 % de 4 h) pour 3 demandés
+    game.set_daily([{"title": "Terminer des bâtiments : 2", "status": "Disponible", "progress": 0, "goal": 2, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("quêtes : 1 acceptée(s)")
+
+
+def test_a_technologies_quest_needs_the_running_research_to_end_in_time(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "researches")
+    bot.quest_settings.replace({"accept": ["finish_technologies"], "reroll": []})
+    game.set_daily([{"title": "Terminer des technologies : 1", "status": "Disponible", "progress": 0, "goal": 1, "xp": 200, "echos": 1, "hours": 2}], pool=[])
+    bot.researcher._queue_end = None
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")  # aucune recherche suivie
+    bot.researcher._queue_end = time.time() + 5000  # finit dans 83 min : dans les 90 min (75 % de 2 h)
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("quêtes : 1 acceptée(s)")

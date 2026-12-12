@@ -23,7 +23,7 @@ from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
 from .quest_catalog import doable, kind_of, objective_of
 from .excavations import slots as excavation_slots
-from .quest_fiches import FORECAST_TYPES, Capacity, excavation_capacity, exploration_capacity, judge
+from .quest_fiches import FORECAST_TYPES, Capacity, ends_capacity, excavation_capacity, exploration_capacity, judge
 from .quest_plans import REGEN_MINUTES, make_online, parse_hours, target_of, verdict
 
 MISSIONS_PATH = "missions"
@@ -36,6 +36,8 @@ AUTO_RETRY_SECONDS = 600.0  # après un échec, nouvel essai au plus tôt 10 min
 MAX_STEPS = 12  # sécurité : 5 acceptations + 3 actualisations + 2 récupérations, avec de la marge
 MAX_ACCEPTED, MAX_REROLLS, MAX_OCCUPIED = 5, 3, 2
 MARK = "data-bot-quest"
+FEATURE_LABELS = {"excavations": "Fouilles", "explorations": "Explorations", "minings": "Forages", "constructions": "Constructions de bâtiments",
+                  "researches": "Recherches du Laboratoire"}
 ALLIANCE_KEY = "alliance_technology_donations"  # étape 1 : seul type accepté d'après sa faisabilité
 HOLD_AFTER_SECONDS = 1800  # la pause des dons reste valable 30 min après l'heure prévue pour accepter (puis les dons reprennent seuls)
 PLAN_GRACE_SECONDS = 300
@@ -226,7 +228,15 @@ class QuestPass(ConstructionPass):
         bot = self.bot
         feature = FORECAST_TYPES[key][0]
         if not bot.scheduler.store.get(feature)["enabled"]:
-            return None, f"la fonctionnalité « {'Fouilles' if feature == 'excavations' else 'Explorations'} » est désactivée : non acceptée"
+            return None, f"la fonctionnalité « {FEATURE_LABELS[feature]} » est désactivée : non acceptée"
+        now = time.time()
+        if feature == "minings":  # fin connue seulement au retour de la flotte (phase « retour »)
+            return ends_capacity([t["end"] for t in bot.minings.tracked() if t.get("phase") == "retour" and t.get("end")], now, horizon), ""
+        if feature == "constructions":  # fin de la file de chaque planète lue par le bot
+            return ends_capacity([st["end"] for st in bot.builder._states.values() if st.get("end")], now, horizon), ""
+        if feature == "researches":
+            end = getattr(bot.researcher, "_queue_end", None)
+            return ends_capacity([end] if end else [], now, horizon), ""
         if feature == "excavations":
             settings = bot.excavations.get()
             lines = excavation_slots(settings, bot.excavator._all_planets())
