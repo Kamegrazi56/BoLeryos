@@ -32,7 +32,7 @@ from .transports import TransportError
 from .populations import POPULATIONS, PopulationError
 from .researches import RESEARCHES, ResearchError
 from .features import FEATURES, FeaturesError
-from .quest_catalog import LEVELS, QUEST_TYPES, declared_view
+from .quest_catalog import LEVELS, QUEST_TYPES, declared_view, nature_of
 from .quest_seen import all_surveys, merge_seen
 from .quest_settings import QuestSettingsError
 from .quests import QuestScanRefused
@@ -1148,7 +1148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # --- Quêtes quotidiennes : tous les types de quêtes du jeu, et les cases « accepter » / « actualiser » -----------
     def _quests_payload() -> dict:
         labels = {f.id: f.label for f in FEATURES}
-        types = [{"key": t.key, "title": t.title, "category": t.category, "method": t.exploration_method,
+        types = [{"key": t.key, "title": t.title, "category": t.category, "method": t.exploration_method, "nature": nature_of(t.key),
                   "features": [{"id": f, "label": labels.get(f, f)} for f in t.features]} for t in QUEST_TYPES]
         store = bot.quest_settings
         levels = [{"name": n, "xp": xp, "echos": e, "hours": h} for n, xp, e, h in LEVELS]

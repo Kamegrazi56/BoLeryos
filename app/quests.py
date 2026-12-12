@@ -26,6 +26,8 @@ PAGE_WAIT_SECONDS = 10.0
 ACTION_WAIT_SECONDS = 6.0
 GAME_WAIT_SECONDS = 300.0  # hors planning : temps laissé au jeu pour se rouvrir (session gardée, parfois reconnexion)
 GAME_POLL_SECONDS = 2.0
+AUTO_TIMER_SECONDS = 60.0  # le relevé automatique est vérifié chaque minute ; il ne part qu'une fois par jour
+AUTO_RETRY_SECONDS = 600.0  # après un échec, nouvel essai au plus tôt 10 minutes plus tard
 MAX_STEPS = 12  # sécurité : 5 acceptations + 3 actualisations + 2 récupérations, avec de la marge
 MAX_ACCEPTED, MAX_REROLLS, MAX_OCCUPIED = 5, 3, 2
 MARK = "data-bot-quest"
@@ -114,6 +116,8 @@ class QuestPass(ConstructionPass):
     """Récupère, accepte et actualise les quêtes quotidiennes selon les fonctionnalités activées du bot."""
 
     feature_id = "quests"
+    _timer: asyncio.Task | None = None
+    _retry_at = 0.0
     scanning = False  # relevé manuel en cours : garde la page du jeu ouverte même hors planning (voir `Bot.planning_pause`)
 
     def _enabled(self) -> set[str]:
@@ -128,6 +132,7 @@ class QuestPass(ConstructionPass):
             if board is None:
                 return "aucune quête quotidienne affichée"
             self.bot.quest_seen.record(board["cards"])
+            self.bot.quest_scan_day.mark_today()  # les cartes du jour sont relevées : pas de relevé automatique en plus
             enabled, method = self._enabled(), str(self.bot.explorations.get().get("method", ""))
             for _ in range(MAX_STEPS):
                 action = decide(board, enabled, method, self.bot.quest_settings.accepts(), self.bot.quest_settings.rerolls())
@@ -199,6 +204,7 @@ class QuestPass(ConstructionPass):
         if board is None:
             return "aucune quête quotidienne affichée"
         new = self.bot.quest_seen.record(board["cards"])
+        self.bot.quest_scan_day.mark_today()
         return f"{len(board['cards'])} carte(s) lue(s), {new} nouveauté(s) notée(s)"
 
     async def scan_now(self) -> str:
@@ -228,6 +234,45 @@ class QuestPass(ConstructionPass):
             if time.monotonic() > deadline:
                 raise QuestScanRefused("le jeu ne s'est pas rouvert à temps")
             await asyncio.sleep(GAME_POLL_SECONDS)
+
+
+    # ------------------------------------------------------------------ relevé automatique (une fois par jour UTC, lecture seule)
+    def ensure_timer(self) -> None:
+        if self._timer is None or self._timer.done():
+            self._timer = asyncio.create_task(self._timer_loop())
+
+    async def shutdown(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            await asyncio.gather(self._timer, return_exceptions=True)
+            self._timer = None
+
+    async def _timer_loop(self) -> None:
+        while True:
+            await asyncio.sleep(AUTO_TIMER_SECONDS)
+            try:
+                await self.auto_tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — le minuteur ne doit jamais s'arrêter sur une erreur imprévue
+                self.bot.log(f"Quêtes : erreur du relevé automatique ({type(exc).__name__}).", "error")
+
+    async def auto_tick(self) -> str | None:
+        """Relevé du jour, même si la fonctionnalité est désactivée, quand le jeu est ouvert (dans une plage du planning, jamais en
+        rouvrant le jeu la nuit). Lecture seule. Renvoie le résultat, ou None si rien n'a été fait."""
+        bot = self.bot
+        if self.scanning or not bot.quest_scan_day.due() or time.monotonic() < self._retry_at:
+            return None
+        if bot._manual or bot.supervisor.game_blocker() or bot.planning_pause():
+            return None  # jeu fermé, planning fermé ou contrôle manuel : on attend la prochaine ouverture
+        try:
+            result = await self.scan_now()
+        except QuestScanRefused as exc:
+            self._retry_at = time.monotonic() + AUTO_RETRY_SECONDS
+            bot.log(f"Quêtes : relevé automatique reporté ({exc}).", "warn", event=True)
+            return None
+        bot.log(f"Quêtes : relevé automatique du jour — {result}.", event=True)
+        return result
 
 
 class QuestScanRefused(Exception):

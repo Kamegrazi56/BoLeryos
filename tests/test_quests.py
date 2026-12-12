@@ -312,10 +312,11 @@ def test_a_manual_scan_is_refused_under_manual_control_and_while_another_one_run
 def test_declared_objectives_are_the_ones_given_by_the_player():
     assert DECLARED_OBJECTIVES["spend_echos"] == {"Bleu": "50"}
     assert DECLARED_OBJECTIVES["alliance_technology_donations"] == {"Violet": "9"}
-    assert DECLARED_OBJECTIVES["finish_excavation_hours"] == {"Bleu": "46 h"} and DECLARED_OBJECTIVES["finish_excavations"] == {"Violet": "12"}
+    assert DECLARED_OBJECTIVES["finish_excavation_hours"] == {"Bleu": "48 h"} and DECLARED_OBJECTIVES["finish_excavations"] == {"Violet": "12"}  # 46 h corrigé en 48 h
     assert DECLARED_OBJECTIVES["finish_mining_operations"] == {"Bleu": "4"}
-    for key in ("produce_defenses", "produce_population_units", "produce_ships_components", "produce_special_devices"):
+    for key in ("produce_defenses", "produce_population_units", "produce_ships_components"):
         assert DECLARED_OBJECTIVES[key] == {"Vert": "200", "Bleu": "2 000", "Violet": "5 000"}
+    assert DECLARED_OBJECTIVES["produce_special_devices"] == {"Vert": "500", "Bleu": "2 000", "Violet": "5 000"}  # vert corrigé : 500 vu sur Asterion
     for key in ("gain_building_points", "gain_technology_points", "gain_population_points", "gain_ship_component_points", "gain_defense_points", "gain_device_points"):
         assert DECLARED_OBJECTIVES[key] == {"Vert": "2 %", "Bleu": "4 %", "Violet": "6 %"}
     assert set(DECLARED_OBJECTIVES) <= {t.key for t in QUEST_TYPES}  # que des types existants
@@ -401,3 +402,70 @@ def test_surveys_of_stopped_instances_are_read_from_their_folder(tmp_path):
     merged = merge_seen(all_surveys(str(tmp_path), {}))
     assert sorted(merged["spend_echos"]["400"]["objectives"]) == ["100", "50"]
     assert all_surveys(None, {"x": {}}) == [{"x": {}}]  # sans dossier de données : seulement l'instance en cours
+
+
+# --- Nature de l'objectif ---------------------------------------------------------------------------------------------------
+
+def test_every_type_has_a_nature_taken_from_the_game_code():
+    from app.quest_catalog import nature_of
+
+    assert nature_of("spend_echos") == "des Échos à dépenser" and nature_of("spend_astrium") == "de l'Astrium à dépenser"
+    assert nature_of("finish_excavation_hours") == "des heures cumulées" and nature_of("finish_exploration_hours") == "des heures cumulées"
+    assert nature_of("gain_building_points") == "un pourcentage de vos points (dans la catégorie)"
+    assert nature_of("loot_pvp_value") == "un pourcentage de votre valeur totale (en équivalent Fer)"
+    assert nature_of("finish_mining_operations") == "un nombre (d'actions ou d'éléments)"
+    natures = {nature_of(t.key) for t in QUEST_TYPES}
+    assert len(natures) == 6  # nombre, heures, Échos, Astrium, % de points, % de valeur
+    assert sum(1 for t in QUEST_TYPES if nature_of(t.key).startswith("un pourcentage")) == 15  # 6 « points » + 9 « valeur en Fer »
+
+
+def test_api_quests_gives_the_nature_of_each_type(game_client):
+    types = {t["key"]: t for t in game_client.get("/api/quests").json()["types"]}
+    assert types["spend_echos"]["nature"] == "des Échos à dépenser" and all(t["nature"] for t in types.values())
+
+
+# --- Relevé automatique quotidien ------------------------------------------------------------------------------------------------
+
+def test_the_daily_auto_survey_reads_the_cards_once_a_day_even_with_the_feature_off(game_client, game):
+    game.set_daily([{"title": "Dépenser des Échos : 50", "status": "Disponible", "progress": 0, "goal": 50, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    bot = game_client.app.state.bot
+    assert bot.scheduler.store.get("quests")["enabled"] is False and bot.quest_scan_day.due()
+    result = game_client.portal.call(bot.quest_pass.auto_tick)
+    assert result == "1 carte(s) lue(s), 1 nouveauté(s) notée(s)", result
+    assert bot.quest_seen.get()["spend_echos"]["400"]["objectives"] == ["50"] and not bot.quest_scan_day.due()
+    assert _dq(game) == []  # lecture seule
+    assert game_client.portal.call(bot.quest_pass.auto_tick) is None  # une seule fois par jour
+    assert any("relevé automatique du jour" in e["msg"] for e in bot.logs(20))
+
+
+def test_a_pass_of_the_feature_counts_as_the_daily_survey(game_client, game):
+    game.set_daily([{"title": "Dépenser des Échos : 50", "status": "Disponible", "progress": 0, "goal": 50, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    bot = game_client.app.state.bot
+    bot.quest_settings.replace({"accept": [], "reroll": []})
+    game_client.portal.call(bot.quest_pass.run_pass)
+    assert not bot.quest_scan_day.due()
+    assert game_client.portal.call(bot.quest_pass.auto_tick) is None
+
+
+def test_the_daily_auto_survey_never_reopens_the_game_at_night_nor_under_manual_control(game_client, game):
+    game.set_daily([{"title": "Dépenser des Échos : 50", "status": "Disponible", "progress": 0, "goal": 50, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    bot = _close_by_planning(game_client)  # hors planning : page du jeu fermée
+    try:
+        assert game_client.portal.call(bot.quest_pass.auto_tick) is None and bot.quest_scan_day.due()
+        assert bot._page.url == "about:blank"  # rien n'a rouvert le jeu
+    finally:
+        bot.scheduler._on = False
+    bot._manual = True
+    try:
+        assert game_client.portal.call(bot.quest_pass.auto_tick) is None and bot.quest_scan_day.due()
+    finally:
+        bot._manual = False
+
+
+def test_the_scan_day_is_kept_across_a_restart(tmp_path):
+    from app.quest_seen import QuestScanDay
+
+    first = QuestScanDay(str(tmp_path))
+    assert first.due()
+    first.mark_today()
+    assert not QuestScanDay(str(tmp_path)).due()

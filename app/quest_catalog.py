@@ -79,7 +79,7 @@ DECLARED_OBJECTIVES: dict[str, dict[str, str]] = {
     "produce_defenses": _PRODUCE,
     "produce_population_units": _PRODUCE,
     "produce_ships_components": _PRODUCE,
-    "produce_special_devices": _PRODUCE,
+    "produce_special_devices": {**_PRODUCE, "Vert": "500"},  # vu sur Asterion le 12/12 : 500 au vert (les trois autres types : 200)
     "gain_building_points": _POINTS,
     "gain_technology_points": _POINTS,
     "gain_population_points": _POINTS,
@@ -87,9 +87,32 @@ DECLARED_OBJECTIVES: dict[str, dict[str, str]] = {
     "gain_defense_points": _POINTS,
     "gain_device_points": _POINTS,
     "finish_mining_operations": {"Bleu": "4"},
-    "finish_excavation_hours": {"Bleu": "46 h"},
+    "finish_excavation_hours": {"Bleu": "48 h"},  # le joueur avait indiqué 46 h ; 48 h vu sur Asterion le 12/12, corrigé avec son accord
     "finish_excavations": {"Violet": "12"},
 }
+
+
+# Nature de l'objectif de chaque type, lue dans le code des pages du jeu (unité et mode de cible de `daily_quest.<type>`, 11/12/2026).
+_PERCENT_POINTS = {"gain_building_points", "gain_technology_points", "gain_population_points", "gain_ship_component_points",
+                   "gain_defense_points", "gain_device_points"}
+_PERCENT_VALUE = {"gain_exploration_value_all", "gain_exploration_value_pillars", "gain_exploration_value_fleet", "loot_pve_value",
+                  "loot_pvp_value", "recycle_pve_value", "recycle_pvp_value", "destroy_pve_value", "destroy_pvp_value"}
+_HOURS = {"finish_exploration_hours", "finish_excavation_hours"}
+
+
+def nature_of(key: str) -> str:
+    """Ce que le joueur doit atteindre : un nombre, des heures cumulées, des Échos ou de l'Astrium à dépenser, un pourcentage."""
+    if key in _PERCENT_POINTS:
+        return "un pourcentage de vos points (dans la catégorie)"
+    if key in _PERCENT_VALUE:
+        return "un pourcentage de votre valeur totale (en équivalent Fer)"
+    if key in _HOURS:
+        return "des heures cumulées"
+    if key == "spend_echos":
+        return "des Échos à dépenser"
+    if key == "spend_astrium":
+        return "de l'Astrium à dépenser"
+    return "un nombre (d'actions ou d'éléments)"
 
 
 def _number(text: str) -> str:

@@ -1367,7 +1367,7 @@ def test_the_quests_tab_lists_every_type_with_accept_and_reroll_boxes_saved_on_c
     page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
     assert page.locator("#quests-list li").count() == 36
     assert "36 types de quêtes dans le jeu ; le bot sait en remplir 19." in page.locator("#quests-status").inner_text()
-    assert page.locator("#quests-list li", has_text="Terminer des fouilles pour cumuler").locator(".quest-line").inner_text().endswith("Fouilles")
+    assert page.locator("#quests-list li", has_text="Terminer des fouilles pour cumuler").locator(".quest-line").inner_text() == "Terminer des fouilles pour cumuler — Fouilles · Objectif : des heures cumulées"
     assert "Pas gérée par le bot" in page.locator("#quests-list li", has_text="Mener des attaques PvP").inner_text()
     assert page.locator("#quests-list input[type=checkbox]").count() == 72
     # trois niveaux par type, avec le gain de base ; rien de vu au départ

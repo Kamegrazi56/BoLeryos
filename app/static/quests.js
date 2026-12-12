@@ -65,7 +65,8 @@
     $("quests-list").replaceChildren(...[...groups].map(([name, items]) => el("section", {},
       el("h3", { textContent: `${name} (${items.length})` }),
       el("ul", { className: "quest-types" }, ...items.map((t) => el("li", {},
-        el("div", { className: "quest-line" }, el("strong", { textContent: t.title }), document.createTextNode(" — "), linked(t)),
+        el("div", { className: "quest-line" }, el("strong", { textContent: t.title }), document.createTextNode(" — "), linked(t),
+          el("span", { className: "quest-none", textContent: ` · Objectif : ${t.nature}` })),
         el("div", { className: "quest-boxes" }, box(t, "accept", "Accepter"), box(t, "reroll", "Actualiser")),
         levelLines(t)))))));
     const handled = types.filter((t) => t.features.length).length;

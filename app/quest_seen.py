@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .planning import TIMEZONE
@@ -104,3 +104,40 @@ def all_surveys(data_dir: str | None, live: dict) -> list[dict]:
     folders = [root, *sorted(p for p in (root / "instances").glob("*") if p.is_dir())]
     surveys.extend(QuestSeen(str(folder)).get() for folder in folders if (folder / FILE_NAME).exists())
     return surveys
+
+
+SCAN_DAY_FILE = "quest_auto.json"
+
+
+def quest_day() -> str:
+    """Le jour des quêtes : le jeu tire ses cartes par jour UTC (minuit UTC = 01 h ou 02 h en France)."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+class QuestScanDay:
+    """Jour (UTC) du dernier relevé des quêtes, fait par le bot ou à la demande : le relevé automatique n'a lieu qu'une fois par jour."""
+
+    def __init__(self, data_dir: str | None) -> None:
+        folder = Path(data_dir) if data_dir and os.path.isdir(data_dir) else None
+        self._path = folder / SCAN_DAY_FILE if folder else None
+        self._day = ""
+        if self._path is not None:
+            try:
+                saved = json.loads(self._path.read_text(encoding="utf8"))
+                self._day = str(saved.get("last_day", "")) if isinstance(saved, dict) else ""
+            except (OSError, ValueError):
+                pass
+
+    def due(self) -> bool:
+        return self._day != quest_day()
+
+    def mark_today(self) -> None:
+        self._day = quest_day()
+        if self._path:
+            try:
+                fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".quest-auto-")
+                with os.fdopen(fd, "w", encoding="utf8") as f:
+                    json.dump({"last_day": self._day}, f)
+                os.replace(tmp, self._path)
+            except OSError:
+                pass

@@ -58,7 +58,7 @@ from .alliance import AllianceSettings, TokenPass
 from .miner import MiningPass
 from .minings import MiningStore
 from .missions import MissionClaimer, MissionsState
-from .quest_seen import QuestSeen
+from .quest_seen import QuestScanDay, QuestSeen
 from .quest_settings import QuestSettings
 from .quests import QuestPass
 from .planning import PlanningStore
@@ -240,6 +240,7 @@ class BotSession:
         self.missions = MissionClaimer(self, self.mission_state)  # « Récupérer » de l'onglet Missions, 1 fois par jour
         self.quest_settings = QuestSettings(settings.data_dir)  # types de quêtes à accepter / à actualiser (cases des réglages)
         self.quest_seen = QuestSeen(settings.data_dir)  # relevé des cartes vues : types, gains d'XP, objectifs
+        self.quest_scan_day = QuestScanDay(settings.data_dir)  # jour (UTC) du dernier relevé des quêtes : un relevé automatique par jour
         self.quest_pass = QuestPass(self)  # quêtes quotidiennes (Missions › Quêtes) : récupérer, accepter, actualiser
         self._missions_task: asyncio.Task | None = None
         self.planning = PlanningStore(settings.data_dir)  # plages horaires actives par jour (heure française)
@@ -582,6 +583,7 @@ class BotSession:
             self._boot = asyncio.ensure_future(self._boot_browser())
             await asyncio.shield(self._boot)
         self.errant_scan.ensure_timer()  # le minuteur du scan quotidien tourne tant que l'instance est démarrée
+        self.quest_pass.ensure_timer()  # idem pour le relevé quotidien des quêtes
 
     async def _boot_browser(self) -> None:
         try:
@@ -1255,6 +1257,7 @@ class BotSession:
         await self.scheduler.shutdown()
         await self.errant_probe.shutdown()
         await self.errant_scan.shutdown()
+        await self.quest_pass.shutdown()
         await self.supervisor.stop_keeper()
         boot = self._boot
         if boot is not None and not boot.done():  # un démarrage de navigateur est en cours : on l'attend avant de tout fermer
