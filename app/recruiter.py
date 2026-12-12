@@ -95,16 +95,18 @@ _READ_CARDS_JS = (
     const buttons = [...card.querySelectorAll('button')];
     const go = buttons.find((b) => /^__VERBE__\\b/i.test(buttonLabel(b)));
     const max = buttons.find((b) => /^(max|quantité maximale)/i.test(buttonLabel(b)));
-    return { name: text(h), owned, costs, duration, can: !!go && !!max && !go.disabled && !max.disabled };
+    return { name: text(h), owned, costs, duration, can: !!go && !!max && __GO_OK__ && !max.disabled };
   });
   return { cards, queue };
 }"""
 )
 
 
-def read_cards_js(verb: str) -> str:
-    """Script de lecture des cartes dont le bouton de lancement commence par `verb` (« recruter », « lancer »…), en minuscules."""
-    return _READ_CARDS_JS.replace("__VERBE__", verb)
+def read_cards_js(verb: str, needs_enabled_go: bool = True) -> str:
+    """Script de lecture des cartes dont le bouton de lancement commence par `verb` (« recruter », « lancer »…), en minuscules.
+    `needs_enabled_go` faux : le bouton de lancement peut être grisé tant qu'aucune quantité n'est saisie (Appareils spécialisés,
+    relevé sur le vrai jeu) ; seul MAX dit alors si l'on peut payer une unité."""
+    return _READ_CARDS_JS.replace("__VERBE__", verb).replace("__GO_OK__", "!go.disabled" if needs_enabled_go else "true")
 
 
 READ_POP_JS = read_cards_js("recruter")

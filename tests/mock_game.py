@@ -290,7 +290,7 @@ function prodCard(it, verb) {
   return `<div class="card"><div class="badge"><span>${int(it.owned)}</span></div><h3>${it.name}</h3><div><span>ATQ</span><span>14</span></div>`
     + `<div>${costLeaves(it.costs)}</div><div><span>1.00s</span></div><div class="ctl"><input type="number" placeholder="Qté" aria-label="Quantité pour ${short}">`
     + `<button type="button" data-max="1" aria-label="Quantité maximale pour ${short}">MAX</button>`
-    + `<button type="button" class="prod" data-section="${it.section}" data-name="${it.name}" aria-label="${verb} ${short}">${verb}</button></div></div>`;
+    + `<button type="button" class="prod" data-section="${it.section}" data-name="${it.name}" aria-label="${verb} ${short}"${it.section === 'specialized' ? ' disabled' : ''}>${verb}</button></div></div>`;
 }
 function prodMain(p, s) {
   const items = (section) => p.prod.filter((i) => i.section === section);
@@ -946,8 +946,10 @@ function render() {
   document.querySelectorAll('button[data-max]').forEach((b) => b.onclick = async () => {
     const holder = b.parentElement; const input = holder.querySelector('input'); const prod = holder.querySelector('.prod');
     const r = await (await fetch('/api/affordable', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({section: prod.dataset.section, name: prod.dataset.name})})).json();
-    input.value = r.count;
+    input.value = r.count; if (prod.hasAttribute('disabled') || prod.dataset.section === 'specialized') prod.disabled = !Number(input.value);
   });
+  // Vrai jeu (Kael, 12/12) : « Lancer » des appareils spécialisés reste grisé tant que le champ de quantité est vide.
+  document.querySelectorAll('.ctl input').forEach((i) => i.oninput = () => { const prod = i.parentElement.querySelector('.prod'); if (prod && prod.dataset.section === 'specialized') prod.disabled = !Number(i.value); });
   // Encart du vrai jeu (26/11) : titre « Production longue », texte, boutons ANNULER et CONFIRMER ; rien ne part sans CONFIRMER.
   const longWarning = () => new Promise((done) => {
     const box = document.createElement('div'); box.id = 'long-warning';

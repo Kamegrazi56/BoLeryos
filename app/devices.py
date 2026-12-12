@@ -49,7 +49,7 @@ class DevicePass(ComponentPass):
     title = "Appareils spé"
     tab = ""  # la page n'a pas d'onglets
     page_path = "specialized"
-    read_js = read_cards_js("lancer")
+    read_js = read_cards_js("lancer", needs_enabled_go=False)  # « Lancer » est grisé tant que la quantité est vide
     mark_js = MARK_POP_JS
     go_name = re.compile(r"^Lancer\b", re.I)
     ids = DEVICE_IDS
