@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,8 +21,34 @@ FILE_NAME = "quest_seen.json"
 MAX_OBJECTIVES = 12  # par type et par niveau : un barème contient quelques valeurs, pas des centaines
 
 
+def write_json(path: Path, payload: object, indent: int | None = None) -> str:
+    """Écrit `payload` de façon sûre (fichier temporaire, puis remplacement). Renvoie « » si c'est écrit, sinon la cause de l'échec :
+    l'appelant doit la montrer, une écriture ratée ne doit jamais passer sous silence."""
+    tmp = ""
+    try:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-")
+        with os.fdopen(fd, "w", encoding="utf8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=indent)
+        os.replace(tmp, path)
+        return ""
+    except (OSError, TypeError, ValueError) as exc:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        return str(exc) or exc.__class__.__name__
+
+
+def write_failure_message(file_name: str, cause: str) -> str:
+    return (f"Quêtes : impossible d'écrire « {file_name} » sur le disque ({cause}). Ce qui a été relevé reste en mémoire "
+            "seulement et sera perdu au redémarrage ou au redéploiement. Vérifiez l'espace disque et le volume /data.")
+
+
 class QuestSeen:
-    def __init__(self, data_dir: str | None) -> None:
+    def __init__(self, data_dir: str | None, on_error: Callable[[str], None] | None = None) -> None:
+        self.write_error = ""  # dernier message d'échec d'écriture (vide si la dernière écriture a réussi) : affiché sur la page Quêtes
+        self._on_error = on_error  # prévenu une fois par panne (journal du bot) ; pas à chaque relevé
         folder = Path(data_dir) if data_dir and os.path.isdir(data_dir) else None
         self._path = folder / FILE_NAME if folder else None
         self._data: dict[str, dict[str, dict]] = {}
@@ -68,13 +95,11 @@ class QuestSeen:
     def _save(self) -> None:
         if not self._path:
             return
-        try:
-            fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".quest-seen-")
-            with os.fdopen(fd, "w", encoding="utf8") as f:
-                json.dump(self._data, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, self._path)
-        except OSError:
-            pass
+        cause = write_json(self._path, self._data, indent=2)
+        message = write_failure_message(FILE_NAME, cause) if cause else ""
+        if message and message != self.write_error and self._on_error:
+            self._on_error(message)
+        self.write_error = message
 
 
 def merge_seen(surveys: list[dict]) -> dict:
@@ -117,7 +142,9 @@ def quest_day() -> str:
 class QuestScanDay:
     """Jour (UTC) du dernier relevé des quêtes, fait par le bot ou à la demande : le relevé automatique n'a lieu qu'une fois par jour."""
 
-    def __init__(self, data_dir: str | None) -> None:
+    def __init__(self, data_dir: str | None, on_error: Callable[[str], None] | None = None) -> None:
+        self.write_error = ""
+        self._on_error = on_error
         folder = Path(data_dir) if data_dir and os.path.isdir(data_dir) else None
         self._path = folder / SCAN_DAY_FILE if folder else None
         self._day = ""
@@ -134,10 +161,8 @@ class QuestScanDay:
     def mark_today(self) -> None:
         self._day = quest_day()
         if self._path:
-            try:
-                fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".quest-auto-")
-                with os.fdopen(fd, "w", encoding="utf8") as f:
-                    json.dump({"last_day": self._day}, f)
-                os.replace(tmp, self._path)
-            except OSError:
-                pass
+            cause = write_json(self._path, {"last_day": self._day})
+            message = write_failure_message(SCAN_DAY_FILE, cause) if cause else ""
+            if message and message != self.write_error and self._on_error:
+                self._on_error(message)
+            self.write_error = message

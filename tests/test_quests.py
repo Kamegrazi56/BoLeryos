@@ -945,3 +945,44 @@ def test_the_api_exposes_the_points_measures_of_the_instance(game_client):
     bot.quest_points.observe("gain_building_points", 4, 1000, 2000, 3600.0)
     measure = game_client.get("/api/quests").json()["points"]["gain_building_points"]
     assert measure["base"] == 50000.0 and measure["rates"] == [1000.0]
+
+
+def test_a_failed_write_of_the_survey_is_reported_once_and_cleared_when_it_works_again(tmp_path, monkeypatch):
+    import os
+
+    from app import quest_seen
+    from app.quest_seen import QuestSeen
+
+    told: list[str] = []
+    seen = QuestSeen(str(tmp_path), told.append)
+    card = [{"title": "Terminer des fouilles : 6", "xp": 400, "echos": 2, "duration": "4 h"}]
+    real_replace = os.replace
+    monkeypatch.setattr(quest_seen.os, "replace", lambda *a, **k: (_ for _ in ()).throw(OSError("No space left on device")))
+    seen.record(card)
+    seen.record(card)  # même panne : pas de deuxième alerte
+    assert len(told) == 1 and "quest_seen.json" in told[0] and "No space left on device" in told[0]
+    assert seen.write_error == told[0] and not list(tmp_path.glob(".quest*"))  # aucun fichier temporaire abandonné
+    monkeypatch.setattr(quest_seen.os, "replace", real_replace)
+    seen.record(card)
+    assert seen.write_error == "" and QuestSeen(str(tmp_path)).get()["finish_excavations"]["400"]["objectives"] == ["6"]
+
+
+def test_a_failed_write_of_the_scan_day_is_reported(tmp_path, monkeypatch):
+    from app import quest_seen
+    from app.quest_seen import QuestScanDay
+
+    told: list[str] = []
+    day = QuestScanDay(str(tmp_path), told.append)
+    monkeypatch.setattr(quest_seen.os, "replace", lambda *a, **k: (_ for _ in ()).throw(OSError("Read-only file system")))
+    day.mark_today()
+    assert len(told) == 1 and "quest_auto.json" in told[0] and day.write_error == told[0]
+
+
+def test_the_quests_page_reports_a_write_error_and_the_bot_logs_it(game_client):
+    bot = game_client.app.state.bot
+    bot._quest_write_failed("Quêtes : impossible d'écrire « quest_seen.json » sur le disque (test).")
+    bot.quest_seen.write_error = "Quêtes : impossible d'écrire « quest_seen.json » sur le disque (test)."
+    assert "quest_seen.json" in game_client.get("/api/quests").json()["write_error"]
+    assert any(e["kind"] == "attention" and "quest_seen.json" in e["msg"] for e in bot.logs())
+    bot.quest_seen.write_error = ""
+    assert game_client.get("/api/quests").json()["write_error"] == ""

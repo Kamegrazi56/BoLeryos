@@ -1160,7 +1160,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         seen = merge_seen(all_surveys(settings.data_dir, bot.quest_seen.get()))
         return {"types": types, "levels": levels, "seen": seen, "declared": declared_view(seen), "settings": store.get(),
                 "customized": store.customized, "persistent": store.persistent, "plans": bot.quest_plans.get(),
-                "points": bot.quest_points.get()}
+                "points": bot.quest_points.get(),
+                "write_error": bot.quest_seen.write_error or bot.quest_scan_day.write_error}
 
     @app.post("/api/quests/scan")
     async def api_quests_scan(request: Request):

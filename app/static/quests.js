@@ -10,6 +10,7 @@
   let seen = {};
   let declared = {};
   let points = {};
+  let writeError = "";
   const chosen = { accept: new Set(), reroll: new Set() };
   let margin = 25;
   let priority = [];
@@ -118,6 +119,14 @@
     const levelsSeen = Object.values(seen).reduce((n, byXp) => n + Object.keys(byXp).length, 0);
     $("quests-status").textContent = `${types.length} types de quêtes dans le jeu ; le bot sait en remplir ${handled}. `
       + `Niveaux vus sur des cartes : ${levelsSeen} sur ${types.length * levels.length}.`;
+    showWriteError();
+  }
+
+  // Une écriture sur disque ratée ne doit pas passer inaperçue : sans elle, les quêtes vues seraient perdues au redémarrage.
+  function showWriteError() {
+    const box = $("quests-write-error");
+    box.textContent = writeError;
+    box.hidden = !writeError;
   }
 
   async function load() {
@@ -130,6 +139,7 @@
       seen = body.seen;
       declared = body.declared;
       points = body.points || {};
+      writeError = body.write_error || "";
       chosen.accept = new Set(body.settings.accept);
       chosen.reroll = new Set(body.settings.reroll);
       margin = body.settings.margin_percent;
@@ -167,8 +177,9 @@
       if (!res.ok) { say(errorText(body), "error"); return; }
       seen = body.seen;
       declared = body.declared;
+      writeError = body.write_error || "";
       render();
-      say("Relevé : " + body.result + ".", "ok");
+      say("Relevé : " + body.result + "." + (writeError ? " Mais il n'a pas pu être enregistré sur le disque." : ""), writeError ? "error" : "ok");
     } catch { say("Relevé impossible : le bot ne répond pas.", "error"); }
   });
 

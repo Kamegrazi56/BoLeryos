@@ -245,8 +245,8 @@ class BotSession:
         self.mission_state = MissionsState(settings.data_dir)  # date de la dernière récupération des missions
         self.missions = MissionClaimer(self, self.mission_state)  # « Récupérer » de l'onglet Missions, 1 fois par jour
         self.quest_settings = QuestSettings(settings.data_dir)  # types de quêtes à accepter / à actualiser (cases des réglages)
-        self.quest_seen = QuestSeen(settings.data_dir)  # relevé des cartes vues : types, gains d'XP, objectifs
-        self.quest_scan_day = QuestScanDay(settings.data_dir)  # jour (UTC) du dernier relevé des quêtes : un relevé automatique par jour
+        self.quest_seen = QuestSeen(settings.data_dir, self._quest_write_failed)  # relevé des cartes vues : types, gains d'XP, objectifs
+        self.quest_scan_day = QuestScanDay(settings.data_dir, self._quest_write_failed)  # jour (UTC) du dernier relevé des quêtes : un relevé automatique par jour
         self.quest_plans = QuestPlans(settings.data_dir)  # quêtes acceptées que le bot doit remplir (dons d'alliance, étape 1)
         self.quest_points = PointsLedger(settings.data_dir)  # mesures des quêtes de points en % : base de points, vitesse du bot
         self.quest_pass = QuestPass(self)  # quêtes quotidiennes (Missions › Quêtes) : récupérer, accepter, actualiser
@@ -407,6 +407,10 @@ class BotSession:
         }
         self._logs.append(entry)
         self._capture_on_error(entry)
+
+    def _quest_write_failed(self, message: str) -> None:
+        """Le relevé des quêtes n'a pas pu être écrit : fait marquant « attention », visible dans « Derniers événements »."""
+        self.log(message, "error", kind="attention", feature="quests")
 
     def _capture_on_error(self, entry: dict) -> None:
         """Avertissement ou erreur dans une partie : une image de la page est prise tout de suite, en tâche de fond."""
