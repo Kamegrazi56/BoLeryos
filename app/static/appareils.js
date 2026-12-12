@@ -8,6 +8,7 @@ window.lineTable({
   key: "item",
   storageKey: "boleryos.devices",
   verb: "Lancer",
+  minField: true, // un champ « minimum » sous l'effectif de chaque case (demande GRAZI-241)
   catalogOf: (data) => data.devices.map((d) => ({ id: d.id, label: d.label, group: d.group })),
   emptyInventory: { counts: {} },
   // une colonne par planète connue (scan des planètes) ; une planète jamais relevée montre « — » partout

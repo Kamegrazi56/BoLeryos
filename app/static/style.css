@@ -134,6 +134,7 @@ table.cons-levels th:first-child, table.cons-levels td:first-child { position: s
 table.cons-levels thead th:first-child { min-width: 150px; }
 table.cons-levels th.bname { display: flex; align-items: center; gap: 8px; font-weight: 500; border-bottom: 0; }
 table.cons-levels td .lv { display: block; }
+table.cons-levels input.min-field { display: block; width: 78px; min-height: 0; margin: 3px 0 0 auto; padding: 1px 6px; font-size: 12px; text-align: right; }
 table.cons-levels button.add-level { padding: 0 6px; min-height: 0; font-size: 11px; line-height: 18px; margin-top: 2px; }
 table.cons-levels button.add-level { white-space: nowrap; }
 table.cons-levels td .tag { display: block; font-size: 10px; color: var(--accent); white-space: nowrap; }

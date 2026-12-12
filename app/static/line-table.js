@@ -27,7 +27,8 @@
    *   emptyInventory,                  forme du relevé avant la première lecture,
    *   columnsOf(inventory, planets) -> [{name, coords, counts: {id: effectif}}],
    *   planetsOf(inventory, planets) -> noms de planètes proposés dans le choix des planètes d'une ligne,
-   *   text: { queueEmpty, noColumns, noReading, onPass, column }
+   *   text: { queueEmpty, noColumns, noReading, onPass, column },
+   *   minField (facultatif)            vrai : un champ « minimum » sous l'effectif de chaque case (Appareils spé, GRAZI-241)
    * }
    */
   window.lineTable = (cfg) => {
@@ -72,7 +73,8 @@
     }
 
     /** La liste est en cours de modification (champ actif ou choix des planètes ouvert) : on ne la redessine pas. */
-    const editing = () => $("queue").contains(document.activeElement) || !!$("queue").querySelector("details[open]");
+    const editing = () => $("queue").contains(document.activeElement) || !!$("queue").querySelector("details[open]")
+      || (document.activeElement && document.activeElement.classList.contains("min-field") && $("inv").contains(document.activeElement));
 
     function renderQueue() {
       const list = $("queue");
@@ -165,6 +167,55 @@
       return true;
     }
 
+    /** Ce qu'affiche une case : classe (couleur), texte de l'effectif, info-bulle et pastille de la ligne qui s'y applique. */
+    function cellParts(id, planet, count) {
+      const goal = goalOf(id, planet);
+      const line = lineOf(id, planet);
+      return {
+        cls: count === undefined ? "none" : goal === undefined ? "" : count >= goal ? "reached" : "short",
+        text: count === undefined ? "—" : goal !== undefined && goal > count ? `${fmt(count)} → ${fmt(goal)}` : fmt(count),
+        title: goal !== undefined ? `objectif : ${fmt(goal)}` : "",
+        tag: line && line.mode !== "target"
+          ? el("span", { className: "tag", title: lineSentence(line), textContent: `${line.mode === "max" ? "MAX" : "+" + fmt(line.amount)} ${line.repeat ? "↻" : "1×"}` }) : "",
+      };
+    }
+    /** Minimum saisi dans une case : crée, change ou retire la ligne « Nombre à atteindre » de CETTE planète (vide ou 0 : retirée).
+     * Rend true si la saisie est acceptée. */
+    function setMinimum(id, planet, raw) {
+      const n = raw === "" ? 0 : Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > MAX_AMOUNT) { say("Le minimum est un nombre entier (vide ou 0 pour l'enlever).", "error"); return false; }
+      const own = ownLine(id, planet);
+      if (n === 0) {
+        if (!own || own.mode !== "target") return true; // rien à retirer : une autre sorte de ligne reste telle quelle
+        state.queue.splice(state.queue.indexOf(own), 1);
+      } else if (own) {
+        Object.assign(own, { mode: "target", amount: n, repeat: false });
+      } else {
+        if (state.queue.length >= MAX_LINES) { say(`La liste est pleine (${MAX_LINES} lignes au plus).`, "error"); return false; }
+        state.queue.push({ [cfg.key]: id, mode: "target", amount: n, planets: [planet], repeat: false });
+      }
+      return true;
+    }
+    /** Champ « minimum » d'une case. La case est mise à jour sur place (pas de redessin) pour que la touche Tab passe au champ suivant. */
+    function minField(p, planet, count, cell) {
+      const line = lineOf(p.id, planet);
+      const input = el("input", { type: "number", min: "0", max: String(MAX_AMOUNT), step: "1", className: "min-field", placeholder: "Minimum",
+        value: line && line.mode === "target" ? String(line.amount) : "", ariaLabel: `Minimum de ${p.label} sur ${planet}`,
+        title: "Quantité minimum voulue sur cette planète (vide ou 0 : aucune)" });
+      input.addEventListener("change", () => {
+        if (!setMinimum(p.id, planet, input.value.trim())) return;
+        const shown = cellParts(p.id, planet, count);
+        cell.className = shown.cls;
+        cell.title = shown.title;
+        cell.querySelector(".lv").textContent = shown.text;
+        cell.querySelectorAll(".tag").forEach((t) => t.remove());
+        if (shown.tag) cell.querySelector(".lv").after(shown.tag);
+        renderQueue();
+        scheduleSave();
+      });
+      return input;
+    }
+
     /** Barre au-dessus du tableau : mode des boutons, quantité, une fois / à chaque passage. */
     function renderTools() {
       const radios = MODES.map(([value, text]) => {
@@ -239,16 +290,13 @@
           });
           const row = el("tr", {}, el("th", { scope: "row", className: "bname" }, rowAdd, el("span", { textContent: p.label })), ...cols.map((c) => {
             const count = c.counts[p.id];
-            const goal = goalOf(p.id, c.name);
-            const cls = count === undefined ? "none" : goal === undefined ? "" : count >= goal ? "reached" : "short";
+            const shown = cellParts(p.id, c.name, count);
             const sentence = toolSentence(p.label, c.name);
             const add = el("button", { type: "button", className: "secondary small add-level", textContent: toolText(), disabled: !ready, title: ready ? sentence : hint, ariaLabel: sentence });
             add.addEventListener("click", () => { if (apply(p.id, c.name)) { renderAll(); scheduleSave(); } });
-            const text = count === undefined ? "—" : goal !== undefined && goal > count ? `${fmt(count)} → ${fmt(goal)}` : fmt(count);
-            const line = lineOf(p.id, c.name);
-            const tag = line && line.mode !== "target"
-              ? el("span", { className: "tag", title: lineSentence(line), textContent: `${line.mode === "max" ? "MAX" : "+" + fmt(line.amount)} ${line.repeat ? "↻" : "1×"}` }) : "";
-            const cell = el("td", { className: cls, title: goal !== undefined ? `objectif : ${fmt(goal)}` : "" }, el("span", { className: "lv", textContent: text }), tag, add);
+            const cell = el("td", { className: shown.cls, title: shown.title }, el("span", { className: "lv", textContent: shown.text }), shown.tag);
+            if (cfg.minField) cell.append(minField(p, c.name, count, cell));
+            cell.append(add);
             cell.dataset.planet = c.name;
             return cell;
           }));

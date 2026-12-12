@@ -1316,6 +1316,40 @@ def test_the_devices_tab_creates_a_quantity_line_and_a_minimum_line_from_the_tab
     assert errors == []
 
 
+def test_each_device_cell_has_a_minimum_field_that_writes_the_minimum_of_that_planet(ui):
+    """Appareils spé (GRAZI-241) : un champ sous l'effectif de chaque case ; il crée, change ou retire la ligne « minimum » de la planète."""
+    page, errors, app = ui
+    page.click("#scan-run")
+    page.wait_for_function("document.querySelectorAll('#scan-list tr').length === 4", timeout=10000)
+    page.goto(page.base + "/reglages#devices")
+    page.wait_for_function("document.querySelectorAll('#dev-inv td[data-planet]').length > 0", timeout=5000)
+    page.click("#dev-inv-refresh")
+    page.wait_for_function("document.querySelector('#dev-inv tr[data-item=\"sonde-spatiale\"] td[data-planet] .lv').textContent !== '—'", timeout=30000)
+    cell = "#dev-inv tr[data-item='sonde-spatiale'] td[data-planet='6-79-Egide']"
+    field = cell + " input.min-field"
+    assert page.locator("#dev-inv input.min-field").count() == 7 * 3  # une case par appareil et par planète
+    assert page.get_attribute(field, "aria-label") == "Minimum de Sonde Spatiale sur 6-79-Egide"
+    page.fill(field, "4000")
+    page.press(field, "Enter")
+    page.wait_for_function("document.querySelector('#dev-msg').textContent.includes('Enregistré')", timeout=5000)
+    assert app.state.bot.devices.get()["queue"] == [{"item": "sonde-spatiale", "mode": "target", "amount": 4000, "planets": ["6-79-Egide"], "repeat": False}]
+    assert "→" in page.text_content(cell + " .lv")  # case jaune : sous le minimum voulu
+    assert page.locator("#dev-queue li[data-item='sonde-spatiale']").count() == 1
+    page.fill(field, "3000")
+    page.press(field, "Enter")
+    page.wait_for_function("document.querySelector('#dev-msg').textContent.includes('Enregistré')", timeout=5000)
+    assert app.state.bot.devices.get()["queue"][0]["amount"] == 3000 and len(app.state.bot.devices.get()["queue"]) == 1
+    page.fill(field, "")  # champ vidé : plus de minimum sur cette planète
+    page.press(field, "Enter")
+    page.wait_for_function("document.querySelectorAll('#dev-queue li.empty-state').length === 1", timeout=5000)
+    page.wait_for_function("document.querySelector('#dev-msg').textContent.includes('Enregistré')", timeout=5000)
+    assert app.state.bot.devices.get()["queue"] == []
+    page.fill(field, "-3")
+    page.press(field, "Enter")
+    assert "entier" in page.text_content("#dev-msg") and app.state.bot.devices.get()["queue"] == []
+    assert errors == []
+
+
 def test_discord_panel_saves_without_ever_showing_the_token(ui):
     """Onglet Discord : le jeton se saisit mais ne se relit pas ; « Oublier le jeton » le retire."""
     page, errors, _ = ui
