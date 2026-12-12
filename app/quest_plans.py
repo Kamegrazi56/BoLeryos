@@ -112,9 +112,9 @@ class QuestPlans:
     def get(self) -> list[dict]:
         return [dict(p) for p in self._plans]
 
-    def add(self, key: str, title: str, target: int, window_h: float, next_token_at: float | None = None) -> dict:
+    def add(self, key: str, title: str, target: int, window_h: float, next_token_at: float | None = None, **extra) -> dict:
         now = time.time()
-        plan = {"key": key, "title": title, "target": target, "accepted_at": now, "expires_at": now + window_h * 3600, "next_token_at": next_token_at}
+        plan = {"key": key, "title": title, "target": target, "accepted_at": now, "expires_at": now + window_h * 3600, "next_token_at": next_token_at, **extra}
         self._plans = [p for p in self._plans if p["title"] != title] + [plan]
         self._save()
         return dict(plan)

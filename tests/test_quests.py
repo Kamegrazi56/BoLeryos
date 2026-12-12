@@ -784,3 +784,101 @@ def test_a_technologies_quest_needs_the_running_research_to_end_in_time(game_cli
     assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")  # aucune recherche suivie
     bot.researcher._queue_end = time.time() + 5000  # finit dans 83 min : dans les 90 min (75 % de 2 h)
     assert game_client.portal.call(bot.quest_pass.run_pass).startswith("quêtes : 1 acceptée(s)")
+
+
+# --- Étape 4 : points en pourcentage, mesurés avant d'être acceptés ---------------------------------------------------------------
+
+BAT2 = "Augmenter vos points de bâtiments de 2 %"
+BAT4 = "Augmenter vos points de bâtiments de 4 %"
+BAT6 = "Augmenter vos points de bâtiments de 6 %"
+
+
+def _points_card(title, xp, hours, status="Disponible", progress=0, goal=100):
+    return {"title": title, "status": status, "progress": progress, "goal": goal, "xp": xp, "echos": xp // 200, "hours": hours}
+
+
+def test_points_verdict_learns_with_the_smallest_card_then_follows_the_measure():
+    from app.quest_points import judge_points
+
+    assert judge_points(2, 120, 25, None, [], 200, True)["verdict"] == "accept"  # apprentissage : la plus petite carte
+    assert judge_points(4, 240, 25, None, [], 400, True)["verdict"] == "no"  # pas assez de mesures pour une carte plus grosse
+    assert judge_points(2, 120, 25, None, [], 200, False)["verdict"] == "no"  # une mesure est déjà en cours pour cette catégorie
+    assert judge_points(2, 120, 25, 50000.0, [1000.0, 1200.0], 200, True)["verdict"] == "accept"  # 2 mesures seulement : encore l'apprentissage
+    rates = [900.0, 1000.0, 1200.0]  # médiane 1000 points/h, base 50 000
+    assert judge_points(4, 240, 25, 50000.0, rates, 400, True)["verdict"] == "accept"  # besoin 2 000 ; capacité 1000 × 4 h × 75 % = 3 000
+    assert judge_points(6, 120, 25, 50000.0, rates, 700, True)["verdict"] == "no"  # besoin 3 000 ; capacité 1 500
+    assert "pas faisable" in judge_points(6, 120, 25, 50000.0, rates, 700, True)["reason"]
+
+
+def test_the_ledger_measures_the_base_and_the_speed_from_the_progress_of_an_accepted_card(tmp_path):
+    from app.quest_points import PointsLedger
+
+    ledger = PointsLedger(str(tmp_path))
+    ledger.observe("gain_building_points", 4, 0, 2000, 0.0)  # carte acceptée : 4 % = 2 000 points, donc base 50 000
+    assert ledger.state("gain_building_points")["base"] == 50000.0 and ledger.state("gain_building_points")["rates"] == []
+    ledger.observe("gain_building_points", 4, 300, 2000, 300.0)  # trop proche : pas de vitesse
+    assert ledger.state("gain_building_points")["rates"] == []
+    ledger.observe("gain_building_points", 4, 1000, 2000, 3600.0)  # +1 000 points en 1 h : 1 000 points/h
+    assert ledger.state("gain_building_points")["rates"] == [1000.0]
+    ledger.completed("gain_building_points", 2000, 0.0, 7200.0)  # réussie en 2 h : au moins 1 000 points/h
+    assert ledger.state("gain_building_points")["rates"] == [1000.0, 1000.0]
+    again = PointsLedger(str(tmp_path)).state("gain_building_points")  # gardé après redémarrage
+    assert again["base"] == 50000.0 and again["rates"] == [1000.0, 1000.0]
+
+
+def test_without_measure_only_the_smallest_points_card_is_accepted_and_measured(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "constructions")
+    bot.quest_settings.replace({"accept": ["gain_building_points"], "reroll": []})
+    game.set_daily([_points_card(BAT4, 400, 4), _points_card(BAT2, 200, 2)], pool=[])
+    result = game_client.portal.call(bot.quest_pass.run_pass)
+    assert result.startswith("quêtes : 1 acceptée(s)"), result
+    assert _dq(game) == [("accept", BAT2)]  # la carte verte seulement
+    plan = bot.quest_plans.get()[0]
+    assert plan["key"] == "gain_building_points" and plan["pct"] == 2.0
+    assert bot.quest_pass.next_due() is not None  # repasse pour mesurer
+
+
+def test_a_second_learning_card_is_not_accepted_while_one_is_being_measured(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "constructions")
+    bot.quest_settings.replace({"accept": ["gain_building_points"], "reroll": []})
+    bot.quest_plans.add("gain_building_points", BAT2, 0, 2, pct=2.0, next_check_at=time.time() + 100)
+    game.set_daily([_points_card(BAT2, 200, 2, status="Active", progress=10, goal=1000), _points_card("Augmenter vos points de bâtiments de 2 %", 200, 2)], pool=[])
+    game_client.portal.call(bot.quest_pass.run_pass)
+    assert [a for a in _dq(game) if a[0] == "accept"] == []
+    state = bot.quest_points.state("gain_building_points")
+    assert state["base"] == 50000.0  # 1 000 points = 2 % : la progression de la carte active a servi à mesurer la base
+
+
+def test_with_enough_measures_the_cards_are_judged_on_the_measured_speed(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "constructions")
+    bot.quest_settings.replace({"accept": ["gain_building_points"], "reroll": []})
+    for n, (value, at) in enumerate([(0, 0), (1000, 3600), (2200, 7200), (3100, 10800)]):
+        bot.quest_points.observe("gain_building_points", 4, value, 2000, float(at))
+    assert len(bot.quest_points.state("gain_building_points")["rates"]) == 3
+    game.set_daily([_points_card(BAT6, 700, 2), _points_card(BAT4, 400, 4)], pool=[])
+    result = game_client.portal.call(bot.quest_pass.run_pass)
+    assert result.startswith("quêtes : 1 acceptée(s)"), result
+    assert _dq(game) == [("accept", BAT4)]  # 4 % en 4 h : faisable ; 6 % en 2 h : non
+    assert any("pas faisable" in e["msg"] for e in bot.logs(40))
+
+
+def test_a_succeeded_points_quest_ends_the_measure_and_adds_its_speed(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "constructions")
+    bot.quest_settings.replace({"accept": ["gain_building_points"], "reroll": []})
+    plan = bot.quest_plans.add("gain_building_points", BAT4, 0, 4, pct=4.0, next_check_at=time.time() + 100)
+    bot.quest_plans.update(BAT4, accepted_at=time.time() - 7200)  # acceptée il y a 2 h
+    game.set_daily([_points_card(BAT4, 400, 4, status="Réussie", progress=2000, goal=2000)], pool=[])
+    game_client.portal.call(bot.quest_pass.run_pass)
+    assert bot.quest_plans.get() == []
+    state = bot.quest_points.state("gain_building_points")
+    assert state["base"] == 50000.0 and state["rates"] and 900 <= state["rates"][-1] <= 1100  # 2 000 points en 2 h
+
+
+def test_defense_and_devices_points_are_never_gated_by_the_measure():
+    from app.quest_points import POINTS_KEYS
+
+    assert POINTS_KEYS == {"gain_building_points", "gain_technology_points", "gain_population_points", "gain_ship_component_points"}

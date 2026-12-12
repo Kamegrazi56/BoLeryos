@@ -59,6 +59,7 @@ from .miner import MiningPass
 from .minings import MiningStore
 from .missions import MissionClaimer, MissionsState
 from .quest_plans import QuestPlans
+from .quest_points import PointsLedger
 from .quest_seen import QuestScanDay, QuestSeen
 from .quest_settings import QuestSettings
 from .quests import QuestPass
@@ -243,6 +244,7 @@ class BotSession:
         self.quest_seen = QuestSeen(settings.data_dir)  # relevé des cartes vues : types, gains d'XP, objectifs
         self.quest_scan_day = QuestScanDay(settings.data_dir)  # jour (UTC) du dernier relevé des quêtes : un relevé automatique par jour
         self.quest_plans = QuestPlans(settings.data_dir)  # quêtes acceptées que le bot doit remplir (dons d'alliance, étape 1)
+        self.quest_points = PointsLedger(settings.data_dir)  # mesures des quêtes de points en % : base de points, vitesse du bot
         self.quest_pass = QuestPass(self)  # quêtes quotidiennes (Missions › Quêtes) : récupérer, accepter, actualiser
         self._missions_task: asyncio.Task | None = None
         self.planning = PlanningStore(settings.data_dir)  # plages horaires actives par jour (heure française)
