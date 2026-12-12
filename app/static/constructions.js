@@ -118,7 +118,7 @@
         const level = el("input", { type: "number", min: "1", max: String(MAX_LEVEL), step: "1", value: line.level, ariaLabel: `Niveau cible de ${name}` });
         level.addEventListener("input", () => { if (level.value !== "") { line.level = Number(level.value); renderInventory(); scheduleSave(); } });
         const button = (text, title, onClick, disabled = false) => {
-          const b = el("button", { type: "button", className: `secondary small ic ic-only ${ui.arrow[text]}`, title, ariaLabel: `${title} : ${name}`, disabled });
+          const b = el("button", { type: "button", className: ui.arrow[text] ? `secondary small ic ic-only ${ui.arrow[text]}` : "secondary small", textContent: ui.arrow[text] ? "" : text, title, ariaLabel: `${title} : ${name}`, disabled });
           b.addEventListener("click", onClick);
           return b;
         };

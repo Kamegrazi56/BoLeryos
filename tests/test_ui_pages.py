@@ -404,6 +404,8 @@ def test_constructions_panel_raises_targets_from_the_levels_table(ui, game):
     assert [line["level"] for line in caserne] == [level + 1 for level in before]
     assert [line["planet"] for line in caserne] == ["8-50-Concorde", "6-79-Egide", "9-169-Strate"]
     assert page.locator("#cons-queue li[data-building]").count() == 4  # la liste montre une ligne par bâtiment et par planète
+    assert page.locator("#cons-queue li[data-building] button", has_text="Supprimer").count() == 4  # le bouton garde son libellé (les flèches seules sont des icônes)
+    assert page.locator("#cons-queue li[data-building] button.ic-arrow-up").count() == 4 and page.locator("#cons-queue li[data-building] button.ic-arrow-down").count() == 4
     # la liste est regroupée par planète (ordre du scan), un titre par planète, et la priorité se règle au sein de chaque planète
     assert page.locator("#cons-queue li[data-planet]").evaluate_all("l => l.map(x => x.dataset.planet)") == ["6-79-Egide", "6-79-Egide", "8-50-Concorde", "9-169-Strate"]
     assert page.locator("#cons-queue li.group-head .group-toggle").evaluate_all("h => h.map(x => x.textContent)") == ["6-79-Egide · 2", "8-50-Concorde · 1", "9-169-Strate · 1"]
