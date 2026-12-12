@@ -75,3 +75,20 @@ class QuestSeen:
             os.replace(tmp, self._path)
         except OSError:
             pass
+
+
+def merge_seen(surveys: list[dict]) -> dict:
+    """Réunit les relevés de plusieurs instances (même jeu, même catalogue de quêtes) : par type et par gain d'XP, les objectifs vus
+    sur l'une ou l'autre, la date la plus récente. Aucune instance n'est modifiée : c'est un affichage."""
+    out: dict[str, dict[str, dict]] = {}
+    for survey in surveys:
+        for key, levels in survey.items():
+            for xp, level in levels.items():
+                got = out.setdefault(key, {}).setdefault(xp, {"echos": level.get("echos"), "duration": level.get("duration", ""), "objectives": [], "last_seen": ""})
+                for objective in level.get("objectives", []):
+                    if objective not in got["objectives"]:
+                        got["objectives"].append(objective)
+                got["last_seen"] = max(got["last_seen"], level.get("last_seen", ""))
+                got["echos"] = got["echos"] if got["echos"] is not None else level.get("echos")
+                got["duration"] = got["duration"] or level.get("duration", "")
+    return out

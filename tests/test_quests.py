@@ -366,3 +366,23 @@ def test_an_old_survey_with_a_computed_value_is_cleaned_when_loaded(tmp_path):
 
     (tmp_path / "quest_seen.json").write_text(json.dumps({"gain_building_points": {"400": {"echos": 2, "duration": "4 h", "objectives": ["de 4 %", "8 922"]}}}), encoding="utf8")
     assert QuestSeen(str(tmp_path)).get()["gain_building_points"]["400"]["objectives"] == ["de 4 %"]
+
+
+def test_surveys_of_several_instances_are_merged_for_display():
+    from app.quest_seen import merge_seen
+
+    kael = {"spend_echos": {"700": {"echos": 3, "duration": "8 h", "objectives": ["100"], "last_seen": "2026-12-11"}}}
+    asterion = {"spend_echos": {"700": {"echos": 3, "duration": "8 h", "objectives": ["100", "120"], "last_seen": "2026-12-12"},
+                                "200": {"echos": 1, "duration": "2 h", "objectives": ["20"], "last_seen": "2026-12-12"}},
+                "finish_mining_operations": {"400": {"echos": 2, "duration": "4 h", "objectives": ["4"], "last_seen": "2026-12-12"}}}
+    merged = merge_seen([kael, asterion])
+    assert merged["spend_echos"]["700"]["objectives"] == ["100", "120"] and merged["spend_echos"]["700"]["last_seen"] == "2026-12-12"
+    assert merged["spend_echos"]["200"]["objectives"] == ["20"] and merged["finish_mining_operations"]["400"]["objectives"] == ["4"]
+    assert kael["spend_echos"]["700"]["objectives"] == ["100"]  # les relevés d'origine ne sont pas modifiés
+
+
+def test_api_quests_shows_what_every_instance_has_seen(game_client):
+    bot = game_client.app.state.bot
+    bot.quest_seen.record([{"title": "Dépenser des Échos : 20", "xp": 200, "echos": 1, "duration": "2 h"}])
+    body = game_client.get("/api/quests").json()
+    assert body["seen"]["spend_echos"]["200"]["objectives"] == ["20"]
