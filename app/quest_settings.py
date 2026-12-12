@@ -12,7 +12,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from .quest_catalog import QUEST_TYPES
+from .quest_catalog import NEVER_ACCEPTED, QUEST_TYPES
 
 FILE_NAME = "quests.json"
 KNOWN = {t.key for t in QUEST_TYPES}
@@ -36,8 +36,8 @@ def default_priority() -> list[str]:
 
 
 def defaults() -> dict:
-    handled = [t.key for t in QUEST_TYPES if t.features]
-    return {"accept": handled, "reroll": [t.key for t in QUEST_TYPES if not t.features],
+    handled = [t.key for t in QUEST_TYPES if t.features and t.key not in NEVER_ACCEPTED]
+    return {"accept": handled, "reroll": [t.key for t in QUEST_TYPES if not t.features or t.key in NEVER_ACCEPTED],
             "margin_percent": DEFAULT_MARGIN, "priority": default_priority()}
 
 

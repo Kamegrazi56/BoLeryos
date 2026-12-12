@@ -21,7 +21,7 @@ from . import human
 from .builder import ConstructionPass
 from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
-from .quest_catalog import doable, kind_of, objective_of
+from .quest_catalog import NEVER_ACCEPTED, doable, kind_of, objective_of
 from .excavations import slots as excavation_slots
 from .quest_fiches import FORECAST_TYPES, Capacity, ends_capacity, excavation_capacity, exploration_capacity, judge
 from .quest_plans import REGEN_MINUTES, make_online, parse_hours, target_of, verdict
@@ -115,7 +115,7 @@ def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll
     free = [(i, card, kind_of(card["title"])) for i, card in enumerate(cards) if card["status"].casefold() == "disponible"]
 
     def acceptable(card: dict, kind) -> bool:
-        if not (kind and kind.key in accept and _can(card, "Accepter")):
+        if not (kind and kind.key in accept and kind.key not in NEVER_ACCEPTED and _can(card, "Accepter")):
             return False
         if verdicts is not None and kind.key == ALLIANCE_KEY:
             return verdicts.get(card["title"]) == "accept"
@@ -181,13 +181,14 @@ class QuestPass(ConstructionPass):
                 action = decide(board, enabled, method, settings.accepts(), settings.rerolls(), verdicts, settings.priority())
                 if action is None:
                     break
+                card_before = next((c for c in board["cards"] if c["title"] == action.title), {})  # le jeu change le titre d'une carte de points une fois acceptée
                 board = await self._apply(action, board)
                 counts[action.verb] += 1
                 accepted_kind = kind_of(action.title) if action.verb == "Accepter" else None
                 if accepted_kind and accepted_kind.key == ALLIANCE_KEY:
-                    board = await self._start_alliance_plan(action, board)
+                    board = await self._start_alliance_plan(action, card_before, board)
                 elif accepted_kind and accepted_kind.key in POINTS_KEYS:
-                    self._start_points_plan(action, board)
+                    self._start_points_plan(action, card_before)
         except Interrupted as exc:
             return f"interrompu ({exc})"
         except GameUiError as exc:
@@ -288,9 +289,10 @@ class QuestPass(ConstructionPass):
         found = re.search(r"(\d+(?:[.,]\d+)?)\s*%", title)
         return float(found.group(1).replace(",", ".")) if found else None
 
-    def _start_points_plan(self, action: Action, board: dict) -> None:
-        """Carte de points acceptée : note le pourcentage (la carte le remplacera par la valeur calculée) pour mesurer la base et la vitesse."""
-        kind, card = kind_of(action.title), next((c for c in board["cards"] if c["title"] == action.title), {})
+    def _start_points_plan(self, action: Action, card: dict) -> None:
+        """Carte de points acceptée : note le pourcentage (la carte le remplacera par la valeur calculée) pour mesurer la base et la vitesse.
+        `card` : la carte telle qu'elle était AVANT l'acceptation (après, son titre n'a plus le pourcentage)."""
+        kind = kind_of(action.title)
         pct, window = self._pct_of(action.title), parse_hours(card.get("duration") or "")
         if kind is None or pct is None or window is None:
             return
@@ -301,6 +303,7 @@ class QuestPass(ConstructionPass):
         """Quêtes de points acceptées par le bot : lit la progression (valeur / objectif calculé par le jeu) pour mesurer la base et la vitesse ;
         à la réussite, note la vitesse minimale ; abandonne le suivi d'une quête réussie, réclamée ou expirée."""
         now = time.time()
+        self._adopt_points_cards(board, now)
         for plan in (p for p in self.bot.quest_plans.get() if p["key"] in POINTS_KEYS):
             card = next((c for c in board["cards"] if (kind_of(c["title"]) or None) and kind_of(c["title"]).key == plan["key"]
                          and c["status"].casefold() != "disponible"), None)
@@ -318,6 +321,24 @@ class QuestPass(ConstructionPass):
             elif card is None or status == "expirée" or now > plan["expires_at"] + PLAN_GRACE_SECONDS:
                 self.bot.quest_plans.drop(plan["title"])
                 self.bot.log(f"Quêtes : mesure des points arrêtée pour « {plan['title']} » ({status or 'carte absente'}).", event=True)
+
+    def _adopt_points_cards(self, board: dict, now: float) -> None:
+        """Carte de points active que le bot ne suit pas (acceptée à la main, ou avant un redémarrage) : si le relevé n'a vu, pour ce type et ce gain
+        d'XP, qu'UN seul pourcentage, c'est le sien ; elle est alors suivie comme les autres (durée restante = durée affichée, au plus)."""
+        tracked = {p["key"] for p in self.bot.quest_plans.get()}
+        seen = self.bot.quest_seen.get()
+        for card in board["cards"]:
+            kind = kind_of(card["title"])
+            if not (kind and kind.key in POINTS_KEYS and kind.key not in tracked and card["status"].casefold() == "active" and card.get("progress")):
+                continue
+            percents = [self._pct_of(o) for o in seen.get(kind.key, {}).get(str(card.get("xp")), {}).get("objectives", [])]
+            percents = [p for p in percents if p is not None]
+            window = parse_hours(card.get("duration") or "")
+            if len(set(percents)) != 1 or window is None:
+                continue
+            self.bot.quest_plans.add(kind.key, card["title"], 0, window, pct=percents[0], next_check_at=now + MEASURE_EVERY_SECONDS)
+            self.bot.log(f"Quêtes : points — carte active « {card['title']} » reprise ({percents[0]:g} % d'après le relevé) : le bot mesure sa progression.", event=True)
+            tracked.add(kind.key)
 
     def _assess_points(self, board: dict) -> dict[str, str]:
         """Verdicts des cartes de points en pourcentage cochées « Accepter » : d'après la mesure, ou « apprentissage » avec la plus petite carte."""
@@ -364,9 +385,8 @@ class QuestPass(ConstructionPass):
         return {"result": f"{len(rows)} carte(s) de dons d'alliance étudiée(s)", "state": state, "cards": rows,
                 "margin_percent": self.bot.quest_settings.margin_percent(), "ticked": ALLIANCE_KEY in self.bot.quest_settings.accepts()}
 
-    async def _start_alliance_plan(self, action: Action, board: dict) -> dict:
+    async def _start_alliance_plan(self, action: Action, card: dict, board: dict) -> dict:
         """Quête de dons acceptée : note-la, lève la pause et donne tout de suite les jetons en stock (les suivants arriveront au fil du temps)."""
-        card = next((c for c in board["cards"] if c["title"] == action.title), {})
         target, window = target_of(objective_of(action.title)), parse_hours(card.get("duration") or "")
         self.bot.token_giver.hold_until = self._wait_until = 0.0
         if target is None or window is None:

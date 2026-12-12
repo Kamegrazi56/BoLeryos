@@ -34,7 +34,8 @@
   }
 
   function box(type, field, label) {
-    const input = el("input", { type: "checkbox", checked: chosen[field].has(type.key), ariaLabel: `${label} : ${type.title}` });
+    const locked = field === "accept" && type.never_accepted;  // jamais acceptée par le bot : la case ne servirait à rien
+    const input = el("input", { type: "checkbox", checked: !locked && chosen[field].has(type.key), disabled: locked, ariaLabel: `${label} : ${type.title}` });
     input.addEventListener("change", () => {
       chosen[field][input.checked ? "add" : "delete"](type.key);
       save();
@@ -96,7 +97,8 @@
       el("h3", { textContent: `${name} (${items.length})` }),
       el("ul", { className: "quest-types" }, ...items.map((t) => el("li", {},
         el("div", { className: "quest-line" }, el("strong", { textContent: t.title }), document.createTextNode(" — "), linked(t),
-          el("span", { className: "quest-none", textContent: ` · Objectif : ${t.nature}` })),
+          el("span", { className: "quest-none", textContent: ` · Objectif : ${t.nature}` }),
+          t.never_accepted ? el("span", { className: "quest-none", textContent: " · jamais acceptée par le bot (dépend du hasard)" }) : document.createTextNode("")),
         el("div", { className: "quest-boxes" }, box(t, "accept", "Accepter"), box(t, "reroll", "Actualiser")),
         levelLines(t)))))));
     const handled = types.filter((t) => t.features.length).length;

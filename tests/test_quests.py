@@ -138,8 +138,10 @@ def test_the_catalog_lists_every_quest_type_of_the_game_once():
 
 def test_defaults_reproduce_the_old_behaviour_accept_what_the_bot_fills_reroll_the_rest():
     base = defaults()
-    assert set(base["accept"]) == {t.key for t in QUEST_TYPES if t.features}
-    assert set(base["reroll"]) == {t.key for t in QUEST_TYPES if not t.features}
+    from app.quest_catalog import NEVER_ACCEPTED
+
+    assert set(base["accept"]) == {t.key for t in QUEST_TYPES if t.features} - NEVER_ACCEPTED
+    assert set(base["reroll"]) == {t.key for t in QUEST_TYPES if not t.features} | NEVER_ACCEPTED
     assert not set(base["accept"]) & set(base["reroll"])
 
 
@@ -170,7 +172,9 @@ def test_a_type_can_be_ticked_for_reroll_even_when_the_bot_fills_it():
 def test_api_quests_returns_every_type_and_the_ticked_boxes(game_client):
     body = game_client.get("/api/quests").json()
     assert len(body["types"]) == 36 and body["customized"] is False
-    assert set(body["settings"]["accept"]) == {t.key for t in QUEST_TYPES if t.features}
+    from app.quest_catalog import NEVER_ACCEPTED
+
+    assert set(body["settings"]["accept"]) == {t.key for t in QUEST_TYPES if t.features} - NEVER_ACCEPTED
     fouilles = next(t for t in body["types"] if t["key"] == "finish_excavations")
     assert fouilles["features"] == [{"id": "excavations", "label": "Fouilles"}]
     assert next(t for t in body["types"] if t["key"] == "finish_explorations_pillars")["method"] == "PILLARS"
@@ -882,3 +886,53 @@ def test_defense_and_devices_points_are_never_gated_by_the_measure():
     from app.quest_points import POINTS_KEYS
 
     assert POINTS_KEYS == {"gain_building_points", "gain_technology_points", "gain_population_points", "gain_ship_component_points"}
+
+
+# --- Constats sur Asterion (12/12) : gains en % de valeur jamais acceptés, titre d'une carte de points qui change, carte active reprise -----------
+
+def test_exploration_gains_in_percent_are_never_accepted_even_when_ticked():
+    from app.quest_catalog import NEVER_ACCEPTED
+
+    assert NEVER_ACCEPTED == {"gain_exploration_value_all", "gain_exploration_value_pillars", "gain_exploration_value_fleet"}
+    gain = "Obtenir des gains en exploration des Piliers pour 0,625 % de vos points en valeur de Fer"
+    board = _board([_card(gain)])
+    assert decide(board, {"explorations"}, "PILLARS", {"gain_exploration_value_pillars"}, set(), {}, []) is None  # cochée, mais jamais acceptée
+    action = decide(board, {"explorations"}, "PILLARS", set(), {"gain_exploration_value_pillars"}, {}, [])
+    assert action.verb == "Actualiser"  # et actualisée si la case est cochée
+
+
+def test_the_api_marks_the_types_the_bot_never_accepts(game_client):
+    types = {t["key"]: t for t in game_client.get("/api/quests").json()["types"]}
+    assert types["gain_exploration_value_pillars"]["never_accepted"] is True and types["finish_excavations"]["never_accepted"] is False
+
+
+def test_the_plan_of_a_points_quest_is_created_even_though_the_game_renames_the_card_once_accepted(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "constructions")
+    bot.quest_settings.replace({"accept": ["gain_building_points"], "reroll": []})
+    card = _points_card(BAT2, 200, 2, goal=1000)
+    card["title_after"] = "Augmenter vos points de bâtiments : 1 000"  # le vrai jeu remplace « de 2 % » par la valeur calculée
+    game.set_daily([card], pool=[])
+    result = game_client.portal.call(bot.quest_pass.run_pass)
+    assert result.startswith("quêtes : 1 acceptée(s)"), result
+    plans = bot.quest_plans.get()
+    assert len(plans) == 1 and plans[0]["key"] == "gain_building_points" and plans[0]["pct"] == 2.0
+    game_client.portal.call(bot.quest_pass.run_pass)  # la carte (renommée, active) est retrouvée par son type : mesure de la base
+    assert bot.quest_points.state("gain_building_points")["base"] == 50000.0
+
+
+def test_an_active_points_card_without_follow_up_is_taken_over_from_the_survey(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "constructions")
+    bot.quest_seen.record([{"title": BAT2, "xp": 200, "echos": 1, "duration": "2 h"}])  # le relevé a vu un seul pourcentage pour ce niveau
+    game.set_daily([_points_card("Augmenter vos points de bâtiments : 1 000", 200, 2, status="Active", progress=40, goal=1000)], pool=[])
+    game_client.portal.call(bot.quest_pass.run_pass)
+    plans = bot.quest_plans.get()
+    assert len(plans) == 1 and plans[0]["pct"] == 2.0
+    assert bot.quest_points.state("gain_building_points")["base"] == 50000.0
+    # deux pourcentages différents vus pour ce niveau : on ne devine pas
+    other = type(bot.quest_plans)(None)
+    bot.quest_plans.drop(plans[0]["title"])
+    bot.quest_seen.record([{"title": "Augmenter vos points de bâtiments de 3 %", "xp": 200, "echos": 1, "duration": "2 h"}])
+    game_client.portal.call(bot.quest_pass.run_pass)
+    assert bot.quest_plans.get() == [] and other.get() == []

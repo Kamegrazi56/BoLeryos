@@ -1626,6 +1626,7 @@ def create_mock_game() -> FastAPI:
         act = body["action"]
         if act == "accept" and card["status"] == "Disponible" and d["accepted"] < 5 and busy < 2:
             card["status"], d["accepted"] = "Active", d["accepted"] + 1
+            card["title"] = card.get("title_after", card["title"])  # vrai jeu : une carte de points acceptée affiche la valeur calculée à la place du %
             if card["progress"] >= card["goal"]:
                 card["status"] = "Réussie"
         elif act == "reroll" and card["status"] == "Disponible" and d["rerolls"] < 3 and d["pool"]:
