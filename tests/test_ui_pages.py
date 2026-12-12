@@ -1415,3 +1415,17 @@ def test_the_quests_tab_has_a_saved_safety_margin_and_a_priority_order(ui):
     page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
     assert page.locator("#quests-margin").input_value() == "40" and "Faire don de technologies d’alliance" not in page.locator("#quests-priority li").first.inner_text()
     assert errors == []
+
+
+def test_the_quests_tab_shows_what_the_bot_measured_for_points_quests(ui):
+    page, errors, app = ui
+    bot = app.state.bot
+    bot.quest_points.observe("gain_building_points", 4, 0, 2000, 0.0)
+    bot.quest_points.observe("gain_building_points", 4, 1000, 2000, 3600.0)
+    page.goto(page.base + "/reglages#quests")
+    page.reload()  # la page était déjà ouverte sur /reglages : un simple changement de #ancre ne recharge pas les données
+    page.wait_for_function("document.getElementById('quests-list').children.length>0", timeout=5000)
+    line = page.locator("#quests-list li", has_text="Augmenter vos points de bâtiments").locator(".quest-line").inner_text()
+    assert "Mesure (cette instance) : base 50" in line and "vitesse 1" in line and "(1/3 mesures)" in line
+    assert "Mesure" not in page.locator("#quests-list li", has_text="Terminer des fouilles pour cumuler").locator(".quest-line").inner_text()
+    assert errors == []

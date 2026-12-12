@@ -9,6 +9,7 @@
   let levels = [];
   let seen = {};
   let declared = {};
+  let points = {};
   const chosen = { accept: new Set(), reroll: new Set() };
   let margin = 25;
   let priority = [];
@@ -88,6 +89,17 @@
     }));
   }
 
+  /** Types « points en % » : ce que le bot a mesuré sur cette instance (base de points, vitesse médiane, nombre de mesures). */
+  function measureNote(type) {
+    if (!(type.key in points)) return document.createTextNode("");
+    const m = points[type.key], rates = [...m.rates].sort((a, b) => a - b);
+    const median = rates.length ? rates[Math.floor(rates.length / 2)] : null;
+    const nf = new Intl.NumberFormat("fr-FR");
+    const text = ` · Mesure (cette instance) : base ${m.base === null ? "inconnue" : nf.format(Math.round(m.base)) + " points"}, `
+      + (median === null ? "aucune vitesse mesurée" : `vitesse ${nf.format(Math.round(median))} points/h`) + ` (${rates.length}/3 mesures)`;
+    return el("span", { className: "quest-none", textContent: text });
+  }
+
   function render() {
     $("quests-margin").value = String(margin);
     renderPriority();
@@ -98,7 +110,8 @@
       el("ul", { className: "quest-types" }, ...items.map((t) => el("li", {},
         el("div", { className: "quest-line" }, el("strong", { textContent: t.title }), document.createTextNode(" — "), linked(t),
           el("span", { className: "quest-none", textContent: ` · Objectif : ${t.nature}` }),
-          t.never_accepted ? el("span", { className: "quest-none", textContent: " · jamais acceptée par le bot (dépend du hasard)" }) : document.createTextNode("")),
+          t.never_accepted ? el("span", { className: "quest-none", textContent: " · jamais acceptée par le bot (dépend du hasard)" }) : document.createTextNode(""),
+          measureNote(t)),
         el("div", { className: "quest-boxes" }, box(t, "accept", "Accepter"), box(t, "reroll", "Actualiser")),
         levelLines(t)))))));
     const handled = types.filter((t) => t.features.length).length;
@@ -116,6 +129,7 @@
       levels = body.levels;
       seen = body.seen;
       declared = body.declared;
+      points = body.points || {};
       chosen.accept = new Set(body.settings.accept);
       chosen.reroll = new Set(body.settings.reroll);
       margin = body.settings.margin_percent;

@@ -936,3 +936,12 @@ def test_an_active_points_card_without_follow_up_is_taken_over_from_the_survey(g
     bot.quest_seen.record([{"title": "Augmenter vos points de bâtiments de 3 %", "xp": 200, "echos": 1, "duration": "2 h"}])
     game_client.portal.call(bot.quest_pass.run_pass)
     assert bot.quest_plans.get() == [] and other.get() == []
+
+
+def test_the_api_exposes_the_points_measures_of_the_instance(game_client):
+    bot = game_client.app.state.bot
+    assert game_client.get("/api/quests").json()["points"] == {}
+    bot.quest_points.observe("gain_building_points", 4, 0, 2000, 0.0)
+    bot.quest_points.observe("gain_building_points", 4, 1000, 2000, 3600.0)
+    measure = game_client.get("/api/quests").json()["points"]["gain_building_points"]
+    assert measure["base"] == 50000.0 and measure["rates"] == [1000.0]

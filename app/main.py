@@ -1157,7 +1157,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Relevés de toutes les instances réunis (même catalogue de quêtes), y compris celles qui sont arrêtées (lus sur le disque).
         seen = merge_seen(all_surveys(settings.data_dir, bot.quest_seen.get()))
         return {"types": types, "levels": levels, "seen": seen, "declared": declared_view(seen), "settings": store.get(),
-                "customized": store.customized, "persistent": store.persistent, "plans": bot.quest_plans.get()}
+                "customized": store.customized, "persistent": store.persistent, "plans": bot.quest_plans.get(),
+                "points": bot.quest_points.get()}
 
     @app.post("/api/quests/scan")
     async def api_quests_scan(request: Request):
