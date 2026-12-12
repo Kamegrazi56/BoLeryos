@@ -1488,3 +1488,26 @@ def test_the_quests_tab_shows_what_the_bot_measured_for_points_quests(ui):
     assert "Mesure (cette instance) : base 50" in line and "vitesse 1" in line and "(1/3 mesures)" in line
     assert "Mesure" not in page.locator("#quests-list li", has_text="Terminer des fouilles pour cumuler").locator(".quest-line").inner_text()
     assert errors == []
+
+
+def test_settings_menu_and_panel_scroll_on_their_own_without_moving_the_page(ui):
+    page, errors, app = ui
+    page.set_viewport_size({"width": 1280, "height": 500})
+    page.goto(page.base + "/reglages#features")
+    page.wait_for_selector(".side-nav [role=tab]")
+    read = "() => ({side: document.querySelector('.side').scrollTop, panels: document.querySelector('.panels').scrollTop, page: window.scrollY})"
+    # le menu dépasse l'écran : il défile seul
+    assert page.evaluate("() => { const s = document.querySelector('.side'); return s.scrollHeight > s.clientHeight }")
+    start = page.evaluate(read)
+    page.mouse.move(100, 300)
+    page.mouse.wheel(0, 400)
+    page.wait_for_timeout(300)
+    moved = page.evaluate(read)
+    assert moved["side"] > 0 and moved["panels"] == start["panels"] and moved["page"] == 0, (start, moved)
+    # le panneau de droite défile seul, le menu reste où il est
+    page.mouse.move(800, 300)
+    page.mouse.wheel(0, 400)
+    page.wait_for_timeout(300)
+    after = page.evaluate(read)
+    assert after["panels"] > 0 and after["side"] == moved["side"] and after["page"] == 0
+    assert errors == []
