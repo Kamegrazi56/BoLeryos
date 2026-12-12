@@ -24,6 +24,8 @@ from .quest_catalog import doable, kind_of
 MISSIONS_PATH = "missions"
 PAGE_WAIT_SECONDS = 10.0
 ACTION_WAIT_SECONDS = 6.0
+GAME_WAIT_SECONDS = 300.0  # hors planning : temps laissé au jeu pour se rouvrir (session gardée, parfois reconnexion)
+GAME_POLL_SECONDS = 2.0
 MAX_STEPS = 12  # sécurité : 5 acceptations + 3 actualisations + 2 récupérations, avec de la marge
 MAX_ACCEPTED, MAX_REROLLS, MAX_OCCUPIED = 5, 3, 2
 MARK = "data-bot-quest"
@@ -112,6 +114,7 @@ class QuestPass(ConstructionPass):
     """Récupère, accepte et actualise les quêtes quotidiennes selon les fonctionnalités activées du bot."""
 
     feature_id = "quests"
+    scanning = False  # relevé manuel en cours : garde la page du jeu ouverte même hors planning (voir `Bot.planning_pause`)
 
     def _enabled(self) -> set[str]:
         store = self.bot.scheduler.store
@@ -197,3 +200,35 @@ class QuestPass(ConstructionPass):
             return "aucune quête quotidienne affichée"
         new = self.bot.quest_seen.record(board["cards"])
         return f"{len(board['cards'])} carte(s) lue(s), {new} nouveauté(s) notée(s)"
+
+    async def scan_now(self) -> str:
+        """Relevé demandé par le joueur (bouton) : fonctionne aussi hors planning. Le jeu est rouvert avec la session gardée (jusqu'à
+        5 minutes), le relevé est fait en lecture seule, puis le planning referme la page comme avant. Lève `QuestScanRefused` si
+        le relevé est impossible (déjà en cours, contrôle manuel, jeu indisponible pour une autre raison que le planning)."""
+        bot = self.bot
+        if self.scanning:
+            raise QuestScanRefused("un relevé des quêtes est déjà en cours")
+        if bot._manual:
+            raise QuestScanRefused("contrôle manuel activé : le bot n'agit plus")
+        if bot.supervisor.game_blocker() and not bot.planning_closed():
+            raise QuestScanRefused(bot.supervisor.game_blocker())
+        self.scanning = True  # le planning cesse de fermer la page : la supervision la rouvre
+        try:
+            await self._wait_for_game()
+            async with bot.work:
+                return await self.observe()
+        finally:
+            self.scanning = False
+
+    async def _wait_for_game(self) -> None:
+        deadline = time.monotonic() + GAME_WAIT_SECONDS
+        while self.bot.supervisor.game_blocker():
+            if self.bot._manual:
+                raise QuestScanRefused("contrôle manuel activé : le bot n'agit plus")
+            if time.monotonic() > deadline:
+                raise QuestScanRefused("le jeu ne s'est pas rouvert à temps")
+            await asyncio.sleep(GAME_POLL_SECONDS)
+
+
+class QuestScanRefused(Exception):
+    """Le relevé manuel des quêtes ne peut pas avoir lieu (raison en clair, pour le joueur)."""

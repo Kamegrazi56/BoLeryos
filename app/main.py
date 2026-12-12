@@ -34,6 +34,7 @@ from .researches import RESEARCHES, ResearchError
 from .features import FEATURES, FeaturesError
 from .quest_catalog import LEVELS, QUEST_TYPES
 from .quest_settings import QuestSettingsError
+from .quests import QuestScanRefused
 from .preferences import MAX_MENU_ENTRIES, MAX_UNIVERSE_LENGTH, PreferencesError
 from .quantities import LineError
 from .explorations import METHODS, PILLAR_UNITS, ExplorationError
@@ -1155,13 +1156,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/quests/scan")
     async def api_quests_scan(request: Request):
-        """Relevé des cartes de quêtes affichées par le jeu (lecture seule : aucun bouton d'action n'est cliqué)."""
+        """Relevé des cartes de quêtes affichées par le jeu (lecture seule : aucun bouton d'action n'est cliqué). Possible hors
+        planning : le jeu est rouvert le temps du relevé (jusqu'à 5 minutes d'attente), puis refermé par le planning."""
         _check_origin(request)
-        reason = bot.planning_pause() or bot.supervisor.game_blocker()
-        if reason:
-            raise HTTPException(409, detail=f"Relevé impossible maintenant : {reason}.")
-        async with bot.work:
-            result = await bot.quest_pass.observe()
+        try:
+            result = await bot.quest_pass.scan_now()
+        except QuestScanRefused as exc:
+            raise HTTPException(409, detail=f"Relevé impossible maintenant : {exc}.") from exc
         return JSONResponse({"result": result, **_quests_payload()}, headers=NO_STORE)
 
     @app.get("/api/quests")

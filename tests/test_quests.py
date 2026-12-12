@@ -249,3 +249,59 @@ def test_the_scan_button_reads_the_cards_without_clicking_any_action(game_client
     assert body["result"] == "1 carte(s) lue(s), 1 nouveauté(s) notée(s)"
     assert body["seen"]["spend_echos"]["400"]["objectives"] == ["50"] and body["levels"][2]["xp"] == 700
     assert _dq(game) == []  # lecture seule : ni accepter, ni actualiser, ni récupérer
+
+
+# --- Relevé manuel hors planning ------------------------------------------------------------------------------------------
+
+def _close_by_planning(client):
+    """Bot sur ON sans aucune plage : la supervision ferme la page du jeu (comme à la fin d'une plage)."""
+    bot = client.app.state.bot
+    bot.planning.replace({"enabled": True, "days": {}, "offset_min": 0, "offset_max": 0})
+    bot.scheduler._on = True  # ON sans lancer la boucle : le test pilote lui-même la supervision
+    assert client.portal.call(bot.supervisor.ensure_ready) == "hors planning — aucune plage prévue"
+    assert bot._page.url == "about:blank"
+    return bot
+
+
+async def _scan_while_supervising(bot):
+    """Ce que fait la boucle du bot : la supervision tourne pendant le relevé, puis une dernière fois quand il est fini."""
+    import asyncio
+
+    task = asyncio.create_task(bot.quest_pass.scan_now())
+    while not task.done():
+        await bot.supervisor.ensure_ready()
+        await asyncio.sleep(0.2)
+    result = await task
+    await bot.supervisor.ensure_ready()
+    return result
+
+
+def test_a_manual_scan_outside_the_planning_reopens_the_game_reads_the_cards_then_closes_it(game_client, game):
+    game.set_daily([{"title": "Dépenser des Échos : 50", "status": "Disponible", "progress": 0, "goal": 50, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    bot = _close_by_planning(game_client)
+    try:
+        result = game_client.portal.call(_scan_while_supervising, bot)
+        assert result == "1 carte(s) lue(s), 1 nouveauté(s) notée(s)", result
+        assert bot.quest_seen.get()["spend_echos"]["400"]["objectives"] == ["50"]
+        assert _dq(game) == []  # lecture seule
+        assert bot._page.url == "about:blank"  # le planning reprend la main : le jeu est refermé
+        assert bot.quest_pass.scanning is False
+        assert bot.planning_pause() == "hors planning — aucune plage prévue"
+    finally:
+        bot.scheduler._on = False
+
+
+def test_a_manual_scan_is_refused_under_manual_control_and_while_another_one_runs(game_client):
+    bot = _close_by_planning(game_client)
+    try:
+        bot._manual = True
+        res = game_client.post("/api/quests/scan", headers={"Origin": "http://testserver"})
+        assert res.status_code == 409 and "manuel" in res.json()["detail"]
+        bot._manual = False
+        bot.quest_pass.scanning = True
+        res = game_client.post("/api/quests/scan", headers={"Origin": "http://testserver"})
+        assert res.status_code == 409 and "déjà en cours" in res.json()["detail"]
+    finally:
+        bot._manual = False
+        bot.quest_pass.scanning = False
+        bot.scheduler._on = False
