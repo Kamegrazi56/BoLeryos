@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.quest_catalog import LEVELS, QUEST_TYPES, doable, kind_of, objective_of
+from app.quest_catalog import DECLARED_OBJECTIVES, LEVELS, QUEST_TYPES, declared_view, doable, kind_of, objective_of
 from app.quest_settings import defaults
 from app.quests import decide
 
@@ -305,3 +305,44 @@ def test_a_manual_scan_is_refused_under_manual_control_and_while_another_one_run
         bot._manual = False
         bot.quest_pass.scanning = False
         bot.scheduler._on = False
+
+
+# --- Objectifs indiqués par le joueur -----------------------------------------------------------------------------------------
+
+def test_declared_objectives_are_the_ones_given_by_the_player():
+    assert DECLARED_OBJECTIVES["spend_echos"] == {"Bleu": "50"}
+    assert DECLARED_OBJECTIVES["alliance_technology_donations"] == {"Violet": "9"}
+    assert DECLARED_OBJECTIVES["finish_excavation_hours"] == {"Bleu": "46 h"} and DECLARED_OBJECTIVES["finish_excavations"] == {"Violet": "12"}
+    assert DECLARED_OBJECTIVES["finish_mining_operations"] == {"Bleu": "4"}
+    for key in ("produce_defenses", "produce_population_units", "produce_ships_components", "produce_special_devices"):
+        assert DECLARED_OBJECTIVES[key] == {"Vert": "200", "Bleu": "2 000", "Violet": "5 000"}
+    for key in ("gain_building_points", "gain_technology_points", "gain_population_points", "gain_ship_component_points", "gain_defense_points", "gain_device_points"):
+        assert DECLARED_OBJECTIVES[key] == {"Vert": "2 %", "Bleu": "4 %", "Violet": "6 %"}
+    assert set(DECLARED_OBJECTIVES) <= {t.key for t in QUEST_TYPES}  # que des types existants
+    assert "spend_astrium" not in DECLARED_OBJECTIVES  # « pour les autres je ne sais pas » : rien d'inventé
+
+
+def test_declared_status_is_to_verify_confirmed_or_different_by_comparing_numbers():
+    seen = {"produce_defenses": {"700": {"objectives": ["5\u202f000"]}, "400": {"objectives": ["1 500"]}},
+            "gain_building_points": {"400": {"objectives": ["de 4 %"]}},
+            "spend_echos": {}}
+    view = declared_view(seen)
+    assert view["produce_defenses"]["Violet"] == {"objective": "5 000", "status": "confirmé"}  # espace fine ou normale : même nombre
+    assert view["produce_defenses"]["Bleu"]["status"] == "différent"  # carte bleue vue à 1 500, annoncée 2 000
+    assert view["produce_defenses"]["Vert"]["status"] == "à vérifier"  # aucune carte verte vue
+    assert view["gain_building_points"]["Bleu"]["status"] == "confirmé" and view["gain_building_points"]["Vert"]["status"] == "à vérifier"
+    assert view["spend_echos"]["Bleu"]["status"] == "à vérifier"
+
+
+def test_declared_objectives_never_change_what_the_bot_does():
+    # « Dépenser des Échos » a un objectif indiqué, « Dépenser de l'Astrium » aucun : le bot les traite pareil (type non rempli : actualisé par défaut)
+    with_declared = _decide(_board([_card("Dépenser des Échos : 50")]), set())
+    without = _decide(_board([_card("Dépenser de l’Astrium : 50")]), set())
+    assert (with_declared.verb, without.verb) == ("Actualiser", "Actualiser")
+    assert _decide(_board([_card("Dépenser des Échos : 50")]), set(), accept=[], reroll=[]) is None  # cases décochées : rien, objectif connu ou non
+
+
+def test_api_quests_returns_the_declared_objectives_with_their_status(game_client):
+    body = game_client.get("/api/quests").json()
+    assert body["declared"]["spend_echos"]["Bleu"] == {"objective": "50", "status": "à vérifier"}
+    assert body["declared"]["finish_excavations"]["Violet"]["objective"] == "12"

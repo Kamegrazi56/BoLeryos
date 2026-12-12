@@ -32,7 +32,7 @@ from .transports import TransportError
 from .populations import POPULATIONS, PopulationError
 from .researches import RESEARCHES, ResearchError
 from .features import FEATURES, FeaturesError
-from .quest_catalog import LEVELS, QUEST_TYPES
+from .quest_catalog import LEVELS, QUEST_TYPES, declared_view
 from .quest_settings import QuestSettingsError
 from .quests import QuestScanRefused
 from .preferences import MAX_MENU_ENTRIES, MAX_UNIVERSE_LENGTH, PreferencesError
@@ -1151,7 +1151,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                   "features": [{"id": f, "label": labels.get(f, f)} for f in t.features]} for t in QUEST_TYPES]
         store = bot.quest_settings
         levels = [{"name": n, "xp": xp, "echos": e, "hours": h} for n, xp, e, h in LEVELS]
-        return {"types": types, "levels": levels, "seen": bot.quest_seen.get(), "settings": store.get(),
+        seen = bot.quest_seen.get()
+        return {"types": types, "levels": levels, "seen": seen, "declared": declared_view(seen), "settings": store.get(),
                 "customized": store.customized, "persistent": store.persistent}
 
     @app.post("/api/quests/scan")

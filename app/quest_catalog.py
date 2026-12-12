@@ -9,6 +9,7 @@ début de son titre. Seuls les types dont le lien avec une fonctionnalité du bo
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -64,6 +65,51 @@ QUEST_TYPES: tuple[QuestType, ...] = (
 # Gains de base par couleur (wiki public du jeu, question « Quelles sont les récompenses des quêtes journalières ? », 11/12/2026) :
 # (couleur, XP de faction, Échos, durée en heures après l'acceptation). Le même barème pour tous les types.
 LEVELS: tuple[tuple[str, int, int, int], ...] = (("Vert", 200, 1, 2), ("Bleu", 400, 2, 4), ("Violet", 700, 3, 8))
+
+
+_POINTS = {"Vert": "2 %", "Bleu": "4 %", "Violet": "6 %"}  # « Augmenter vos points » : le même pourcentage pour toutes les catégories
+_PRODUCE = {"Vert": "200", "Bleu": "2 000", "Violet": "5 000"}  # production de défenses, de population, de vaisseaux/composants, d'appareils
+
+# Objectifs indiqués par le joueur le 12/12/2026, « à vérifier lorsque les missions apparaîtront » : couleur → objectif tel qu'écrit
+# sur une carte. Ils ne viennent pas du jeu et ne sont jamais utilisés pour décider : ils servent d'aide à la lecture, avec un statut
+# (`declared_view`) qui dit si un relevé réel les confirme. Les autres types ne sont pas renseignés (le joueur ne les connaît pas).
+DECLARED_OBJECTIVES: dict[str, dict[str, str]] = {
+    "alliance_technology_donations": {"Violet": "9"},
+    "spend_echos": {"Bleu": "50"},
+    "produce_defenses": _PRODUCE,
+    "produce_population_units": _PRODUCE,
+    "produce_ships_components": _PRODUCE,
+    "produce_special_devices": _PRODUCE,
+    "gain_building_points": _POINTS,
+    "gain_technology_points": _POINTS,
+    "gain_population_points": _POINTS,
+    "gain_ship_component_points": _POINTS,
+    "gain_defense_points": _POINTS,
+    "gain_device_points": _POINTS,
+    "finish_mining_operations": {"Bleu": "4"},
+    "finish_excavation_hours": {"Bleu": "46 h"},
+    "finish_excavations": {"Violet": "12"},
+}
+
+
+def _number(text: str) -> str:
+    """Le premier nombre d'un objectif (« 5 000 » → 5000, « de 0,25 % » → 0.25) : ce qui permet de comparer deux écritures."""
+    found = re.search(r"\d+(?:[.,]\d+)?", re.sub(r"\s", "", text))
+    return found.group(0).replace(",", ".") if found else ""
+
+
+def declared_view(seen: dict) -> dict[str, dict[str, dict[str, str]]]:
+    """Pour chaque objectif indiqué par le joueur : `{type: {couleur: {"objective", "status"}}}`. Statut : « confirmé » (une carte vue a le
+    même nombre), « différent » (des cartes de ce niveau ont été vues, aucune n'a ce nombre) ou « à vérifier » (aucune carte vue)."""
+    xp_of = {name: xp for name, xp, _, _ in LEVELS}
+    out: dict[str, dict[str, dict[str, str]]] = {}
+    for key, by_color in DECLARED_OBJECTIVES.items():
+        for color, objective in by_color.items():
+            vus = seen.get(key, {}).get(str(xp_of[color]), {}).get("objectives", [])
+            wanted = _number(objective)
+            status = "à vérifier" if not vus else "confirmé" if any(_number(v) == wanted for v in vus) else "différent"
+            out.setdefault(key, {})[color] = {"objective": objective, "status": status}
+    return out
 
 
 def _norm(text: str) -> str:

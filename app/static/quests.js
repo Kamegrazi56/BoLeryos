@@ -8,6 +8,7 @@
   let types = [];
   let levels = [];
   let seen = {};
+  let declared = {};
   const chosen = { accept: new Set(), reroll: new Set() };
 
   const say = (text, kind) => { $("quests-msg").textContent = text; $("quests-msg").className = "msg " + (kind || ""); };
@@ -47,8 +48,10 @@
     const lines = levels.map((lv) => {
       const got = known[String(lv.xp)];
       const base = `${lv.name} · ${lv.xp} XP · ${plural(lv.echos, "Écho")} · ${lv.hours} h`;
+      const mine = (declared[type.key] || {})[lv.name];
+      const note = mine ? ` · indiqué par vous : ${mine.objective} (${mine.status})` : "";
       return el("div", { className: got ? "quest-level" : "quest-level quest-none" },
-        document.createTextNode(base + " — " + (got ? "objectifs vus : " + (got.objectives.join(" ; ") || "—") : "pas encore vu")));
+        document.createTextNode(base + " — " + (got ? "objectifs vus : " + (got.objectives.join(" ; ") || "—") : "pas encore vu") + note));
     });
     const extra = Object.keys(known).filter((xp) => !levels.some((lv) => String(lv.xp) === xp));
     extra.forEach((xp) => lines.push(el("div", { className: "quest-level" },
@@ -79,6 +82,7 @@
       types = body.types;
       levels = body.levels;
       seen = body.seen;
+      declared = body.declared;
       chosen.accept = new Set(body.settings.accept);
       chosen.reroll = new Set(body.settings.reroll);
       render();
@@ -92,6 +96,7 @@
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { say(errorText(body), "error"); return; }
       seen = body.seen;
+      declared = body.declared;
       render();
       say("Relevé : " + body.result + ".", "ok");
     } catch { say("Relevé impossible : le bot ne répond pas.", "error"); }
