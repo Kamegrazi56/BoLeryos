@@ -386,3 +386,18 @@ def test_api_quests_shows_what_every_instance_has_seen(game_client):
     bot.quest_seen.record([{"title": "Dépenser des Échos : 20", "xp": 200, "echos": 1, "duration": "2 h"}])
     body = game_client.get("/api/quests").json()
     assert body["seen"]["spend_echos"]["200"]["objectives"] == ["20"]
+
+
+def test_surveys_of_stopped_instances_are_read_from_their_folder(tmp_path):
+    import json
+
+    from app.quest_seen import all_surveys, merge_seen
+
+    for name, objective in (("kael", "100"), ("asterion", "50")):
+        folder = tmp_path / "instances" / name
+        folder.mkdir(parents=True)
+        (folder / "quest_seen.json").write_text(json.dumps({"spend_echos": {"400": {"echos": 2, "duration": "4 h", "objectives": [objective], "last_seen": "2026-12-12"}}}), encoding="utf8")
+    (tmp_path / "instances" / "sans-releve").mkdir()  # une instance qui n'a encore rien relevé : ignorée
+    merged = merge_seen(all_surveys(str(tmp_path), {}))
+    assert sorted(merged["spend_echos"]["400"]["objectives"]) == ["100", "50"]
+    assert all_surveys(None, {"x": {}}) == [{"x": {}}]  # sans dossier de données : seulement l'instance en cours

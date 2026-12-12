@@ -92,3 +92,15 @@ def merge_seen(surveys: list[dict]) -> dict:
                 got["echos"] = got["echos"] if got["echos"] is not None else level.get("echos")
                 got["duration"] = got["duration"] or level.get("duration", "")
     return out
+
+
+def all_surveys(data_dir: str | None, live: dict) -> list[dict]:
+    """Les relevés de toutes les instances : celui de l'instance en cours (`live`), puis ceux de chaque dossier d'instance sur le disque.
+    Une instance arrêtée n'a pas de bot en mémoire, mais son fichier existe : c'est lui qu'on lit."""
+    surveys = [live]
+    root = Path(data_dir) if data_dir and os.path.isdir(data_dir) else None
+    if root is None:
+        return surveys
+    folders = [root, *sorted(p for p in (root / "instances").glob("*") if p.is_dir())]
+    surveys.extend(QuestSeen(str(folder)).get() for folder in folders if (folder / FILE_NAME).exists())
+    return surveys
