@@ -1096,6 +1096,15 @@ def test_errants_probe_section_saves_the_settings_lists_the_retained_errants_and
     assert rows.nth(0).locator("td.over").all_text_contents() == [cells[3]]  # seul le Fer dépasse son minimum
     assert "Errants retenus (1)" in page.text_content("#probe-retained-title") and "Séances effectuées (1)" in page.text_content("#probe-sessions-title")
     assert page.locator("#probe-sessions tr").nth(0).locator("td").all_text_contents()[:6] == ["06/12/2026", "09:50:01", "Colonie 1", "Sonde", "2", "1"]
+    # Filtre par faction (GRAZI-258) : affichage seulement, les réglages du bot ne bougent pas
+    filtre = page.locator("#probe-filter input[data-faction]")
+    assert filtre.count() == 3 and page.locator("#probe-filter input:checked").count() == 3
+    page.locator("#probe-filter input[data-faction='noctes']").uncheck()
+    page.wait_for_function("document.querySelectorAll('#probe-body tr').length === 0")
+    assert "0 affichés sur 1" in page.text_content("#probe-retained-title") and "Aucune ne correspond" in page.text_content("#probe-retained-note")
+    page.locator("#probe-filter input[data-faction='noctes']").check()
+    page.wait_for_function("document.querySelectorAll('#probe-body tr').length === 1")
+    assert "Errants retenus (1)" in page.text_content("#probe-retained-title") and bot.probes.settings()["factions"] == ["noctes", "veyrs", "haldens"]
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     rows.nth(0).locator("button.copy-coords").click()
     # « Attaqué » (GRAZI-175) : la ligne est barrée, le bouton devient « Rétablir », et la marque est gardée par le bot
@@ -1114,7 +1123,7 @@ def test_errants_probe_section_saves_the_settings_lists_the_retained_errants_and
     page.click("#probe-save")
     page.wait_for_function("document.getElementById('probe-msg').textContent === 'Enregistré.'")
     assert bot.probes.settings() == {"planet": "Colonie 1", "count": 20, "method": "sonde", "delay_hours": 24,
-                                     "minimums": {"Fer": 1_000_000, "Cristal": 500, "Éther": 0}, "factions": ["noctes", "veyrs", "haldens"]}
+                                     "minimums": {"Fer": 1_000_000, "Cristal": 500, "Éther": 0}, "factions": ["noctes", "veyrs", "haldens"], "nearest_first": False}
     # Factions (GRAZI-183) : une case par faction, toutes cochées au départ ; décocher les Veyrs est enregistré, tout décocher est refusé
     boxes = page.locator("#probe-factions input[data-faction]")
     assert boxes.count() == 3 and page.locator("#probe-factions input:checked").count() == 3

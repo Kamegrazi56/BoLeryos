@@ -645,6 +645,7 @@
         <p><strong>Pas deux fois les mêmes</strong> : le bot retient la date de sondage de chaque planète. Pendant le délai choisi (24 h par défaut), une nouvelle séance saute les planètes déjà sondées : après 50, une autre séance de 50 prend les 50 suivantes. Pour refaire aussi les premières (par exemple 100 dans la journée), cochez « Reprendre aussi les cibles déjà sondées » : les nouveaux rapports remplacent les anciens. Les planètes que le jeu refuse (hors du ratio ×2, piliers fermés) ne sont pas retentées pendant le délai avec le même moyen.</p>
         <p><strong>Remise à zéro</strong> : à chaque lancement du <strong>scan des Errants</strong>, la liste des Errants retenus et la mémoire des planètes déjà sondées sont <strong>effacées</strong> (le classement est refait, le sondage repart du haut). Le bouton « Vider la liste et la mémoire » fait la même chose à la demande, quand aucun sondage ne tourne. Les réglages et l'historique des séances sont gardés ; rien n'est supprimé dans le jeu.</p>
         <p><strong>Factions</strong> : une case par faction (Noctes, Veyrs, Haldens). Une faction décochée n'est pas sondée : aucun Drone ni aucune Sonde ne part sur ses Errants, et ils ne comptent pas dans le nombre de planètes demandé. Au moins une faction doit rester cochée.</p>
+        <p><strong>Filtre du tableau</strong> : au-dessus de « Errants retenus », une case par faction (avec le nombre d'Errants retenus) permet de <strong>masquer ou d'afficher</strong> des lignes. C'est un simple affichage, remis à zéro quand vous rechargez la page : il ne change ni les « Factions à sonder », ni les données du bot.</p>
         <p><strong>Les plus proches d'abord</strong> : au lieu du classement par points, le bot sonde les planètes d'Errants de la <strong>plus proche à la plus lointaine</strong> de la planète de départ (distance affichée dans « Par planète »). Utile pour économiser les RT.</p>
       </details>
       <div class="row">
@@ -675,6 +676,7 @@
       </details>
       <h4 id="probe-retained-title">Errants retenus</h4>
       <p id="probe-retained-note" class="hint"></p>
+      <fieldset id="probe-filter" class="row spy-factions"><legend>Afficher les factions</legend></fieldset>
       <div class="inv-wrap"><table class="inv errants" id="probe-table" aria-label="Errants retenus par le sondage">
         <thead><tr><th>Errant</th><th>Faction</th><th>Position</th><th>Fer</th><th>Cristal</th><th>Éther</th><th>Rapport du</th><th>Moyen</th><th>Attaqué</th></tr></thead>
         <tbody id="probe-body"></tbody>

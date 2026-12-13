@@ -8,6 +8,7 @@
   let data = null; // dernière réponse du bot
   let dirty = false; // saisie pas encore enregistrée : la relecture périodique ne l'écrase pas
   let shown = ""; // signature du dernier tableau dessiné
+  let hidden = new Set(); // factions masquées dans le tableau des retenus (simple affichage : rien n'est enregistré ni changé pour le bot)
 
   const say = (text, kind) => { $("probe-msg").textContent = text; $("probe-msg").className = "msg " + (kind || ""); };
   const errorText = (body) => (Array.isArray(body.detail) ? body.detail.join(" · ") : body.detail || "Refusé.");
@@ -65,17 +66,35 @@
       ...amounts, el("td", { textContent: r.report_at || stamp(r.at) }), el("td", { textContent: methodLabel(r.method) }), el("td", {}, attackedButton(r)));
   }
 
+  // Une faction inconnue du jeu reste visible tant que « inconnue » n'est pas décochée : on la range sous la clé « inconnue ».
+  const factionKey = (r) => (data.factions[r.faction] ? r.faction : "inconnue");
+  const visibleRetained = () => data.retained.filter((r) => !hidden.has(factionKey(r)));
+
+  // Cases d'affichage du tableau : elles ne changent pas les « Factions à sonder » ci-dessus, qui pilotent les envois du bot.
+  function renderFilter() {
+    const counts = {};
+    data.retained.forEach((r) => { counts[factionKey(r)] = (counts[factionKey(r)] || 0) + 1; });
+    const entries = Object.entries(data.factions);
+    if (counts.inconnue) entries.push(["inconnue", "inconnue"]);
+    $("probe-filter").replaceChildren(el("legend", { textContent: "Afficher les factions" }), ...entries.map(([id, label]) => {
+      const box = el("input", { type: "checkbox", checked: !hidden.has(id), ariaLabel: `Afficher les Errants ${label}` });
+      box.dataset.faction = id;
+      return el("label", { className: "switch" }, box, ` ${label} (${counts[id] || 0})`);
+    }));
+  }
+
   function renderTables() {
-    const signature = JSON.stringify([data.retained.map((r) => [r.address, r.at, r.over, !!r.attacked]), data.sessions.length, data.settings.minimums, data.status.running, data.status.message]);
+    const rows = visibleRetained();
+    const signature = JSON.stringify([data.retained.map((r) => [r.address, r.at, r.over, !!r.attacked, r.faction]), [...hidden].sort(), data.sessions.length, data.settings.minimums, data.status.running, data.status.message]);
     $("probe-sessions-title").textContent = `Séances effectuées (${data.sessions.length})`;
-    $("probe-retained-title").textContent = `Errants retenus (${data.counts.retained})`;
-    $("probe-retained-note").textContent = data.counts.retained
-      ? `${data.counts.probed} planète(s) sondée(s) au total ; seules celles où une ressource atteint son minimum sont listées (les plus récentes d'abord).`
-      : "Aucun Errant retenu pour l'instant.";
+    $("probe-retained-title").textContent = rows.length === data.counts.retained ? `Errants retenus (${data.counts.retained})` : `Errants retenus (${rows.length} affichés sur ${data.counts.retained})`;
+    $("probe-retained-note").textContent = !data.counts.retained ? "Aucun Errant retenu pour l'instant."
+      : `${data.counts.probed} planète(s) sondée(s) au total ; seules celles où une ressource atteint son minimum sont listées (les plus récentes d'abord).${rows.length ? "" : " Aucune ne correspond aux factions affichées."}`;
     if (signature === shown) return;
     shown = signature;
+    renderFilter();
     $("probe-sessions").replaceChildren(...data.sessions.map(sessionRow));
-    $("probe-body").replaceChildren(...data.retained.map(retainedRow));
+    $("probe-body").replaceChildren(...rows.map(retainedRow));
   }
 
   function renderForm() {
@@ -131,6 +150,12 @@
   $("probe-minimums").addEventListener("input", () => { dirty = true; });
   $("probe-factions").addEventListener("change", () => { dirty = true; });
   $("probe-nearest").addEventListener("change", () => { dirty = true; });
+  $("probe-filter").addEventListener("change", (event) => {
+    const id = event.target.dataset.faction;
+    if (!id || !data) return;
+    if (event.target.checked) hidden.delete(id); else hidden.add(id);
+    renderTables();
+  });
   $("probe-reuse").addEventListener("change", () => { if (data) $("probe-preview").textContent = previewLine(); });
 
   async function save() {
