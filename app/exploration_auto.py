@@ -27,7 +27,8 @@ READ_WAIT_SECONDS = 2.0  # attente de la mise à jour du panneau après une sais
 READ_STEP_SECONDS = 0.25
 
 # Lit le plafond, les trois lignes du panneau « Gain potentiel » et, par unité, le stock (« Disponibles : N »).
-# Un nombre qui n'est pas fait que de chiffres (« 3,5 M ») est refusé (null) plutôt que mal lu.
+# Un nombre du panneau qui n'est pas fait que de chiffres (« 3,5 M ») est refusé (null) plutôt que mal lu ; seul le plafond,
+# que le jeu abrège au-delà du million, est lu avec sa marge d'arrondi (`capMargin`).
 PANEL_JS = """() => {
   const text = (el) => (el.textContent || '').replace(/\\s+/g, ' ').trim();
   const shown = (el) => el.getClientRects().length > 0;
@@ -37,8 +38,18 @@ PANEL_JS = """() => {
     const i = leaves.findIndex((e) => text(e) === label);
     return i >= 0 && leaves[i + 1] ? text(leaves[i + 1]) : null;
   };
+  // Le jeu abrège le plafond dès le million (« 1,110 M équiv. Fer », relevé Kael du 13/12) : on garde la valeur affichée et la
+  // marge d'arrondi (demi-unité du dernier chiffre) pour que le calcul vise le haut et que le contrôle accepte le bas.
   const capText = after('Plafond de gains par exploration');
-  const cap = capText && /^([\\d\\s\\u00a0\\u202f]+)\\s*équiv/.test(capText) ? whole(/^([\\d\\s\\u00a0\\u202f]+)\\s*équiv/.exec(capText)[1].trim()) : null;
+  let cap = null, capMargin = 0;
+  const full = capText && /^([\\d\\s\\u00a0\\u202f]+)\\s*équiv/.exec(capText);
+  const short = capText && /^(\\d+)(?:[,.](\\d+))?\\s*M\\s*équiv/.exec(capText);
+  if (full) cap = whole(full[1].trim());
+  else if (short) {
+    const dec = short[2] || '';
+    cap = Math.round(Number(short[1] + '.' + (dec || '0')) * 1e6);
+    capMargin = Math.round(0.5 * Math.pow(10, 6 - dec.length));
+  }
   const rows = {};
   for (const input of document.querySelectorAll('main input[aria-label^="Quantité "]')) {
     if (!shown(input)) continue;
@@ -48,7 +59,7 @@ PANEL_JS = """() => {
     rows[input.getAttribute('aria-label').slice('Quantité '.length)] = m ? whole(m[1].trim()) : null;
   }
   const num = (label) => { const t = after(label); return t === null ? null : whole(t); };
-  return { cap, weight: num("Poids de l'exploration"), gain: num('Gain ressources potentiel'), cargo: num('Fret disponible'), rows };
+  return { cap, capMargin, weight: num("Poids de l'exploration"), gain: num('Gain ressources potentiel'), cargo: num('Fret disponible'), rows };
 }"""
 
 
@@ -184,7 +195,7 @@ async def _fill(ep, names: list[str], copies: int, base: dict, memory) -> tuple[
             units.append(Unit(name, base["rows"][name] // copies, known["weight"], known["cargo"]))
     if not units:
         return "aucune unité autorisée n'est disponible sur cette planète", {}, base
-    plan, why = plan_quantities(base["cap"], memory.ratio, units)
+    plan, why = plan_quantities(base["cap"] + base["capMargin"], memory.ratio, units)
     if why:
         return why, {}, base
     for name, quantity in plan.items():
@@ -193,7 +204,8 @@ async def _fill(ep, names: list[str], copies: int, base: dict, memory) -> tuple[
     expected = sum(q * next(u.weight for u in units if u.name == n) for n, q in plan.items())
     if final["weight"] != expected:
         return f"poids lu sur la page ({final['weight']}) différent du calcul ({expected})", plan, final
-    if final["gain"] < final["cap"] or final["cargo"] < final["cap"]:
+    # Plafond abrégé par le jeu : le vrai plafond est dans [cap − marge, cap + marge] ; le gain affiché est exact.
+    if final["gain"] < final["cap"] - final["capMargin"] or final["cargo"] < final["cap"] + final["capMargin"]:
         return (f"contrôle après saisie : gain potentiel {_n(final['gain'])} et fret {_n(final['cargo'])} pour un plafond de "
                 f"{_n(final['cap'])}, rien n'est lancé"), plan, final
     return "", plan, final

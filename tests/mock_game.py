@@ -379,7 +379,9 @@ function gainPanel(units, f, ex) {
   let weight = 0, cargo = 0;
   Object.entries(f.units).forEach(([n, q]) => { const w = (ex.weights || {})[n] || [0, 0]; weight += w[0] * (+q || 0); cargo += w[1] * (+q || 0); });
   const row = (label, value) => `<div><span>${label}</span><span>${int(value)}</span></div>`;
-  return `<div class="operations-economic-cap"><span>Plafond de gains par exploration</span><strong>${int(ex.cap)} équiv. Fer</strong></div>`
+  // Vrai jeu (Kael, 13/12) : dès le million, le plafond est abrégé « 1,110 M équiv. Fer » (trois décimales, virgule) ; le panneau reste entier.
+  const capShown = ex.cap >= 1e6 ? (ex.cap / 1e6).toFixed(3).replace('.', ',') + ' M' : int(ex.cap);
+  return `<div class="operations-economic-cap"><span>Plafond de gains par exploration</span><strong>${capShown} équiv. Fer</strong></div>`
     + `<div><h3>Gain potentiel</h3>${row("Poids de l'exploration", weight)}${row('Gain ressources potentiel', Math.min(2 * weight, ex.cap))}${row('Fret disponible', cargo)}</div>`;
 }
 function expForm(p) {

@@ -132,6 +132,21 @@ def test_a_lower_cap_gives_a_smaller_send(game_client, game):
     assert action["units"].get("Grand Transporteur", 0) * 123000 >= 200_000 and sum(action["units"].values()) < 60_000
 
 
+@pytest.mark.parametrize("true_cap", [1_110_237, 1_109_800])
+def test_a_cap_abbreviated_by_the_game_above_a_million_is_read_and_reached(game_client, game, true_cap):
+    # GRAZI-265 : le jeu affiche « 1,110 M équiv. Fer » ; le bot ne lisait plus le plafond et n'envoyait plus rien.
+    _scan(game_client)
+    game.set_exp(cap=true_cap)
+    _set(game_client)
+    assert "1 lancement(s)" in _run(game_client)
+    (action,) = _launched(game)
+    weights = {"Soldat": (7, 0), "Grand Transporteur": (13000, 123000)}
+    weight = sum(q * weights[n][0] for n, q in action["units"].items())
+    cargo = sum(q * weights[n][1] for n, q in action["units"].items())
+    assert weight * 2 >= true_cap and cargo >= true_cap
+    assert not any("illisible" in e["msg"] for e in client_events(game_client))
+
+
 def client_events(client):
     return client.app.state.bot.events(50)
 
