@@ -68,6 +68,17 @@ def test_the_read_now_button_reads_the_overview_page_and_draws_the_curve(ui, gam
     assert errors == []
 
 
+def test_the_rank_alone_is_shown_without_a_player_count(ui, game):  # noqa: F811
+    page, errors, app = ui
+    game.set_account(points=838_132, rank=16, players=None)
+    _home(page)
+    page.click("#points-read")
+    page.wait_for_selector("#points-chart circle", timeout=15000)
+    summary = page.text_content("#points-summary").replace("\u202f", " ").replace("\u00a0", " ")
+    assert "838 132" in summary and "Classement : 16" in summary and "/" not in summary
+    assert errors == []
+
+
 def test_a_failed_reading_keeps_the_curve_and_shows_the_reason(ui, game, monkeypatch):  # noqa: F811
     from app import account_points
 

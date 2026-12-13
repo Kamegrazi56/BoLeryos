@@ -49,7 +49,7 @@
     days.forEach((d, i) => {
       const dot = svg("circle", { cx: px(xs[i]).toFixed(1), cy: py(d.points).toFixed(1), r: i === days.length - 1 ? 5 : 3.5, class: "points-dot" });
       const tip = svg("title");
-      tip.textContent = `${long(d.date)} : ${nombre(d.points)} points` + (d.rank ? ` · classement ${nombre(d.rank)} / ${nombre(d.players)}` : "");
+      tip.textContent = `${long(d.date)} : ${nombre(d.points)} points` + (d.rank ? ` · classement ${nombre(d.rank)}` + (d.players ? ` / ${nombre(d.players)}` : "") : "");
       dot.append(tip);
       root.append(dot);
     });
@@ -64,7 +64,7 @@
       const gap = last.points - before.points;
       parts.push(el("span", { className: gap > 0 ? "points-up" : gap < 0 ? "points-down" : "", textContent: `${signe(gap)} depuis le ${court(before.date)}` }));
     }
-    if (last.rank && last.players) parts.push(el("span", { textContent: `Classement : ${nombre(last.rank)} / ${nombre(last.players)}` }));
+    if (last.rank) parts.push(el("span", { textContent: `Classement : ${nombre(last.rank)}` + (last.players ? ` / ${nombre(last.players)}` : "") }));
     parts.push(el("span", { textContent: `Relevé du ${court(last.date)}` }));
     return parts;
   }

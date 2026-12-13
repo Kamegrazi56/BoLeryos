@@ -25,11 +25,14 @@ def test_numbers_are_read_whatever_the_space_between_thousands():
 def test_the_rank_is_read_as_rank_and_player_count():
     assert parse_rank("31 / 886") == (31, 886)
     assert parse_rank(f"1{NNBSP}024 / 12{NNBSP}345") == (1024, 12345)
-    assert parse_rank("31") is None and parse_rank("— / —") is None and parse_rank(None) is None
+    assert parse_rank("16") == (16, None)  # Kael (13/12) : la carte « Classement » n'affiche que le rang
+    assert parse_rank(f"1{NNBSP}024") == (1024, None)
+    assert parse_rank("— / —") is None and parse_rank("0") is None and parse_rank("31 / ") is None and parse_rank(None) is None
 
 
 def test_an_overview_without_points_is_an_error_but_a_missing_rank_is_not():
     assert parse_overview({"points": "1 200", "rank": "31 / 886"}) == {"points": 1200, "rank": 31, "players": 886}
+    assert parse_overview({"points": "838 132", "rank": "16"}) == {"points": 838132, "rank": 16, "players": None}
     assert parse_overview({"points": "1 200", "rank": None}) == {"points": 1200, "rank": None, "players": None}
     for raw in (None, {}, {"points": None, "rank": "31 / 886"}, {"points": "—", "rank": "31 / 886"}):
         with pytest.raises(GameUiError):
@@ -102,6 +105,13 @@ def test_the_bot_reads_points_and_rank_from_the_overview_page(game_client, game)
     assert game_client.get("/api/points").json()["last"]["points"] == 1234567
     assert [a for a in game.actions() if a["kind"] != "view"] == []  # lecture seule : aucune action sur le jeu
     assert any("Points du compte relevés (manuel)" in e["msg"] for e in _bot(game_client).events(10))
+
+
+def test_the_rank_alone_is_read_as_kael_shows_it(game_client, game):
+    game.set_account(points=838_132, rank=16, players=None)
+    last = _refresh(game_client)["last"]
+    assert (last["points"], last["rank"], last["players"]) == (838132, 16, None)
+    assert any("classement 16." in e["msg"] for e in _bot(game_client).events(10))
 
 
 def test_a_second_reading_the_same_day_replaces_the_first(game_client, game):

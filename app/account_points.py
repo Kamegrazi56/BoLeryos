@@ -42,7 +42,7 @@ READ_OVERVIEW_JS = r"""
 }
 """
 
-_RANK_RE = re.compile(r"^(\d[\d\s.,]*)\s*/\s*(\d[\d\s.,]*)$")
+_RANK_RE = re.compile(r"^(\d[\d\s.,]*?)(?:\s*/\s*(\d[\d\s.,]*))?$")  # « 31 / 886 » (Asterion) ou « 16 » seul (Kael)
 
 
 def parse_number(text: str | None) -> int | None:
@@ -51,13 +51,15 @@ def parse_number(text: str | None) -> int | None:
     return int(digits) if digits.isdigit() else None
 
 
-def parse_rank(text: str | None) -> tuple[int, int] | None:
-    """« 31 / 886 » → (31, 886) ; None si le texte n'a pas cette forme."""
+def parse_rank(text: str | None) -> tuple[int, int | None] | None:
+    """« 31 / 886 » → (31, 886) ; « 16 » → (16, None) (Kael n'affiche que le rang) ; None si le texte n'a aucune de ces formes."""
     found = _RANK_RE.match(" ".join((text or "").split()))
     if not found:
         return None
     rank, players = parse_number(found.group(1)), parse_number(found.group(2))
-    return (rank, players) if rank and players else None
+    if not rank or (found.group(2) is not None and not players):
+        return None
+    return rank, players
 
 
 def parse_overview(raw: dict | None) -> dict:
@@ -193,7 +195,7 @@ class PointsReader:
             self.bot.log(f"Points du compte : relevé impossible ({reason}).", "warn", event=True)
             return None
         entry = self.store.record(reading)
-        rank = f", classement {entry['rank']} / {entry['players']}" if entry["rank"] and entry["players"] else ""
+        rank = (f", classement {entry['rank']}" + (f" / {entry['players']}" if entry["players"] else "")) if entry["rank"] else ""
         self.bot.log(f"Points du compte relevés ({source}) : {entry['points']:,}".replace(",", " ") + rank + ".", event=True)
         return entry
 

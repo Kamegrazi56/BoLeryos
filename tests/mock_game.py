@@ -613,14 +613,14 @@ const EMPIRE_GROUPS = [
                                 'Matrice de Coalescence', 'Terraformeur']],
 ];
 // Vue d'ensemble (relevée sur le vrai jeu, Asterion, 13/12) : panneau de gauche avec deux cartes « libellé puis valeur »
-// (Points, Classement « rang / joueurs »). `account.hidden` : panneau absent (le jeu a changé) ; `account.late_ms` : il arrive en retard.
+// (Points, Classement « rang / joueurs » sur Asterion, « rang » seul sur Kael). `account.hidden` : panneau absent (le jeu a changé) ; `account.late_ms` : il arrive en retard.
 function overviewMain() {
   const a = state.account || {};
   if (a.hidden) return '<h2>Vue d’ensemble</h2>';
   const big = (n) => String(n).replace(/\\B(?=(\\d{3})+(?!\\d))/g, String.fromCharCode(8239));
   const card = (label, value) => `<div><div class="lbl">${label}</div><div class="val">${value}</div></div>`;
   return '<h2>Vue d’ensemble</h2><aside class="overview-panel"><section><h2>Joueur</h2></section><div class="grid">'
-    + card('Points', big(a.points)) + card('Classement', `${a.rank} / ${a.players}`) + '</div></aside>';
+    + card('Points', big(a.points)) + card('Classement', a.players ? `${a.rank} / ${a.players}` : `${a.rank}`)  // Kael n'affiche que le rang + '</div></aside>';
 }
 function empireMain() {
   const tabs = [['dash', 'Tableau de bord'], ['inv', 'Inventaire']].map(([k, n]) =>
