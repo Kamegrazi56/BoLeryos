@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from app.excavation_sync import DEFER, GO, JOIN_SECONDS, WAIT, decide, measure_cut, new_cycle, next_wake, serving_order
+from app.excavation_sync import DEFER, GO, WAIT, decide, join_window, measure_cut, new_cycle, next_wake, serving_order
 from app.excavations import ExcavationError, validate
 
 from .test_excavator import BASE, CONCORDE, EGIDE, TEAM, _bot, _launched, _run, _scan, _set
@@ -38,7 +38,16 @@ def test_a_free_place_waits_for_the_others_once_the_group_start_is_over():
 def test_a_free_place_may_still_join_a_group_start_that_has_just_begun():
     running = [_entry(1, T0, T0 + 43_500)]
     assert decide(WANTED[2], WANTED, running, T0 + 60, None)[0] == GO
-    assert decide(WANTED[2], WANTED, running, T0 + JOIN_SECONDS + 1, None)[0] == WAIT
+    assert decide(WANTED[2], WANTED, running, T0 + join_window(12) + 1, None)[0] == WAIT
+
+
+def test_the_catch_up_window_follows_the_duration_so_a_latecomer_does_not_hold_the_group_back():
+    assert [join_window(h) for h in (3, 6, 12, 24)] == [1080, 2160, 2700, 2700]  # 10 % de la durée, entre 10 et 45 min
+    assert join_window(1) == 600
+    wanted = [_slot("P", 0, 3), _slot("P", 1, 3)]
+    running = [_entry(0, T0, T0 + 3 * 3600 + 200, duration=3)]
+    assert decide(wanted[1], wanted, running, T0 + 15 * 60, None)[0] == GO  # 15 min de retard sur 3 h : encore accepté
+    assert decide(wanted[1], wanted, running, T0 + 40 * 60, None) == (WAIT, T0 + 3 * 3600 + 200)  # 40 min (cas de Kael) : le groupe n'attend pas
 
 
 def test_the_option_off_keeps_every_excavation_on_its_own_schedule():
@@ -63,7 +72,7 @@ def test_mira_leaves_later_by_the_duration_she_saves_so_that_everyone_arrives_to
     gain = 12 * 3600 * 0.03  # 1 296 s : une Fouille de 12 h finit en 11 h 38
     assert decide(WANTED[0], WANTED, running, T0 + 60, 0.03) == (DEFER, pytest.approx(T0 + gain))
     assert decide(WANTED[0], WANTED, running, T0 + gain + 1, 0.03)[0] == GO
-    assert decide(WANTED[0], WANTED, running, T0 + JOIN_SECONDS + gain + 1, 0.03)[0] == WAIT
+    assert decide(WANTED[0], WANTED, running, T0 + join_window(12) + gain + 1, 0.03)[0] == WAIT
     assert decide(WANTED[1], WANTED, [_entry(2, T0, T0 + 99)], T0 + 60, 0.03)[0] == GO  # les autres ne sont jamais retardées
 
 

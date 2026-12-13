@@ -14,9 +14,16 @@ Fonctions pures, sans accès au jeu.
 
 from __future__ import annotations
 
-JOIN_SECONDS = 45 * 60  # une Fouille libre peut encore rejoindre un départ groupé commencé depuis moins de 45 min
+JOIN_SHARE = 0.1  # une Fouille libre peut encore rejoindre un départ groupé commencé depuis moins de 10 % de sa durée…
+JOIN_MIN_SECONDS, JOIN_MAX_SECONDS = 10 * 60, 45 * 60  # … mais au moins 10 min (le temps de tout lancer) et au plus 45 min
 MAX_CUT = 0.6  # réduction mesurée au-delà de laquelle la lecture est jugée incohérente et ignorée
 GO, WAIT, DEFER = "go", "wait", "defer"
+
+
+def join_window(duration_hours: int) -> float:
+    """Retard maximal (secondes) avec lequel une Fouille peut rejoindre un départ groupé. Une retardataire décale tout le groupe de son
+    retard au tour suivant (vu sur Kael le 13/12/2026 : 40 min de retard sur des Fouilles de 3 h = 40 min d'attente pour toutes)."""
+    return max(JOIN_MIN_SECONDS, min(JOIN_MAX_SECONDS, duration_hours * 3600 * JOIN_SHARE))
 
 
 def group_of(slot: dict, wanted: list[dict]) -> list[dict]:
@@ -45,7 +52,7 @@ def decide(slot: dict, wanted: list[dict], tracked: list[dict], now: float, cut:
         return GO, None  # personne ne tourne : un nouveau départ groupé commence avec cette Fouille
     cycle = min(cycle_start(t) for t in others)
     gain = slot["duration"] * 3600 * cut if slot["mira"] and cut else 0.0
-    if now > cycle + JOIN_SECONDS + gain:
+    if now > cycle + join_window(slot["duration"]) + gain:
         return WAIT, max(t["ready"] for t in others)  # le départ groupé est passé : la place attend le suivant
     if now < cycle + gain:
         return DEFER, cycle + gain
