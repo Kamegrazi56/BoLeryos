@@ -43,7 +43,7 @@
     planets.forEach((p) => { memory[p.name] = clone(p); });
     noneChecked = false;
     return { send: pick(s), copies: s.copies, fouilles: s.fouilles.map(pick), planets, per_slot: s.per_slot, mira: s.mira,
-             delay_min: s.delay_min, delay_max: s.delay_max, max_rt: s.max_rt ?? null, long_sleep: !!s.long_sleep, recheck_min: s.recheck_min ?? 30,
+             delay_min: s.delay_min, delay_max: s.delay_max, max_rt: s.max_rt ?? null, long_sleep: !!s.long_sleep, sync: s.sync !== false, recheck_min: s.recheck_min ?? 30,
              recheck_kept: s.recheck_kept_min ?? (s.recheck_min > 0 ? s.recheck_min : 30) };
   }
 
@@ -154,6 +154,7 @@
     $("exc-delay-max").value = form.delay_max ?? "";
     $("exc-max-rt").value = form.max_rt ?? "";
     $("exc-long-sleep").checked = form.long_sleep;
+    $("exc-sync").checked = form.sync;
     renderRecheck();
   }
   // Vérification de secours : case décochée = 0 (désactivée) ; le dernier délai choisi (form.recheck_kept) est enregistré
@@ -188,6 +189,7 @@
   }));
 
   $("exc-long-sleep").addEventListener("change", () => { form.long_sleep = $("exc-long-sleep").checked; changed(); });
+  $("exc-sync").addEventListener("change", () => { form.sync = $("exc-sync").checked; changed(); });
   $("exc-max-rt").addEventListener("input", () => { form.max_rt = $("exc-max-rt").value === "" ? null : Number($("exc-max-rt").value); changed(); });
 
   // ------------------------------------------------------------------------------ résumé
@@ -206,9 +208,10 @@
       ? planetText("chaque planète", form.copies, form.fouilles)
       : form.planets.map((p) => planetText(p.name, p.copies, p.fouilles)).join(" ; ");
     const check = form.recheck_min > 0 ? ` Contrôle de secours toutes les ${form.recheck_min} min au plus.` : " Contrôle de secours désactivé.";
+    const together = form.sync ? " Relance groupée : les Fouilles de même durée partent et arrivent ensemble." : "";
     const sleep = form.long_sleep ? " Longue fouille pendant sommeil : la dernière Fouille avant la pause du planning finit au plus près du réveil." : "";
     const cap = form.max_rt ? ` Aucune Fouille au-dessus de ${form.max_rt} RT.` : "";
-    $("exc-summary").textContent = `En continu : ${what}.${delay}${check}${cap}${sleep}`;
+    $("exc-summary").textContent = `En continu : ${what}.${delay}${together}${check}${cap}${sleep}`;
   }
 
   // ------------------------------------------------------------------------------ relevé du jour et Fouilles suivies
@@ -226,6 +229,10 @@
       el("li", { textContent: `${planet} → ` + (sites.length ? sites.map((s) => s.address).join(", ") : "aucun site libre") })));
     $("exc-tracked").replaceChildren(...(data.tracked.length ? data.tracked.map((t) => el("li", {
       textContent: `${t.planet}${t.slot === null || t.slot === undefined ? "" : `, Fouille ${t.slot + 1}`} → ${t.site} (${t.duration} h) : fin ${clock(t.end)}, place libre à ${clock(t.ready)}` })) : [el("li", { textContent: "Aucune." })]));
+    const cut = data.mira_cut;
+    $("exc-mira-cut").textContent = typeof cut === "number"
+      ? `Réduction de durée de Mira Venn mesurée par le bot : ${(cut * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %.`
+      : "Réduction de durée de Mira Venn : pas encore mesurée (le bot la mesure sur sa première Fouille avec Mira ; en attendant, Mira part avec les autres).";
     $("exc-scan").disabled = !!data.scanning;
     $("exc-scan").textContent = data.scanning ? "Relevé en cours…" : "Refaire le relevé du jour";
     if (form) renderLimit(); // le maximum du jeu vient du relevé du jour
@@ -242,7 +249,7 @@
   // ------------------------------------------------------------------------------ enregistrement et relecture
   function formValue() {
     return { ...form.send, copies: form.copies, fouilles: form.fouilles, planets: form.planets, per_slot: form.per_slot, mira: form.mira,
-             delay_min: form.delay_min, delay_max: form.delay_max, max_rt: form.max_rt, long_sleep: form.long_sleep, recheck_min: form.recheck_min, recheck_kept_min: form.recheck_kept };
+             delay_min: form.delay_min, delay_max: form.delay_max, max_rt: form.max_rt, long_sleep: form.long_sleep, sync: form.sync, recheck_min: form.recheck_min, recheck_kept_min: form.recheck_kept };
   }
 
   $("exc-save").addEventListener("click", async () => {

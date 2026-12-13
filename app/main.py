@@ -218,6 +218,7 @@ class ExcavationRequest(ExcavationSend):  # durée + équipe : l'envoi commun
     delay_max: int | None = Field(default=None, ge=0, le=100_000)
     max_rt: float | None = Field(default=None, ge=0, le=2_000_000_000)  # coût maximum en RT d'une Fouille (None ou vide : aucun plafond)
     long_sleep: bool = False  # « Longue fouille pendant sommeil »
+    sync: bool = True  # « Relancer ensemble » : les Fouilles de même durée partent et arrivent ensemble (GRAZI-254)
     recheck_min: int = Field(default=30, ge=0, le=100_000)  # vérification de secours en minutes (0 : désactivée)
     recheck_kept_min: int = Field(default=30, ge=0, le=100_000)  # dernier délai choisi, gardé quand elle est désactivée
 
@@ -907,6 +908,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "settings": bot.excavations.get(),
             "daily": bot.excavations.daily(),
             "tracked": bot.excavations.tracked(),
+            "mira_cut": bot.excavations.mira_cut(),
             "planets": _known_planets(),
             "units": list(EXCAVATION_UNITS),
             "durations": list(EXCAVATION_DURATIONS),

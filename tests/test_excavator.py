@@ -96,7 +96,7 @@ def test_the_place_waits_for_the_delay_chosen_by_the_player(game_client, game):
 def test_an_excavation_running_in_the_game_takes_a_place_and_its_site(game_client, game):
     _scan(game_client)
     game.set_exc(active=[{"origin": EGIDE, "site": "M58 80 21", "hours": 6, "end_in": 3000}])  # lancée à la main
-    _set(game_client, mira="")
+    _set(game_client, mira="", sync=False)  # « Relancer ensemble » : voir test_excavation_sync (la place attendrait le départ groupé)
     _run(game_client)
     assert [a["target"] for a in _launched(game)] == ["M68 75 95"]  # une seule place libre, et pas sur le site déjà fouillé
 

@@ -16,10 +16,12 @@ import math
 import random
 import re
 import time
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import builder, human, planning
 from .builder import UNCONFIRMED_LIMIT
+from .excavation_sync import DEFER, GO, WAIT, decide, measure_cut, new_cycle, next_wake, serving_order
 from .excavations import DURATIONS, SITES_KEPT, describe, slots
 from .explorer import CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass, describe_view, formula_distance
 from .long_excavation import longer_duration
@@ -294,6 +296,16 @@ def sync_tracked(tracked: list[dict], missions: list[dict], settings: dict, now:
     return out
 
 
+@dataclass
+class PassState:
+    """Ce qui s'est passé pendant un passage (gardé même si le passage est interrompu) : lancées, en cours, retenues, raison d'arrêt."""
+
+    launched: list[str] = field(default_factory=list)
+    held: list[str] = field(default_factory=list)  # Fouilles libres qui attendent le départ groupé ou l'arrivée de Mira
+    waiting: int = 0
+    stop: str = ""
+
+
 class ExcavationPass(ExplorationPass):
     """Relevé du jour puis lancement des Fouilles des lignes réglées, dans la limite des places de chaque ligne et du jeu."""
 
@@ -378,8 +390,10 @@ class ExcavationPass(ExplorationPass):
         """Heure (epoch) où une place se libère : la plus proche fin de Fouille + délai. None : pas de Fouille suivie
         (l'ordonnanceur repasse à la vérification de secours)."""
         # Une heure déjà passée = place libre que ce passage n'a pas pu remplir : on ne repasse pas toutes les minutes.
-        upcoming = [t["ready"] for t in self.store.tracked() if t["ready"] > time.time()]
-        return min(upcoming) if upcoming else None
+        now, s, tracked = time.time(), self.store.get(), self.store.tracked()
+        upcoming = [t["ready"] for t in tracked if t["ready"] > now]
+        late = next_wake(slots(s, self._all_planets()), tracked, now, self.store.mira_cut(), s["sync"])  # départ retardé de Mira
+        return min([*upcoming, *([late] if late else [])], default=None)
 
     @staticmethod
     def _full(counters: dict) -> str:
@@ -399,46 +413,73 @@ class ExcavationPass(ExplorationPass):
             return unset
         if not wanted:
             return "aucune planète connue : lancez un scan des planètes (Réglages › Compte et univers)"
-        launched: list[str] = []
-        waiting = 0
-        stop = ""
+        state = PassState()
         try:
             if self.store.daily_due():
                 await self._daily_scan(s, "quotidien")
             else:
                 await self._complete_daily(s)
             await self._open_excavations()
-            async def read():
-                return await self.page.evaluate(MISSIONS_JS, "Fouille"), (await self._counters())["excavations"][0]
-
-            (missions, _count), complete = await stable_read(read, lambda v: len(v[0]) == v[1])
-            if not complete:
-                self.bot.log(f"Fouilles : {len(missions)} Fouille(s) lue(s) dans « Missions en cours » pour un compteur différent ; aucune place n'est libérée ce passage.", "warn", event=True)
-            tracked = sync_tracked(self.store.tracked(), missions, s, time.time(), complete, wanted)
-            self.store.set_tracked(tracked)
-            busy = {m["site"] for m in missions} | {t["site"] for t in tracked}
-            stuck: set[str] = set()  # planètes sans site libre ou dont un lancement a échoué : leurs autres Fouilles attendent
-            for slot in wanted:
-                if any((t["planet"], t.get("slot")) == (slot["planet"], slot["index"]) for t in tracked):
-                    waiting += 1  # Fouille en cours (ou délai avant relance pas écoulé)
-                    continue
-                if slot["planet"] in stuck:
-                    continue
-                stop, sentence = await self._serve(slot, s, tracked, busy)
-                if stop:
-                    break
-                if sentence is None:
-                    stuck.add(slot["planet"])
-                else:
-                    launched.append(sentence)
+            tracked, busy = await self._read_tracked(s, wanted)
+            await self._serve_all(wanted, s, tracked, busy, state)
         except Interrupted as exc:
-            return self._report(launched, waiting, f"interrompu ({exc})")
+            state.stop = f"interrompu ({exc})"
         except GameUiError as exc:
             self.bot.log(f"Fouilles : {exc}.", "warn", event=True)
-            return self._report(launched, waiting, f"arrêté ({exc})")
-        return self._report(launched, waiting, stop)
+            state.stop = f"arrêté ({exc})"
+        return self._report(state)
 
-    async def _serve(self, slot: dict, s: dict, tracked: list[dict], busy: set[str]) -> tuple[str, str | None]:
+    async def _read_tracked(self, s: dict, wanted: list[dict]) -> tuple[list[dict], set[str]]:
+        """Lit « Missions en cours », mesure la réduction de Mira sur ses Fouilles et met à jour les Fouilles suivies.
+        Renvoie (Fouilles suivies, sites déjà occupés par une Fouille du jeu ou du suivi)."""
+        async def read():
+            return await self.page.evaluate(MISSIONS_JS, "Fouille"), (await self._counters())["excavations"][0]
+
+        (missions, _count), complete = await stable_read(read, lambda v: len(v[0]) == v[1])
+        if not complete:
+            self.bot.log(f"Fouilles : {len(missions)} Fouille(s) lue(s) dans « Missions en cours » pour un compteur différent ; aucune place n'est libérée ce passage.", "warn", event=True)
+        now = time.time()
+        measured, cut = measure_cut(self.store.tracked(), missions, now)
+        if cut is not None:
+            self.store.set_mira_cut(cut)
+            self.bot.log(f"Fouilles : réduction de durée de Mira Venn mesurée sur le jeu : {cut * 100:.1f} %.", event=True)
+        tracked = sync_tracked(measured, missions, s, now, complete, wanted)
+        self.store.set_tracked(tracked)
+        return tracked, {m["site"] for m in missions} | {t["site"] for t in tracked}
+
+    async def _serve_all(self, wanted: list[dict], s: dict, tracked: list[dict], busy: set[str], state: PassState) -> None:
+        """Parcourt les Fouilles réglées : lance les libres, laisse attendre celles d'un groupe pas encore relançable."""
+        stuck: set[str] = set()  # planètes sans site libre ou dont un lancement a échoué : leurs autres Fouilles attendent
+        for slot in serving_order(wanted, self.store.mira_cut(), s["sync"]):
+            if any((t["planet"], t.get("slot")) == (slot["planet"], slot["index"]) for t in tracked):
+                state.waiting += 1  # Fouille en cours (ou délai avant relance pas écoulé)
+                continue
+            if slot["planet"] in stuck:
+                continue
+            verdict, at = decide(slot, wanted, tracked, time.time(), self.store.mira_cut(), s["sync"])
+            if verdict != GO:
+                state.held.append(self._held_text(slot, verdict, at))
+                continue
+            state.stop, sentence = await self._serve(slot, s, tracked, busy, wanted)
+            if state.stop:
+                return
+            if sentence is None:
+                stuck.add(slot["planet"])
+            else:
+                state.launched.append(sentence)
+
+    def _held_text(self, slot: dict, verdict: str, at: float | None) -> str:
+        """Phrase du journal : pourquoi une Fouille libre ne part pas encore (départ groupé, arrivée de Mira alignée)."""
+        when = datetime.fromtimestamp(at, planning.TIMEZONE).strftime("%H:%M") if at else "?"
+        who = f"{slot['planet']}, Fouille {slot['index'] + 1}"
+        if verdict == DEFER:
+            text = f"{who} (avec Mira Venn) partira à {when} pour arriver en même temps que les autres"
+        else:
+            text = f"{who} attend le prochain départ groupé (autres Fouilles relançables vers {when})"
+        self.bot.log(f"Fouilles : {text}.", event=True)
+        return text
+
+    async def _serve(self, slot: dict, s: dict, tracked: list[dict], busy: set[str], wanted: list[dict]) -> tuple[str, str | None]:
         """Lance une Fouille réglée libre. Renvoie (raison d'arrêt général, phrase du lancement ou None si rien n'est parti)."""
         stop = self._full(await self._counters())
         if stop:
@@ -454,8 +495,11 @@ class ExcavationPass(ExplorationPass):
         sentence, slot = await self._launch_chosen(slot, s, site)
         if sentence is None:
             return "", None
-        end = time.time() + slot["duration"] * 3600
-        tracked.append({"planet": planet, "slot": slot["index"], "duration": slot["duration"], "site": site, "end": end, "ready": end + draw_delay(s)})
+        now = time.time()
+        end = now + slot["duration"] * 3600
+        # `cycle` : début du départ groupé ; `hero` + `launched_at` : de quoi mesurer la réduction de Mira à la lecture suivante.
+        tracked.append({"planet": planet, "slot": slot["index"], "duration": slot["duration"], "site": site, "end": end, "ready": end + draw_delay(s),
+                        "launched_at": now, "cycle": new_cycle(slot, wanted, tracked, now), "hero": ", avec Mira Venn" in sentence})
         self.store.set_tracked(tracked)
         busy.add(site)
         return "", sentence
@@ -502,12 +546,14 @@ class ExcavationPass(ExplorationPass):
         return site
 
     @staticmethod
-    def _report(launched: list[str], waiting: int, stop: str) -> str:
-        parts = [f"{len(launched)} Fouille(s) lancée(s)" + (" : " + ", ".join(launched) if launched else "")]
-        if waiting:
-            parts.append(f"{waiting} Fouille(s) déjà en cours")
-        if stop:
-            parts.append(stop)
+    def _report(state: PassState) -> str:
+        parts = [f"{len(state.launched)} Fouille(s) lancée(s)" + (" : " + ", ".join(state.launched) if state.launched else "")]
+        if state.waiting:
+            parts.append(f"{state.waiting} Fouille(s) déjà en cours")
+        if state.held:
+            parts.append(f"{len(state.held)} Fouille(s) retenue(s) : " + ", ".join(state.held))
+        if state.stop:
+            parts.append(state.stop)
         return " ; ".join(parts)
 
     def _skip(self, planet: str, reason: str) -> None:

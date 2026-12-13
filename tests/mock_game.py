@@ -166,7 +166,7 @@ def initial_state():
                                {"name": "Canalisation Éthérique", "progress": 0, "need": 180},
                                {"name": "Veines Profondes", "progress": 0, "need": 0}]},
         # Fouilles : plafond personnel, Fouilles en cours (origine, site, durée, fin), Mira Venn, autres missions actives
-        "exc": {"max": 6, "active": [], "mira_busy": False, "other_missions": 0, "no_effect": False, "rt_rate": 0.1},
+        "exc": {"max": 6, "active": [], "mira_busy": False, "other_missions": 0, "no_effect": False, "rt_rate": 0.1, "mira_cut": 0.0},
         # Piliers (fenêtre « Gérer les Piliers », vrai jeu 10/11) : planète → {"closed", "pending": {"to", "end"} | None} ;
         # absente = Piliers actifs. no_effect : le clic de confirmation ne fait rien.
         "pillars": {}, "pillar_no_effect": False, "pillar_static_cap": False,
@@ -1555,7 +1555,7 @@ def create_mock_game() -> FastAPI:
             avail[n] -= q
         hours = int(body["hours"])
         exc["active"].append({"origin": planet["name"], "site": body["target"], "name": f"Site {body['target']}", "hours": hours,
-                              "end": time.time() + hours * 3600})
+                              "end": time.time() + hours * 3600 * (1 - (exc["mira_cut"] if body["mira"] else 0))})  # Mira réduit la durée
         exc["mira_busy"] = exc["mira_busy"] or bool(body["mira"])
         g["actions"].append({"kind": "excavation", "planet": planet["name"], "target": body["target"], "units": units,
                              "hours": hours, "mira": bool(body["mira"])})
@@ -1775,7 +1775,7 @@ def create_mock_game() -> FastAPI:
     async def set_exc(request: Request):
         """Crochet de test : plafond, Fouilles en cours (« end_in » en secondes), Mira, autres missions, clic sans effet."""
         body, exc = await request.json(), app.state.game["exc"]
-        for key in ("max", "mira_busy", "other_missions", "no_effect", "rt_rate"):
+        for key in ("max", "mira_busy", "other_missions", "no_effect", "rt_rate", "mira_cut"):
             if key in body:
                 exc[key] = body[key]
         if "missions_max" in body:  # places de mission du compte (en-tête d'Opérations)

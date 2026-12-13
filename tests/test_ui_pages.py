@@ -771,6 +771,22 @@ def test_excavation_panel_sets_departure_planets_and_the_duration_and_team_of_ea
     page.click("#exc-save")
     page.wait_for_function("document.getElementById('exc-msg').textContent === 'Enregistré.'")
     assert app.state.bot.excavations.get()["long_sleep"] is False
+    # « Relancer ensemble » (GRAZI-254) : cochée par défaut, enregistrée ; réduction de Mira mesurée affichée quand elle est connue
+    assert s["sync"] is True and page.is_checked("#exc-sync") and "Relance groupée" in page.text_content("#exc-summary")
+    assert "pas encore mesurée" in page.text_content("#exc-mira-cut")
+    page.uncheck("#exc-sync")
+    assert "Relance groupée" not in page.text_content("#exc-summary")
+    page.click("#exc-save")
+    page.wait_for_function("document.getElementById('exc-msg').textContent === 'Enregistré.'")
+    assert app.state.bot.excavations.get()["sync"] is False
+    page.check("#exc-sync")
+    page.click("#exc-save")
+    page.wait_for_function("document.getElementById('exc-msg').textContent === 'Enregistré.'")
+    assert app.state.bot.excavations.get()["sync"] is True
+    app.state.bot.excavations.set_mira_cut(0.03)
+    page.reload()
+    page.click("#tab-excavations")
+    page.wait_for_function("document.getElementById('exc-mira-cut').textContent.includes('3 %')")
     # vérification de secours : 30 min par défaut, délai modifiable, case décochée = désactivée, délai gardé en recochant
     assert s["recheck_min"] == 30 and page.is_checked("#exc-recheck-on") and page.input_value("#exc-recheck-min") == "30"
     page.fill("#exc-recheck-min", "90")
