@@ -7,11 +7,11 @@
   let groups = 0;
 
   /**
-   * @param {{ name: string, mode?: string, repeat?: boolean, select?: HTMLSelectElement, onChange?: () => void }} options
+   * @param {{ name: string, mode?: string, repeat?: boolean, keepTargets?: boolean, select?: HTMLSelectElement, onChange?: () => void }} options
    *   `select` : liste déjà présente dans la page (formulaire d'ajout) ; sinon une liste est créée.
    * @returns {{ select: HTMLSelectElement, node: HTMLElement, mode: () => string, repeat: () => boolean }}
    */
-  function modeChoice({ name, mode = "fixed", repeat = true, select = null, onChange = () => {} }) {
+  function modeChoice({ name, mode = "fixed", repeat = true, keepTargets = false, select = null, onChange = () => {} }) {
     const list = select || el("select", { ariaLabel: `Mode de ${name}` });
     if (!list.children.length) list.replaceChildren(...MODES.map(([value, text]) => el("option", { value, textContent: text })));
     list.value = MODES.some(([value]) => value === mode) ? mode : "fixed";
@@ -30,7 +30,8 @@
     function sync() {
       const target = list.value === "target";
       node.classList.toggle("is-disabled", target);
-      node.title = target ? "Effectif à atteindre : le bot s'arrête de lui-même une fois l'effectif atteint." : "";
+      node.title = target
+        ? (keepTargets ? "Effectif à atteindre : la ligne reste, le bot complète ce qui manque à chaque passage." : "Effectif à atteindre : le bot s'arrête de lui-même une fois l'effectif atteint.") : "";
       [each, once].forEach(({ input }) => { input.disabled = target; });
       each.input.checked = !target && lastRepeat;
       once.input.checked = !target && !lastRepeat;

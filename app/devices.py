@@ -4,7 +4,7 @@ Relevé sur le vrai jeu (Kael, 03/12/2026) : une carte par appareil dans `[data-
 `Quantité pour <nom>`, bouton MAX `Quantité maximale pour <nom>` et bouton `Lancer <nom>`). Les cartes sans champ de quantité
 (Résonateur de Trame, Foreuse orbitale tant que « Forage orbital » n'est pas au niveau 1) ne se produisent pas : le bot les ignore.
 Même moteur que les Composants (voir `quantity_pass.py`) : quantité à produire (une fois ou à chaque passage) ou effectif minimum à
-atteindre sur chaque planète. Les réglages sont dans `<data_dir>/devices.json`, les effectifs relevés dans `<data_dir>/device_counts.json`.
+atteindre sur chaque planète (ce minimum reste réglé : le bot complète ce qui manque à chaque passage, GRAZI-269). Les réglages sont dans `<data_dir>/devices.json`, les effectifs relevés dans `<data_dir>/device_counts.json`.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ DEVICES: tuple[Device, ...] = (
 )
 DEVICE_LABELS = {d.id: d.label for d in DEVICES}
 DEVICE_IDS = {norm(d.label): d.id for d in DEVICES}
-SPEC = LineSpec("devices.json", "appareil", frozenset(DEVICE_LABELS))
+SPEC = LineSpec("devices.json", "appareil", frozenset(DEVICE_LABELS), keep_targets=True)  # GRAZI-269 : le minimum reste en place
 
 
 class DevicePass(ComponentPass):

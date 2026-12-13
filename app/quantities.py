@@ -3,7 +3,8 @@
 Chaque ligne (l'ordre de la liste est la priorité) dit, pour UN élément :
   - « fixed »  : produire N unités ; « max » : cliquer sur MAX. Avec `repeat` vrai, à chaque passage de la fonctionnalité
     (en boucle) ; avec `repeat` faux, une seule fois (par planète) ;
-  - « target » : atteindre un effectif de N unités, planète par planète (jamais répété) ;
+  - « target » : atteindre un effectif de N unités, planète par planète (la ligne est « faite » puis retirée, sauf pour les
+    Appareils spé : `keep_targets`, la ligne reste et le bot complète ce qui manque à chaque passage) ;
 et les planètes concernées : liste vide = toutes les planètes, sinon une ou plusieurs planètes précises.
 Chaque planète est traitée indépendamment. Une ligne qui ne se répète pas est retirée de la liste par le bot dès qu'elle est
 faite sur toutes ses planètes. Une ligne par couple (élément, ensemble de planètes).
@@ -33,6 +34,7 @@ class LineSpec:
     file_name: str
     subject: str  # « modèle », « composant » : pour les messages
     ids: frozenset[str] | None = None  # éléments autorisés ; None = noms libres (modèles lus dans le jeu)
+    keep_targets: bool = False  # vrai : une ligne « effectif à atteindre » reste en place et se vérifie à chaque passage (Appareils spé)
 
 
 class LineError(Exception):
@@ -106,7 +108,7 @@ def validate(spec: LineSpec, data: dict, known_planets: list[str] | None = None,
             errors.append(f"Ligne {i} : cet élément est déjà dans la liste pour {', '.join(planets) or 'toutes les planètes'}.")
             continue
         seen.add(key)
-        queue.append({"item": item, "mode": mode, "amount": amount, "planets": planets, "repeat": repeat and mode != "target"})
+        queue.append({"item": item, "mode": mode, "amount": amount, "planets": planets, "repeat": spec.keep_targets if mode == "target" else repeat})
     if errors:
         raise LineError(errors)
     return {"queue": queue}

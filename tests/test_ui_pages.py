@@ -1337,7 +1337,7 @@ def test_the_devices_tab_creates_a_quantity_line_and_a_minimum_line_from_the_tab
     page.fill("#dev-tool-amount", "4000")  # mode par défaut : nombre à atteindre = quantité minimum sur la planète
     page.click(cell + " button.add-level")
     page.wait_for_function("document.querySelector('#dev-msg').textContent.includes('Enregistré')", timeout=5000)
-    assert app.state.bot.devices.get()["queue"] == [{"item": "sonde-spatiale", "mode": "target", "amount": 4000, "planets": ["6-79-Egide"], "repeat": False}]
+    assert app.state.bot.devices.get()["queue"] == [{"item": "sonde-spatiale", "mode": "target", "amount": 4000, "planets": ["6-79-Egide"], "repeat": True}]
     app.state.bot.devices.replace({"queue": []})
     page.wait_for_function("document.querySelectorAll('#dev-queue li.empty-state').length === 1", timeout=8000)
     assert errors == []
@@ -1359,7 +1359,7 @@ def test_each_device_cell_has_a_minimum_field_that_writes_the_minimum_of_that_pl
     page.fill(field, "4000")
     page.press(field, "Enter")
     page.wait_for_function("document.querySelector('#dev-msg').textContent.includes('Enregistré')", timeout=5000)
-    assert app.state.bot.devices.get()["queue"] == [{"item": "sonde-spatiale", "mode": "target", "amount": 4000, "planets": ["6-79-Egide"], "repeat": False}]
+    assert app.state.bot.devices.get()["queue"] == [{"item": "sonde-spatiale", "mode": "target", "amount": 4000, "planets": ["6-79-Egide"], "repeat": True}]
     assert "→" in page.text_content(cell + " .lv")  # case jaune : sous le minimum voulu
     assert page.locator("#dev-queue li[data-item='sonde-spatiale']").count() == 1
     page.fill(field, "3000")

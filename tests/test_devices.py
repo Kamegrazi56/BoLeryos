@@ -108,7 +108,7 @@ def test_a_minimum_builds_only_what_is_missing(game_client, game):
     _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE])])  # 3 987 au départ
     _run(game_client)
     assert _made(game) == [(CONCORDE, "Sonde Spatiale", 13)]
-    assert _queue(game_client) == []
+    assert [(ln["item"], ln["amount"]) for ln in _queue(game_client)] == [("sonde-spatiale", 4000)]  # GRAZI-269 : le nombre reste réglé
 
 
 def test_a_minimum_already_reached_builds_nothing(game_client, game):
@@ -116,6 +116,52 @@ def test_a_minimum_already_reached_builds_nothing(game_client, game):
     _set(game_client, [_line("sonde-spatiale", "target", 3000, [CONCORDE])])
     assert "rien" in _run(game_client)
     assert _made(game) == []
+
+
+def test_a_minimum_stays_and_the_bot_does_nothing_while_it_is_reached(game_client, game):
+    _scan(game_client)
+    _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE])])
+    _run(game_client)
+    game.complete()  # les 13 unités commandées arrivent : 4 000 sur la planète
+    _bot(game_client).device_producer._cooldown.clear()
+    assert "rien" in _run(game_client)
+    assert _made(game) == [(CONCORDE, "Sonde Spatiale", 13)] and len(_queue(game_client)) == 1
+
+
+def test_the_units_already_ordered_are_counted_so_nothing_is_ordered_twice(game_client, game):
+    _scan(game_client)
+    _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE])])
+    _run(game_client)
+    _bot(game_client).device_producer._cooldown.clear()  # même sans délai d'attente, la commande en cours est comptée
+    _run(game_client)
+    assert _made(game) == [(CONCORDE, "Sonde Spatiale", 13)]
+
+
+def test_the_bot_tops_up_again_when_the_count_falls_below_the_minimum(game_client, game):
+    _scan(game_client)
+    _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE])])
+    _run(game_client)
+    game.complete()
+    producer = _bot(game_client).device_producer
+    producer._cooldown.clear()
+    producer._pending.clear()
+    game.set_prod(0, "Sonde Spatiale", owned=3990)  # des sondes ont été perdues
+    game_client.portal.call(producer.page.reload)  # la page du faux jeu ne se met à jour qu'au rechargement
+    _run(game_client)
+    assert _made(game) == [(CONCORDE, "Sonde Spatiale", 13), (CONCORDE, "Sonde Spatiale", 10)]
+    assert len(_queue(game_client)) == 1
+
+
+def test_an_old_saved_minimum_is_kept_too(game_client, game):
+    _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE], repeat=False)])  # ancien format : « une seule fois »
+    assert _queue(game_client)[0]["repeat"] is True
+
+
+def test_the_other_lists_still_drop_a_reached_target():
+    from app.quantities import LineSpec, validate
+
+    spec = LineSpec("x.json", "composant", frozenset({"a"}))
+    assert validate(spec, {"queue": [_line("a", "target", 5)]})["queue"][0]["repeat"] is False
 
 
 def test_each_planet_is_compared_with_its_own_count(game_client, game):

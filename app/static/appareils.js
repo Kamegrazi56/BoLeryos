@@ -8,6 +8,7 @@ window.lineTable({
   key: "item",
   storageKey: "boleryos.devices",
   verb: "Lancer",
+  keepTargets: true, // le nombre à atteindre reste réglé et le bot complète ce qui manque à chaque passage (GRAZI-269)
   minField: true, // un champ « minimum » sous l'effectif de chaque case (demande GRAZI-241)
   catalogOf: (data) => data.devices.map((d) => ({ id: d.id, label: d.label, group: d.group })),
   emptyInventory: { counts: {} },

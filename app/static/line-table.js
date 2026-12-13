@@ -28,6 +28,7 @@
    *   columnsOf(inventory, planets) -> [{name, coords, counts: {id: effectif}}],
    *   planetsOf(inventory, planets) -> noms de planètes proposés dans le choix des planètes d'une ligne,
    *   text: { queueEmpty, noColumns, noReading, onPass, column },
+   *   keepTargets (facultatif)         vrai : une ligne « Nombre à atteindre » reste en place une fois l'objectif atteint (Appareils spé, GRAZI-269),
    *   minField (facultatif)            vrai : un champ « minimum » sous l'effectif de chaque case (Appareils spé, GRAZI-241)
    * }
    */
@@ -36,6 +37,7 @@
     const HIDDEN_KEY = `${cfg.storageKey}.hidden`; // catégories repliées, retenues d'une visite à l'autre (confort : sans stockage, tout est déplié)
     const TOOLS_KEY = `${cfg.storageKey}.tools`;
     const hidden = new Set(stored(HIDDEN_KEY, []));
+    const keepTargets = Boolean(cfg.keepTargets); // la ligne « Nombre à atteindre » reste après l'objectif : repeat vrai, comme le serveur
 
     let catalog = [];
     let planets = [];
@@ -85,7 +87,7 @@
       list.replaceChildren(...state.queue.map((line, i) => {
         const name = label(line[cfg.key]);
         const amount = el("input", { type: "number", min: "1", step: "1", value: line.amount || 1, ariaLabel: `Quantité de ${name}`, disabled: line.mode === "max" });
-        const choice = window.modeChoice({ name, mode: line.mode, repeat: line.repeat, onChange: () => {
+        const choice = window.modeChoice({ name, mode: line.mode, repeat: line.repeat, keepTargets, onChange: () => {
           line.mode = choice.mode();
           line.repeat = choice.repeat();
           amount.disabled = line.mode === "max";
@@ -154,7 +156,7 @@
     function apply(id, planet) {
       const line = {
         [cfg.key]: id, mode: tools.mode, amount: tools.mode === "max" ? 0 : tools.amount, planets: [planet],
-        repeat: tools.mode === "target" ? false : tools.repeat, // un effectif à atteindre ne se répète jamais
+        repeat: tools.mode === "target" ? keepTargets : tools.repeat, // sans « keepTargets », un effectif à atteindre ne se répète jamais
       };
       const own = ownLine(id, planet);
       if (!own) {
@@ -189,10 +191,10 @@
         if (!own || own.mode !== "target") return true; // rien à retirer : une autre sorte de ligne reste telle quelle
         state.queue.splice(state.queue.indexOf(own), 1);
       } else if (own) {
-        Object.assign(own, { mode: "target", amount: n, repeat: false });
+        Object.assign(own, { mode: "target", amount: n, repeat: keepTargets });
       } else {
         if (state.queue.length >= MAX_LINES) { say(`La liste est pleine (${MAX_LINES} lignes au plus).`, "error"); return false; }
-        state.queue.push({ [cfg.key]: id, mode: "target", amount: n, planets: [planet], repeat: false });
+        state.queue.push({ [cfg.key]: id, mode: "target", amount: n, planets: [planet], repeat: keepTargets });
       }
       return true;
     }
@@ -241,8 +243,9 @@
         amount.setAttribute("aria-label", tools.mode === "fixed" ? "Quantité à chaque clic" : "Effectif à atteindre à chaque clic");
         repeat.disabled = tools.mode === "target";
         repeatLabel.classList.toggle("is-disabled", tools.mode === "target");
-        repeatLabel.title = tools.mode === "target" ? "Un effectif à atteindre ne se répète pas : la ligne disparaît une fois l'objectif atteint." : "";
-        repeatText.textContent = tools.mode === "target" ? " Une seule fois (effectif à atteindre)" : repeat.checked ? " À chaque passage de la boucle" : " Une seule fois";
+        repeatLabel.title = tools.mode === "target"
+          ? (keepTargets ? "Un effectif à atteindre reste réglé : le bot complète ce qui manque à chaque passage." : "Un effectif à atteindre ne se répète pas : la ligne disparaît une fois l'objectif atteint.") : "";
+        repeatText.textContent = tools.mode === "target" ? (keepTargets ? " Reste en place (effectif à atteindre)" : " Une seule fois (effectif à atteindre)") : repeat.checked ? " À chaque passage de la boucle" : " Une seule fois";
       }
       syncTools();
       $("tools").replaceChildren(group, amountLabel, repeatLabel);
