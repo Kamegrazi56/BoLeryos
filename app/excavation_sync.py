@@ -58,12 +58,30 @@ def new_cycle(slot: dict, wanted: list[dict], tracked: list[dict], now: float) -
     return min(cycle_start(t) for t in others) if others else now
 
 
+def late_mira(wanted: list[dict], cut: float | None, enabled: bool) -> list[dict]:
+    """Fouilles avec Mira qui partent en dernier (réduction connue, groupe d'au moins deux Fouilles) pour être retardées."""
+    if not enabled or not cut:
+        return []
+    return [w for w in wanted if w["mira"] and len(group_of(w, wanted)) > 1]
+
+
 def serving_order(wanted: list[dict], cut: float | None, enabled: bool) -> list[dict]:
     """Ordre des lancements : les Fouilles avec Mira passent en dernier quand sa réduction est connue (elles partent après les
-    autres du groupe). Ordre inchangé sinon. Le tri est stable : les autres gardent leur ordre réglé."""
-    if not enabled or not cut:
-        return list(wanted)
-    return sorted(wanted, key=lambda w: bool(w["mira"]) and len(group_of(w, wanted)) > 1)
+    autres du groupe). Ordre inchangé sinon. Le tri est stable : les autres gardent leur ordre réglé.
+    Comme elle passe après les autres, son emplacement est réservé (voir `site_reserve`)."""
+    late = {(w["planet"], w["index"]) for w in late_mira(wanted, cut, enabled)}
+    return sorted(wanted, key=lambda w: (w["planet"], w["index"]) in late)
+
+
+def site_reserve(wanted: list[dict], tracked: list[dict], cut: float | None, enabled: bool) -> dict[str, int]:
+    """Emplacements à laisser à Mira, par planète : sans cela, une autre Fouille de la planète prend l'emplacement le plus proche
+    pendant que Mira attend son heure, et Mira reste sans emplacement (vu sur Kael le 13/12/2026 : Colonie 2 n'en a qu'un)."""
+    taken = {(t["planet"], t.get("slot")) for t in tracked}
+    out: dict[str, int] = {}
+    for w in late_mira(wanted, cut, enabled):
+        if (w["planet"], w["index"]) not in taken:
+            out[w["planet"]] = out.get(w["planet"], 0) + 1
+    return out
 
 
 def next_wake(wanted: list[dict], tracked: list[dict], now: float, cut: float | None, enabled: bool) -> float | None:

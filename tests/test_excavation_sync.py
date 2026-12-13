@@ -8,7 +8,7 @@ import pytest
 from app.excavation_sync import DEFER, GO, JOIN_SECONDS, WAIT, decide, measure_cut, new_cycle, next_wake, serving_order
 from app.excavations import ExcavationError, validate
 
-from .test_excavator import BASE, EGIDE, TEAM, _bot, _launched, _run, _scan, _set
+from .test_excavator import BASE, CONCORDE, EGIDE, TEAM, _bot, _launched, _run, _scan, _set
 
 T0 = 1_800_000_000.0
 
@@ -172,3 +172,28 @@ def test_an_excavation_started_by_hand_holds_the_free_place_until_the_next_group
     _set(game_client, mira="")
     summary = _run(game_client)
     assert _launched(game) == [] and "1 Fouille(s) retenue(s)" in summary  # la place libre attend le prochain départ groupé
+
+
+# ------------------------------------------------------------------------------------------ emplacement gardé pour Mira (GRAZI-254, vu sur Kael)
+def test_the_closest_site_is_kept_for_mira_while_she_waits_for_her_hour():
+    from app.excavation_sync import site_reserve
+
+    assert site_reserve(WANTED, [], 0.035, True) == {"P": 1}
+    assert site_reserve(WANTED, [_entry(0, T0, T0 + 9)], 0.035, True) == {}  # Mira déjà partie : rien à garder
+    assert site_reserve(WANTED, [], None, True) == {} and site_reserve(WANTED, [], 0.035, False) == {}
+
+
+def test_with_a_single_free_site_mira_gets_it_and_the_other_excavation_of_the_planet_does_not_take_it(game_client, game):
+    """Kael, 13/12/2026 : Colonie 2 n'a qu'un emplacement libre ; Mira, servie après les autres, le trouvait pris."""
+    _scan(game_client)
+    _set(game_client, mira=EGIDE, planets=[{"name": CONCORDE, "copies": 1}, {"name": EGIDE, "copies": 2}])
+    store = _bot(game_client).excavations
+    store.set_mira_cut(0.1)  # réduction déjà mesurée : Mira part après les autres (6 h × 10 % = 36 min)
+    game.set_exc(active=[{"origin": "9-169-Strate", "site": "M68 75 95", "hours": 6, "end_in": 3600}])  # Egide n'a plus qu'un site libre
+    summary = _run(game_client)
+    assert [a["planet"] for a in _launched(game)] == [CONCORDE], summary  # le site d'Egide est gardé : la Fouille 2 ne le prend pas
+    assert "avec Mira Venn) partira à" in summary
+    store.set_tracked([{**t, "cycle": time.time() - 2200} for t in store.tracked()])  # l'heure de Mira est passée
+    _run(game_client)
+    mira = _launched(game)[-1]
+    assert (mira["planet"], mira["target"], mira["mira"]) == (EGIDE, "M58 80 21", True), _launched(game)

@@ -21,7 +21,7 @@ from datetime import datetime
 
 from . import builder, human, planning
 from .builder import UNCONFIRMED_LIMIT
-from .excavation_sync import DEFER, GO, WAIT, decide, measure_cut, new_cycle, next_wake, serving_order
+from .excavation_sync import DEFER, GO, decide, late_mira, measure_cut, new_cycle, next_wake, serving_order, site_reserve
 from .excavations import DURATIONS, SITES_KEPT, describe, slots
 from .explorer import CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass, describe_view, formula_distance
 from .long_excavation import longer_duration
@@ -450,21 +450,27 @@ class ExcavationPass(ExplorationPass):
     async def _serve_all(self, wanted: list[dict], s: dict, tracked: list[dict], busy: set[str], state: PassState) -> None:
         """Parcourt les Fouilles réglées : lance les libres, laisse attendre celles d'un groupe pas encore relançable."""
         stuck: set[str] = set()  # planètes sans site libre ou dont un lancement a échoué : leurs autres Fouilles attendent
-        for slot in serving_order(wanted, self.store.mira_cut(), s["sync"]):
+        cut, sync = self.store.mira_cut(), s["sync"]
+        reserve = site_reserve(wanted, tracked, cut, sync)  # emplacements gardés pour Mira, qui part après les autres
+        late = {(w["planet"], w["index"]) for w in late_mira(wanted, cut, sync)}
+        for slot in serving_order(wanted, cut, sync):
             if any((t["planet"], t.get("slot")) == (slot["planet"], slot["index"]) for t in tracked):
                 state.waiting += 1  # Fouille en cours (ou délai avant relance pas écoulé)
                 continue
+            if (slot["planet"], slot["index"]) in late:
+                reserve[slot["planet"]] -= 1  # son tour est venu : l'emplacement gardé est le sien
             if slot["planet"] in stuck:
                 continue
             verdict, at = decide(slot, wanted, tracked, time.time(), self.store.mira_cut(), s["sync"])
             if verdict != GO:
                 state.held.append(self._held_text(slot, verdict, at))
                 continue
-            state.stop, sentence = await self._serve(slot, s, tracked, busy, wanted)
+            state.stop, sentence = await self._serve(slot, s, tracked, busy, wanted, reserve.get(slot["planet"], 0))
             if state.stop:
                 return
             if sentence is None:
-                stuck.add(slot["planet"])
+                if reserve.get(slot["planet"], 0) <= 0:  # sinon Mira, qui passe après, a encore son emplacement à essayer
+                    stuck.add(slot["planet"])
             else:
                 state.launched.append(sentence)
 
@@ -479,8 +485,8 @@ class ExcavationPass(ExplorationPass):
         self.bot.log(f"Fouilles : {text}.", event=True)
         return text
 
-    async def _serve(self, slot: dict, s: dict, tracked: list[dict], busy: set[str], wanted: list[dict]) -> tuple[str, str | None]:
-        """Lance une Fouille réglée libre. Renvoie (raison d'arrêt général, phrase du lancement ou None si rien n'est parti)."""
+    async def _serve(self, slot: dict, s: dict, tracked: list[dict], busy: set[str], wanted: list[dict], keep: int = 0) -> tuple[str, str | None]:
+        """Lance une Fouille réglée libre, en laissant à Mira les `keep` emplacements les plus proches. Renvoie (raison d'arrêt général, phrase du lancement ou None si rien n'est parti)."""
         stop = self._full(await self._counters())
         if stop:
             return stop, None
@@ -488,7 +494,7 @@ class ExcavationPass(ExplorationPass):
         if room <= 0:
             return f"plus de place de mission ({why})", None
         planet = slot["planet"]
-        site = await self._free_site(planet, busy)
+        site = await self._free_site(planet, busy, keep)
         if site is None:
             await self._open_excavations()  # le relevé a laissé le bot sur la carte : la planète suivante lit les compteurs
             return "", None
@@ -530,9 +536,10 @@ class ExcavationPass(ExplorationPass):
                      f"(réveil du bot {planning.describe(wake, now)}).", event=True)
         return {**slot, "duration": hours}
 
-    async def _free_site(self, planet: str, busy: set[str]) -> str | None:
+    async def _free_site(self, planet: str, busy: set[str], keep: int = 0) -> str | None:
         """Relève les emplacements libres de la planète juste avant le lancement (le relevé du jour peut être périmé : un site
-        a pu être pris entre-temps) et renvoie le plus proche sans Fouille en cours. None : rien à lancer, la raison est au journal."""
+        a pu être pris entre-temps) et renvoie le plus proche sans Fouille en cours, après les `keep` plus proches gardés pour Mira.
+        None : rien à lancer, la raison est au journal."""
         try:
             sites = await self._find_sites(planet)
             await self._remember(planet)
@@ -540,9 +547,11 @@ class ExcavationPass(ExplorationPass):
             self._skip(planet, f"relevé des emplacements libres impossible : {exc}")
             return None
         self.store.add_sites({planet: sites}, [planet])  # le relevé du jour garde le dernier état connu
-        site = next((x["address"] for x in sites if x["address"] not in busy), None)
+        free = [x["address"] for x in sites if x["address"] not in busy]
+        site = free[keep] if len(free) > keep else None
         if site is None:
-            self._skip(planet, "aucun emplacement libre sans Fouille en cours")
+            kept = f" (dont {keep} gardé(s) pour Mira Venn)" if keep and free else ""
+            self._skip(planet, "aucun emplacement libre sans Fouille en cours" + kept)
         return site
 
     @staticmethod
