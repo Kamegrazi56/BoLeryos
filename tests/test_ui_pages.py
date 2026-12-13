@@ -1092,8 +1092,8 @@ def test_errants_probe_section_saves_the_settings_lists_the_retained_errants_and
     rows = page.locator("#probe-body tr")
     assert rows.count() == 1  # seul l'Errant au-dessus d'un minimum est listé (Ann reste connue, pour ne pas être resondée)
     cells = rows.nth(0).locator("td").all_text_contents()
-    assert cells[:2] == ["Kairo", "Noctes"] and cells[2].startswith("Kairo 7 — M69 34 68") and "5" in cells[3] and cells[6:] == ["06/12/2026 09:54", "Sonde", "Attaqué"]
-    assert rows.nth(0).locator("td.over").all_text_contents() == [cells[3]]  # seul le Fer dépasse son minimum
+    assert cells[:2] == ["Kairo", "Noctes"] and cells[2].startswith("Kairo 7 — M69 34 68") and cells[3] == "Attaqué" and "5" in cells[4] and cells[7:] == ["09:54", "Sonde"]
+    assert rows.nth(0).locator("td.over").all_text_contents() == [cells[4]]  # seul le Fer dépasse son minimum
     assert "Errants retenus (1)" in page.text_content("#probe-retained-title") and "Séances effectuées (1)" in page.text_content("#probe-sessions-title")
     assert page.locator("#probe-sessions tr").nth(0).locator("td").all_text_contents()[:6] == ["06/12/2026", "09:50:01", "Colonie 1", "Sonde", "2", "1"]
     # Filtre par faction (GRAZI-258) : affichage seulement, les réglages du bot ne bougent pas
@@ -1139,7 +1139,7 @@ def test_errants_probe_section_saves_the_settings_lists_the_retained_errants_and
     bot.errant_probe.start = lambda reuse=False: "aucun Errant classé pour cette planète"  # refus simulé : pas de vraie séance ici
     page.click("#probe-start")
     page.wait_for_function("document.getElementById('probe-msg').textContent.includes('aucun Errant classé')")
-    assert "error" in page.get_attribute("#probe-msg", "class") and page.text_content("#probe-status") == "Aucun sondage lancé."
+    assert "error" in page.get_attribute("#probe-msg", "class") and page.text_content("#probe-status") == "Aucune séance"
     page.fill("#probe-count", "0")
     page.click("#probe-save")  # refusé par le bot, en français
     page.wait_for_function("document.getElementById('probe-msg').textContent.includes('Nombre de cibles')")
@@ -1424,8 +1424,7 @@ def test_combat_recycle_panel_saves_the_settings_reads_the_sensors_and_cancels(u
     assert errors == []
 
 
-def test_errants_probe_reset_button_empties_the_list_after_a_confirmation(ui):
-    """GRAZI-219 : « Vider la liste et la mémoire » efface les Errants retenus ; refuser la confirmation ne change rien."""
+def _probe_page_with_one_retained(ui):
     page, errors, app = ui
     bot = app.state.bot
     bot.supervisor.scanned_planets = [{"name": "Colonie 1", "coords": "M69 40 10"}]
@@ -1434,14 +1433,52 @@ def test_errants_probe_reset_button_empties_the_list_after_a_confirmation(ui):
     bot.probes.replace_settings({"planet": "", "count": 50, "method": "pilier", "minimums": {"Fer": 1_000_000, "Cristal": 0, "Éther": 0}, "delay_hours": 24})
     page.goto(page.base + "/reglages#errants")
     page.wait_for_selector("#probe-body tr")
+    return page, errors, bot
+
+
+def test_errants_probe_clear_list_button_hides_the_list_but_keeps_the_memory(ui):
+    """GRAZI-264 : « Vider la liste » vide le tableau des retenus ; refuser la confirmation ne change rien ; la mémoire est gardée."""
+    page, errors, bot = _probe_page_with_one_retained(ui)
     page.accept_dialogs = False
-    page.click("#probe-reset")
-    assert page.locator("#probe-body tr").count() == 1 and len(bot.probes.records()) == 1 and "Vider la liste" in page.dialogs[-1]
+    page.click("#probe-clear-list")
+    assert page.locator("#probe-body tr").count() == 1 and "Vider la liste" in page.dialogs[-1] and "mémoire" in page.dialogs[-1]
     page.accept_dialogs = True
-    page.click("#probe-reset")
+    page.click("#probe-clear-list")
     page.wait_for_function("document.querySelectorAll('#probe-body tr').length === 0")
-    assert bot.probes.records() == {} and bot.probes.settings()["count"] == 50
-    assert "oubliées" in page.text_content("#probe-msg")
+    assert bot.probes.retained() == [] and "M69 34 68" in bot.probes.records() and bot.probes.settings()["count"] == 50
+    assert "mémoire des planètes déjà sondées est gardée" in page.text_content("#probe-msg")
+    assert errors == []
+
+
+def test_errants_probe_clear_memory_button_forgets_the_probed_planets_but_keeps_the_list(ui):
+    """GRAZI-264 : « Vider la mémoire » rend les planètes sondables ; la liste des retenus reste affichée."""
+    page, errors, bot = _probe_page_with_one_retained(ui)
+    page.accept_dialogs = False
+    page.click("#probe-clear-memory")
+    assert not bot.probes.records()["M69 34 68"].get("forgotten") and "Oublier" in page.dialogs[-1]
+    page.accept_dialogs = True
+    page.click("#probe-clear-memory")
+    page.wait_for_function("document.getElementById('probe-msg').textContent.includes('Mémoire vidée')")
+    assert page.locator("#probe-body tr").count() == 1 and len(bot.probes.retained()) == 1
+    assert bot.probes.records()["M69 34 68"]["forgotten"] is True
+    assert errors == []
+
+
+def test_errants_probe_summary_shows_planet_factions_progress_state_and_four_counts(ui):
+    """GRAZI-264 : le résumé de séance tient en quelques lignes : classement, avancement coloré, quatre chiffres."""
+    page, errors, bot = _probe_page_with_one_retained(ui)
+    assert page.text_content("#probe-status") == "Aucune séance" and page.text_content("#probe-progress") == "– / –"
+    assert page.text_content("#probe-n-probed") == "–" and "Choisissez une planète de départ." in page.text_content("#probe-summary")
+    bot.errant_probe._status = {**bot.errant_probe.status(), "running": False, "started": "16:52:14", "finished": "16:57:04", "planet": "Colonie 1",
+                                "method": "pilier", "count": 50, "sent": 50, "probed": 50, "over": 4, "skipped": 11, "errors": 2, "message": "terminé"}
+    page.reload()
+    page.wait_for_function("document.getElementById('probe-status').textContent === 'Terminé'")
+    assert page.text_content("#probe-progress") == "50 / 50" and "done" in page.get_attribute("#probe-status", "class")
+    assert [page.text_content(f"#probe-n-{k}") for k in ("probed", "over", "skipped", "errors")] == ["50", "4", "11", "2"]
+    assert "Séance : Colonie 1" in page.text_content("#probe-session")
+    bot.errant_probe._status = {**bot.errant_probe.status(), "running": True, "sent": 32, "message": "sondage en cours"}
+    page.wait_for_function("document.getElementById('probe-status').textContent === 'En cours'", timeout=8000)
+    assert page.text_content("#probe-progress") == "32 / 50" and page.is_disabled("#probe-clear-list") and page.is_disabled("#probe-clear-memory")
     assert errors == []
 
 

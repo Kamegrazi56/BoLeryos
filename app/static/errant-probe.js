@@ -23,20 +23,50 @@
   // La liste se vide chaque jour : dans « Rapport du », seule l'heure compte (« 06/12/2026 09:54 » → « 09:54 »).
   const timeOnly = (text) => { const m = /(\d{1,2}:\d{2})(?::\d{2})?\s*$/.exec(text || ""); return m ? m[1] : text || ""; };
 
-  function statusLine(s) {
-    const counts = `${s.probed} planète(s) sondée(s), ${s.over} retenue(s), ${s.skipped} écartée(s)${s.errors ? `, ${s.errors} erreur(s)` : ""}`;
-    if (s.running) return `Sondage en cours (${methodLabel(s.method)}, ${s.planet}) — ${s.message} : ${s.sent}/${s.count} lancé(s) — ${counts}.`;
-    if (s.started) return `Dernière séance (${methodLabel(s.method)}, ${s.planet}, ${s.started} → ${s.finished}) : ${s.message} — ${counts}.`;
-    return "Aucun sondage lancé.";
+  const strong = (text) => el("strong", { textContent: String(text) });
+
+  // Ligne 1 du résumé : ce que le classement contient pour la planète de départ choisie (ou pourquoi il est vide).
+  function summaryNodes() {
+    const c = data.counts;
+    const s = data.settings;
+    if (!s.planet) return ["Choisissez une planète de départ."];
+    if (!c.classified) return ["Aucun Errant classé sous cette planète : lancez un scan des Errants (avec le calibrage)."];
+    const names = s.factions.map((id) => data.factions[id] || id).join(", ");
+    return [strong(number(c.classified)), " planètes d'Errants rattachées à ", strong(s.planet), " — ", strong(number(c.in_factions)), ` Errants « ${names} »`];
   }
 
   function previewLine() {
     const c = data.counts;
-    if (!data.settings.planet) return "Choisissez une planète de départ.";
-    if (!c.classified) return "Aucun Errant classé sous cette planète : lancez un scan des Errants (avec le calibrage).";
-    const todo = $("probe-reuse").checked ? c.in_factions : c.available;
-    const factions = c.in_factions === c.classified ? "" : `, dont ${c.in_factions} des factions cochées`;
-    return `${c.classified} planète(s) d'Errant classée(s) sous cette planète${factions} ; ${todo} à sonder maintenant (délai de ${data.settings.delay_hours} h${$("probe-reuse").checked ? ", déjà sondées reprises" : ""}).`;
+    if (!data.settings.planet || !c.classified) return "";
+    const reuse = $("probe-reuse").checked;
+    return `${number(reuse ? c.in_factions : c.available)} à sonder maintenant · Délai : ${data.settings.delay_hours} h${reuse ? " · déjà sondées reprises" : ""}`;
+  }
+
+  // État de la séance : libellé court, couleur (classe) et, si utile, le détail du bot.
+  function sessionState(s) {
+    if (s.running) return { label: "En cours", kind: "running", detail: s.message === "sondage en cours" ? "" : s.message };
+    if (!s.started) return { label: "Aucune séance", kind: "", detail: "" };
+    const m = s.message || "";
+    if (m.startsWith("terminé")) return { label: "Terminé", kind: "done", detail: m === "terminé" ? "" : m };
+    if (m.startsWith("erreur")) return { label: "Erreur", kind: "failed", detail: m };
+    return { label: m.startsWith("interrompu") ? "Interrompu" : "Arrêté", kind: "stopped", detail: m };
+  }
+
+  function renderSummary() {
+    const s = data.status;
+    const state = sessionState(s);
+    $("probe-summary").replaceChildren(...summaryNodes());
+    $("probe-preview").textContent = previewLine();
+    $("probe-progress").textContent = s.started ? `${s.sent} / ${s.count}` : "– / –";
+    $("probe-status").textContent = state.label;
+    $("probe-status").className = `probe-state ${state.kind}`;
+    const where = s.started ? `Séance : ${s.planet} · ${methodLabel(s.method)}` : "Lancez un premier sondage.";
+    $("probe-session").textContent = state.detail ? `${where} · ${state.detail}` : where;
+    [["probed", s.probed], ["over", s.over], ["skipped", s.skipped], ["errors", s.errors]].forEach(([id, value]) => {
+      const cell = $(`probe-n-${id}`);
+      cell.textContent = s.started ? String(value) : "–";
+      cell.classList.toggle("empty", !s.started || !value); // un zéro n'a pas besoin de couleur
+    });
   }
 
   function sessionRow(s) {
@@ -126,11 +156,11 @@
 
   function render() {
     if (!dirty) renderForm();
-    $("probe-status").textContent = statusLine(data.status);
-    $("probe-preview").textContent = previewLine();
+    renderSummary();
     $("probe-start").disabled = data.status.running;
     $("probe-stop").hidden = !data.status.running;
-    $("probe-reset").disabled = data.status.running;
+    $("probe-clear-list").disabled = data.status.running;
+    $("probe-clear-memory").disabled = data.status.running;
     renderTables();
   }
 
@@ -197,17 +227,24 @@
     } catch { say("Le bot ne répond pas.", "error"); }
   });
 
-  $("probe-reset").addEventListener("click", async () => {
-    if (!window.confirm("Vider la liste des Errants retenus et oublier les planètes déjà sondées ? Les réglages sont gardés.")) return;
-    try {
-      const { ok, body } = await send(api + "/reset", { method: "POST" });
-      if (!ok) { say(errorText(body), "error"); return; }
-      data = body;
-      shown = "";
-      render();
-      say("Liste vidée : les planètes déjà sondées sont oubliées.", "ok");
-    } catch { say("Le bot ne répond pas.", "error"); }
-  });
+  // Vider la liste (affichage seulement) et vider la mémoire (planètes redevenues sondables) : deux gestes distincts (GRAZI-264).
+  function clearButton(id, path, question, done) {
+    $(id).addEventListener("click", async () => {
+      if (!window.confirm(question)) return;
+      try {
+        const { ok, body } = await send(`${api}/${path}`, { method: "POST" });
+        if (!ok) { say(errorText(body), "error"); return; }
+        data = body;
+        shown = "";
+        render();
+        say(done, "ok");
+      } catch { say("Le bot ne répond pas.", "error"); }
+    });
+  }
+  clearButton("probe-clear-list", "clear-list", "Vider la liste des Errants retenus ? Les planètes déjà sondées restent en mémoire : elles ne seront pas resondées pendant le délai.",
+              "Liste vidée : la mémoire des planètes déjà sondées est gardée.");
+  clearButton("probe-clear-memory", "clear-memory", "Oublier les planètes déjà sondées ? Elles pourront être sondées de nouveau ; la liste des Errants retenus reste affichée.",
+              "Mémoire vidée : les planètes déjà sondées redeviennent sondables.");
 
   async function refresh() {
     try {

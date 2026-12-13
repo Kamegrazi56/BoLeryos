@@ -43,7 +43,7 @@ def probe_payload(bot, known_planets: list[str]) -> dict:
     return {"settings": settings, "status": bot.errant_probe.status(), "planets": known_planets, "methods": METHODS,
             "resources": list(RESOURCES), "factions": {k: v for k, v in FACTIONS.items()}, "persistent": bot.probes.persistent,
             "bot_on": bot.scheduler.on, "sessions": list(reversed(bot.probes.sessions())), "retained": retained[:MAX_SHOWN],
-            "counts": {"classified": len(entries), "in_factions": sum(1 for e in entries if wanted_faction(e, settings["factions"])), "available": bot.probes.available(entries), "probed": sum(1 for r in records.values() if r["status"] == "done"),
+            "counts": {"classified": len(entries), "in_factions": sum(1 for e in entries if wanted_faction(e, settings["factions"])), "available": bot.probes.available(entries), "probed": sum(1 for r in records.values() if r["status"] == "done" and not r.get("forgotten")),
                        "retained": len(retained)}}
 
 
@@ -85,6 +85,24 @@ def install_probes(app: FastAPI, bot, check_origin: Callable[[Request], None], k
         if bot.errant_probe.running:
             raise HTTPException(409, detail="Un sondage est en cours : arrêtez-le avant de vider la liste.")
         bot.probes.clear_probed()
+        return payload()
+
+    @app.post("/api/errants/probe/clear-list")
+    async def api_probe_clear_list(request: Request):
+        """GRAZI-264 : vide seulement la liste des Errants retenus ; la mémoire des planètes déjà sondées est gardée."""
+        check_origin(request)
+        if bot.errant_probe.running:
+            raise HTTPException(409, detail="Un sondage est en cours : arrêtez-le avant de vider la liste.")
+        bot.probes.clear_list()
+        return payload()
+
+    @app.post("/api/errants/probe/clear-memory")
+    async def api_probe_clear_memory(request: Request):
+        """GRAZI-264 : oublie seulement les planètes déjà sondées (elles redeviennent sondables) ; la liste des retenus est gardée."""
+        check_origin(request)
+        if bot.errant_probe.running:
+            raise HTTPException(409, detail="Un sondage est en cours : arrêtez-le avant de vider la mémoire.")
+        bot.probes.clear_memory()
         return payload()
 
     @app.post("/api/errants/probe/attacked")

@@ -116,7 +116,7 @@ def _age_hours(stamp: str, now: datetime) -> float | None:
 def is_fresh(record: dict | None, method: str, delay_hours: int, now: datetime, reuse: bool = False) -> bool:
     """Vrai si ce résultat empêche de retenter la planète : sondée depuis moins de `delay_hours` (sauf `reuse`), ou refus récent du
     jeu pour le même moyen (inutile de redemander à chaque séance)."""
-    if not record:
+    if not record or record.get("forgotten"):  # « Vider la mémoire » (GRAZI-264) : la planète redevient sondable
         return False
     age = _age_hours(record.get("at", ""), now)
     if age is None or age >= delay_hours:
@@ -211,13 +211,39 @@ class ProbeStore:
         self._write()
         return count
 
+    def clear_list(self) -> int:
+        """GRAZI-264 : « Vider la liste » — cache les Errants retenus à l'écran mais garde la mémoire : ces planètes ne sont pas resondées
+        pendant le délai. Renvoie le nombre de lignes retirées de la liste."""
+        shown = self.retained()
+        for record in self._records.values():
+            record["hidden"] = True
+        self._drop_spent()
+        self._write()
+        return len(shown)
+
+    def clear_memory(self) -> int:
+        """GRAZI-264 : « Vider la mémoire » — les planètes déjà sondées redeviennent sondables tout de suite, mais la liste des Errants
+        retenus reste affichée. Renvoie le nombre de planètes oubliées."""
+        count = sum(1 for r in self._records.values() if not r.get("forgotten"))
+        for record in self._records.values():
+            record["forgotten"] = True
+        self._drop_spent()
+        self._write()
+        return count
+
+    def _drop_spent(self) -> None:
+        """Une fiche oubliée qui n'est plus montrée (cachée, ou jamais listée : refus, erreur) ne sert plus à rien : on la supprime."""
+        self._records = {a: r for a, r in self._records.items()
+                         if not (r.get("forgotten") and (r.get("hidden") or r["status"] != DONE))}
+
     def add_session(self, session: dict) -> None:
         self._sessions = (self._sessions + [copy.deepcopy(session)])[-MAX_SESSIONS:]
         self._write()
 
     def retained(self) -> list[dict]:
-        """Planètes dont le dernier rapport atteint un minimum, la plus récente en premier (le jeu date le rapport à la minute)."""
-        found = [r for r in self._records.values() if r["status"] == DONE and r["over"]]
+        """Planètes dont le dernier rapport atteint un minimum (et non cachées par « Vider la liste »), la plus récente en premier
+        (le jeu date le rapport à la minute)."""
+        found = [r for r in self._records.values() if r["status"] == DONE and r["over"] and not r.get("hidden")]
         return sorted(found, key=lambda r: r["at"], reverse=True)
 
     def available(self, entries: list[dict], reuse: bool = False) -> int:

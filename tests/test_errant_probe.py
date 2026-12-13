@@ -483,6 +483,43 @@ def test_clearing_forgets_the_probed_planets_and_the_retained_list_but_keeps_set
     assert [e["name"] for e in pick_targets(entries, again.records(), "pilier", 24, NOW)] == ["Errant-1", "Errant-2"]  # de nouveau sondables
 
 
+def test_clear_list_hides_the_retained_errants_but_keeps_the_memory_and_clear_memory_keeps_the_list(tmp_path):
+    """GRAZI-264 : les deux gestes sont indépendants ; une fiche à la fois cachée et oubliée disparaît."""
+    store = ProbeStore(str(tmp_path))
+    store.replace_settings(SETTINGS)
+    store.record("M69 01 10", _entry(1), "done", "pilier", {"Fer": 5_000_000, "Cristal": 1, "Éther": 1}, True, "")
+    store.record("M69 02 10", _entry(2), "closed", "pilier")
+    entries = [_entry(1), _entry(2)]
+    assert store.clear_list() == 1 and store.retained() == []
+    assert pick_targets(entries, store.records(), "pilier", 24, NOW) == []  # la mémoire reste : rien n'est resondé
+    assert store.clear_memory() == 2 and store.records() == {}  # cachée + oubliée : fiche supprimée
+    other = ProbeStore(None)
+    other.replace_settings(SETTINGS)
+    other.record("M69 01 10", _entry(1), "done", "pilier", {"Fer": 5_000_000, "Cristal": 1, "Éther": 1}, True, "")
+    other.record("M69 02 10", _entry(2), "closed", "pilier")
+    assert other.clear_memory() == 2
+    assert [r["name"] for r in other.retained()] == ["Errant-1"]  # la liste reste affichée
+    assert [e["name"] for e in pick_targets(entries, other.records(), "pilier", 24, NOW)] == ["Errant-1", "Errant-2"]  # mais tout est sondable
+
+
+def test_the_two_clear_buttons_are_independent(game_client, game):
+    _prepare(game_client, game, [_row(1, spy={"Fer": 5_000_000, "Cristal": 1, "Éther": 1}), _row(2)])
+    _put(game_client)
+    _start(game_client)
+    body = _wait_end(game_client)
+    assert body["counts"]["probed"] == 2 and len(body["retained"]) == 1
+    cleared = game_client.post("/api/errants/probe/clear-list").json()
+    assert cleared["retained"] == [] and cleared["counts"]["probed"] == 2 and len(cleared["sessions"]) == 1
+    assert game_client.get("/api/errants/probe").json()["counts"]["available"] == 0  # la mémoire est gardée : rien à resonder
+    assert game_client.post("/api/errants/probe/start", json={}).status_code == 409
+    assert len(_of(game, "drone")) == 2
+    forgotten = game_client.post("/api/errants/probe/clear-memory").json()
+    assert forgotten["counts"]["probed"] == 0 and forgotten["counts"]["available"] == 2
+    _start(game_client)
+    _wait_end(game_client)
+    assert len(_of(game, "drone")) == 4
+
+
 def test_the_reset_button_empties_the_list_and_lets_the_same_errants_be_probed_again(game_client, game):
     _prepare(game_client, game, [_row(1, spy={"Fer": 5_000_000, "Cristal": 1, "Éther": 1}), _row(2)])
     _put(game_client)
@@ -505,4 +542,6 @@ def test_the_reset_button_is_refused_while_a_session_runs(game_client, game):
     _start(game_client)
     refused = game_client.post("/api/errants/probe/reset")
     assert refused.status_code == 409 and "en cours" in refused.json()["detail"]
+    for path in ("clear-list", "clear-memory"):  # GRAZI-264
+        assert game_client.post(f"/api/errants/probe/{path}").status_code == 409
     _wait_end(game_client)

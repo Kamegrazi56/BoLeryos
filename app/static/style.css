@@ -610,6 +610,28 @@ details.help-box p { margin: 8px 0 0; color: var(--text-secondary); font-size: v
 .tracked li { padding: 8px 12px; border-radius: var(--r-field); border: 1px solid var(--border); background: var(--bg-base); color: var(--text-primary); font-size: var(--fs-label); }
 .tracked:empty::before { content: "Rien pour l'instant."; color: var(--text-secondary); font-size: var(--fs-label); }
 .launch-box { margin-top: var(--sp-6); padding: var(--sp-4); border-radius: var(--r-field); border: 1px solid var(--accent); background: var(--accent-faint); }
+/* Résumé du sondage des Errants (GRAZI-264) : trois lignes et quatre chiffres, compact */
+.probe-actions { align-items: center; }
+.probe-clear { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: var(--sp-2); }
+.probe-summary { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+.probe-summary p { margin: 0 0 var(--sp-1); }
+.probe-line { color: var(--text-secondary); }
+.probe-line strong { color: var(--text-primary); font-family: var(--font-mono); font-size: var(--fs-h3); font-weight: 600; }
+.probe-run-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); font-size: var(--fs-h3); }
+.probe-run-line .hint { margin: 0 0 0 auto; font-size: var(--fs-label); }
+.probe-state { font-weight: 600; color: var(--text-secondary); }
+.probe-state.running { color: var(--state-info); }
+.probe-state.done { color: var(--state-ok); }
+.probe-state.stopped { color: var(--state-warn); }
+.probe-state.failed { color: var(--state-err); }
+.probe-counts { display: grid; grid-template-columns: repeat(4, 1fr); margin: var(--sp-3) 0 0; border: 1px solid var(--border); border-radius: var(--r-field); background: var(--bg-base); }
+.probe-counts > div { padding: var(--sp-2) var(--sp-3); text-align: center; }
+.probe-counts > div + div { border-left: 1px solid var(--border); }
+.probe-counts dt { color: var(--text-secondary); font-size: var(--fs-label); }
+.probe-counts dd { margin: 0; font: 600 var(--fs-h3) var(--font-mono); color: var(--text-primary); }
+.probe-counts dd.ok:not(.empty) { color: var(--state-ok); }
+.probe-counts dd.err:not(.empty) { color: var(--state-err); }
+@media (max-width: 560px) { .probe-counts { grid-template-columns: repeat(2, 1fr); } .probe-counts > div:nth-child(3) { border-left: 0; } .probe-clear { margin-left: 0; } }
 
 /* Lignes de Fouille : une carte par ligne, champs en grille */
 .line-cards fieldset {
