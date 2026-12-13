@@ -180,6 +180,17 @@ def test_pillars_send_what_is_missing_then_the_building_starts_at_once(game_clie
     assert "1 construction(s) lancée(s)" in summary
 
 
+def test_the_journal_names_donor_target_quantities_and_the_building_paid_for(game_client, game):
+    """GRAZI-263 : une ligne « Transport lancé » dit d'où, vers où, combien et pour quel bâtiment."""
+    _scan(game_client)
+    assert game_client.put("/api/constructions", json={"planets": [], "queue": [MINE_CONCORDE]}).status_code == 200
+    _set(game_client)
+    _run(game_client)
+    lines = [e["msg"] for e in game_client.get("/api/events").json() if e["msg"].startswith("Transport lancé")]
+    assert len(lines) == 1
+    assert f"de {EGIDE} vers {CONCORDE}" in lines[0] and "Fer" in lines[0] and "pour Mine de Fer niveau 41" in lines[0]
+
+
 def test_pillars_use_the_transporters_of_the_donor_not_a_model(game_client, game):
     """GRAZI-152 : le message « pas de modèle » ne doit plus bloquer ; Egide a 43 025 Grands Transporteurs (1e7 m³ chacun sur le faux jeu)."""
     _scan(game_client)

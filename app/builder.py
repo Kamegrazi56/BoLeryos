@@ -677,7 +677,7 @@ class ConstructionPass:
         if not missing:
             return False  # grisé pour une autre raison (construction en cours, énergie…) : rien à transporter
         self.bot.log(f"Transport : il manque {', '.join(f'{round(v)} {k}' for k, v in missing.items())} pour {label} sur {planet}.", event=True)
-        result = await self.bot.transporter.supply(planet, missing)
+        result = await self.bot.transporter.supply(planet, missing, f"{label} niveau {(card.level or 0) + 1}")
         if result["sent"] and not result["instant"]:
             self.bot.log(f"Transport en route vers {planet} : la construction sera retentée au prochain passage.", event=True)
         elif not result["sent"]:

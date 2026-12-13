@@ -100,6 +100,7 @@ class TransportPass(ExplorationPass):
         self._until: dict[str, float] = {}  # planète destinataire → heure avant laquelle on n'envoie plus rien
         self._arrivals: dict[str, float] = {}  # planète destinataire → heure (epoch) d'arrivée du dernier envoi spatial
         self._travel: float | None = None  # temps de vol lu avant le dernier lancement spatial
+        self._purpose = ""  # bâtiment que l'envoi en cours doit payer : écrit au journal avec le transport
 
     def cooling(self, planet: str) -> bool:
         return self._until.get(planet, 0.0) > time.monotonic()
@@ -113,9 +114,11 @@ class TransportPass(ExplorationPass):
         self._until[planet] = max(self._until.get(planet, 0.0), time.monotonic() + seconds)
 
     # ------------------------------------------------------------------ envoi
-    async def supply(self, target: str, missing: dict[str, float]) -> dict:
+    async def supply(self, target: str, missing: dict[str, float], purpose: str = "") -> dict:
         """Envoie le manque (plus la marge) vers `target`. Retourne {"sent": {ressource: quantité}, "instant": bool, "note": str}.
+        `purpose` : le bâtiment à payer, écrit au journal pour pouvoir juger après coup si l'envoi était justifié.
         Ne lève que `Interrupted` ; une impossibilité est dite dans `note` (et au journal)."""
+        self._purpose = purpose
         s = self.bot.transports.get()
         out = {"sent": {}, "instant": False, "note": ""}
         coords = self._coords(target)
@@ -207,6 +210,8 @@ class TransportPass(ExplorationPass):
         await human.think(self.settings)
         await human.click(page, go.first, self.settings)
         sentence = ", ".join(f"{qty} {name}" for name, qty in sent.items()) + f" de {donor} vers {target} ({METHODS[method]})"
+        if self._purpose:
+            sentence += f", pour {self._purpose}"
         return await self._confirm_send(before, rates, at, sent, sentence)
 
     async def _confirm_send(self, before: dict, rates: dict, at: float, sent: dict[str, int], sentence: str) -> tuple[dict[str, int], str]:
