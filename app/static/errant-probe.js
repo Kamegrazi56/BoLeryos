@@ -20,6 +20,9 @@
     return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : text || "";
   }
 
+  // La liste se vide chaque jour : dans « Rapport du », seule l'heure compte (« 06/12/2026 09:54 » → « 09:54 »).
+  const timeOnly = (text) => { const m = /(\d{1,2}:\d{2})(?::\d{2})?\s*$/.exec(text || ""); return m ? m[1] : text || ""; };
+
   function statusLine(s) {
     const counts = `${s.probed} planète(s) sondée(s), ${s.over} retenue(s), ${s.skipped} écartée(s)${s.errors ? `, ${s.errors} erreur(s)` : ""}`;
     if (s.running) return `Sondage en cours (${methodLabel(s.method)}, ${s.planet}) — ${s.message} : ${s.sent}/${s.count} lancé(s) — ${counts}.`;
@@ -62,8 +65,8 @@
     const minimums = data.settings.minimums;
     const amounts = data.resources.map((name) => el("td", { className: "num" + (minimums[name] > 0 && r.resources[name] >= minimums[name] ? " over" : ""), textContent: number(r.resources[name]) }));
     return el("tr", { className: r.attacked ? "attacked" : "" }, el("td", { textContent: r.name }), el("td", { textContent: data.factions[r.faction] || "inconnue" }),
-      el("td", {}, el("span", { textContent: `${r.planet} — ${r.address} ` }), window.errantCopyButton(r.address)),
-      ...amounts, el("td", { textContent: r.report_at || stamp(r.at) }), el("td", { textContent: methodLabel(r.method) }), el("td", {}, attackedButton(r)));
+      el("td", {}, el("span", { textContent: `${r.planet} — ${r.address} ` }), window.errantCopyButton(r.address)), el("td", { className: "attack-cell" }, attackedButton(r)),
+      ...amounts, el("td", { textContent: timeOnly(r.report_at || stamp(r.at)) }), el("td", { textContent: methodLabel(r.method) }));
   }
 
   // Une faction inconnue du jeu reste visible tant que « inconnue » n'est pas décochée : on la range sous la clé « inconnue ».
