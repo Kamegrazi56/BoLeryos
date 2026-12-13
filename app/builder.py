@@ -21,7 +21,7 @@ import asyncio
 import time
 from datetime import datetime
 
-from . import human, interruptions
+from . import hangars, human, interruptions
 from .constructions import BUILDINGS, MODE_ORDER, mode_of
 from .durations import parse_duration  # noqa: F401 - réexporté : d'autres modules l'importent d'ici
 from .numbers import norm, parse_amount
@@ -146,11 +146,14 @@ MARK_UPGRADE_JS = """
 }
 """
 
-# Stocks de la planète active (en-tête) : éléments au libellé « FER : 104,334 M ».
+# Stocks de la planète active (en-tête) : éléments au libellé « FER : 104,334 M ». La liste des planètes des utilitaires (même
+# fermée, elle est dans la page) porte les mêmes libellés pour TOUTES les planètes : on l'écarte, sinon une planète voisine
+# pourrait être lue à la place de la planète active (relevé Kael du 13/12).
 READ_STOCKS_JS = """
 () => {
   const out = {};
   for (const el of document.querySelectorAll('[aria-label]')) {
+    if (el.closest('[data-testid="planet-utility-scroll"]')) continue;
     const m = /^(FER|CRISTAL|ÉTHER)\\s*:\\s*(.+)$/i.exec(el.getAttribute('aria-label') || '');
     if (m) out[m[1][0].toUpperCase() + m[1].slice(1).toLowerCase()] = m[2];
   }
@@ -200,6 +203,8 @@ class ConstructionPass:
         # Planète → ce qu'on sait d'elle depuis sa dernière visite : {"end": fin de file (epoch), "wait": arrivée du transport
         # (epoch), "loop": vrai si elle attend des ressources sans transport en route (le minuteur du joueur sert de contrôle)}.
         self._states: dict[str, dict] = {}
+        self._cap_warned: set[tuple[str, str]] = set()  # (planète, bâtiment) déjà signalés « hangar trop petit » (une phrase par blocage)
+        self._cap_unread: set[str] = set()  # planètes dont la capacité des hangars n'a pas pu être lue (signalé une fois)
 
     # ------------------------------------------------------------------ accès à la page
     @property
@@ -361,6 +366,36 @@ class ConstructionPass:
     async def _remember(self, planet: str, read=None) -> None:
         """Note ce que la page affiche une fois la planète traitée, pour détecter une page pas encore rafraîchie ensuite."""
         self._last_planet, self._last_sig = planet, await self._signature(read)
+
+    # ------------------------------------------------------------------ sécurité des hangars (GRAZI-262)
+    async def _capacities(self, planet: str) -> dict[str, float] | None:
+        """Capacité de chaque hangar de la planète, lue dans la liste des planètes du jeu ; None si elle n'est pas lisible
+        (la sécurité ne bloque alors rien : on ne devine pas, et on le dit une fois dans le journal)."""
+        try:
+            caps = hangars.capacities_of(await self.page.evaluate(hangars.READ_CAPACITIES_JS), planet)
+        except Exception as exc:  # noqa: BLE001 - un relevé qui échoue ne doit pas arrêter les constructions
+            caps, why = None, f" ({type(exc).__name__})"
+        else:
+            why = ""
+        if caps is None and planet not in self._cap_unread:
+            self._cap_unread.add(planet)
+            self.bot.log(f"Constructions : capacité des hangars illisible sur {planet}{why}, la sécurité des hangars ne bloque rien ici.", "warn", event=True)
+        elif caps is not None:
+            self._cap_unread.discard(planet)
+        return caps
+
+    def _hangar_block(self, planet: str, label: str, card: Card, caps: dict[str, float] | None) -> bool:
+        """Vrai si un hangar de la planète ne peut pas contenir le coût de la carte : ni transport ni lancement (une phrase au journal)."""
+        key = (planet, label)
+        blocked = hangars.too_small(card.costs, caps) if caps else {}
+        if not blocked:
+            self._cap_warned.discard(key)
+            return False
+        if key not in self._cap_warned:
+            self._cap_warned.add(key)
+            self.bot.log(f"Construction non lancée, aucun transport : {label} niveau {(card.level or 0) + 1} sur {planet} — "
+                         f"{hangars.describe(blocked)}.", "warn", event=True, kind="attention")
+        return True
 
     # ------------------------------------------------------------------ lancement
     async def _upgrade(self, label: str) -> None:
@@ -587,6 +622,7 @@ class ConstructionPass:
             self._note(planet, end=end)
             return None
         lacking, cooled = False, 0.0
+        caps = await self._capacities(planet)  # lu une fois par visite : la capacité ne change qu'en améliorant un hangar
         for line in queue:  # ordre de la liste = priorité
             label = self._labels[line["building"]]
             found = cards.get(norm(label))
@@ -598,6 +634,11 @@ class ConstructionPass:
             cool = self._cooldown.get((planet, line["building"]), 0.0)
             if cool > time.monotonic():
                 cooled = max(cooled, time.time() + cool - time.monotonic())  # fin estimée, faute de bannière lue
+                continue
+            if self._hangar_block(planet, label, card, caps):  # hangar trop petit : le coût ne tiendrait jamais, rien ne part
+                lacking = True
+                if strict:
+                    break
                 continue
             if card.disabled:
                 lacking = True

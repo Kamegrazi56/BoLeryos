@@ -111,6 +111,7 @@ def initial_state():
         "close_on_select": True,
         "route_names": False,  # vrai : la page Opérations affiche un mouvement de flotte qui cite les planètes (nom + adresse), comme Kael le 02/12
         "no_debit": False,
+        "no_caps": False,  # vrai : la liste des planètes n'affiche pas les capacités des hangars (« N cap. »)
         "slow_build": False,  # vaisseaux et composants : l'effectif n'augmente qu'à la fin de la fabrication
         "popup_after_click": False,
         "long_warning": False,  # vrai : encart « Production longue » dans la page (comme le vrai jeu) ; « native » : confirm() du navigateur
@@ -197,7 +198,7 @@ def initial_state():
         "empire_reversed": False,  # Empire › Inventaire : colonnes des planètes dans l'ordre inverse (le joueur peut les réordonner)
         "ship_mode": "assemblages",  # mode de production affiché sur les cartes de vaisseaux (« Construction » à choisir)
         "planets": [
-            {"name": n, "coords": c, "energy": e, "stocks": copy.deepcopy(s), "busy": False, "buildings": _buildings(), "prod": _prod_items(),
+            {"name": n, "coords": c, "energy": e, "stocks": copy.deepcopy(s), "caps": {"Fer": 1e12, "Cristal": 1e12, "Éther": 1e12}, "busy": False, "buildings": _buildings(), "prod": _prod_items(),
              "units": _exp_units(i)}
             for i, ((n, c, e), s) in enumerate(zip(planets, stocks))
         ],
@@ -725,6 +726,10 @@ function render() {
   const rowTag = state.planet_rows ? 'div' : 'button'; // planet_rows : entrées qui ne sont pas des boutons (vrai jeu, 20/11)
   const planets = state.planets.map((pl, i) => `<${rowTag} class="pl" data-i="${i}"><span>${pl.name}</span><span>${pl.coords}</span>`
     + `<span>${md(pl.stocks.Fer)}</span><span>${md(pl.stocks.Cristal)}</span><span>${md(pl.stocks['Éther'])}</span></${rowTag}>`).join('');
+  // Liste des planètes des utilitaires (relevé Kael du 13/12) : dans la page même panneau fermé, jamais visible ;
+  // « FER : n » puis un élément role="meter" « N cap. » par ressource.
+  const capsPanel = () => state.no_caps ? '' : '<div data-testid="planet-utility-scroll" hidden>' + state.planets.map((pl) => `<div class="planet-utility-row"><button type="button" aria-label="${pl.name} ${pl.coords}"></button>`
+    + ['Fer', 'Cristal', 'Éther'].map((r) => `<span aria-label="${r.toUpperCase()} : ${int(pl.stocks[r])}"></span><span role="meter" aria-label="${int(pl.caps[r])} cap."></span>`).join('') + '</div>').join('') + '</div>';
   document.getElementById('root').innerHTML =
     `<div class="gamehdr"><button type="button"><span class="gclock">${clockText(new Date())}</span></button></div>`
     + '<div class="launcher"><button id="open-planets"><span class="sr-only">Planètes / Favoris / Piliers</span></button><button hidden><span class="sr-only">Planètes</span></button><button id="open-sensors"><span class="sr-only">Capteurs</span><span class="game-utility-badge game-utility-badge--fleet">' + state.movements.length + '</span></button>'
@@ -742,7 +747,7 @@ function render() {
     + '<button class="nav" data-s="specialized"><span class="sr-only">Appareils spécialisés</span></button><button class="nav" data-s="defense"><span class="sr-only">Défenses</span></button><button class="nav" data-s="operations"><span class="sr-only">Opérations</span></button><button class="nav" data-s="galaxy"><span class="sr-only">Galaxie</span></button>'
     + '<button><span class="sr-only">Vue d’ensemble</span></button></nav>'
     + `<div id="overlay" ${overlayOpen ? '' : 'hidden'}><button id="close-ov">Fermer</button><button>Arrêter la rotation</button>${planets}</div>`
-    + sensors()
+    + sensors() + capsPanel()
     + (state.bonus ? '<button type="button" data-guidance-target="activity-bonus" id="bonus"><span data-testid="navigation-bonus-pulse" aria-hidden="true"></span>Bonus</button>' : '')
     + (ui.bonusMsg ? `<div class="bonus-toast">${ui.bonusMsg}</div>` : '')
     + (state.popup ? '<div role="dialog"><button>Confirmer</button></div>' : '') + ruinOverlays();
@@ -1803,7 +1808,7 @@ def create_mock_game() -> FastAPI:
         app.state.game = initial_state()
         patch = await request.json() if (await request.body()) else {}
         g = app.state.game
-        for key in ("close_on_select", "no_debit", "popup_after_click", "require_auth", "slow_build", "slow_tabs", "long_warning", "wipe_target", "empire_reversed", "planet_rows", "cost_labels", "route_names", "queue_seconds"):
+        for key in ("close_on_select", "no_debit", "popup_after_click", "require_auth", "slow_build", "slow_tabs", "long_warning", "wipe_target", "empire_reversed", "planet_rows", "cost_labels", "route_names", "queue_seconds", "no_caps"):
             if key in patch:
                 g[key] = patch[key]
         for index, levels in (patch.get("levels") or {}).items():  # niveaux de bâtiments imposés : {index de planète: {nom: niveau}}
@@ -1830,6 +1835,12 @@ def create_mock_game() -> FastAPI:
     async def info():
         g = app.state.game
         return {"logged_in": g["logged_in"], "login_attempts": g["login_attempts"]}
+
+    @app.post("/api/_caps")
+    async def set_caps(request: Request):
+        body = await request.json()
+        app.state.game["planets"][int(body["index"])]["caps"].update(body["caps"])
+        return {"ok": True}
 
     @app.post("/api/_stocks")
     async def set_stocks(request: Request):
