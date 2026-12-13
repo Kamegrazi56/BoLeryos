@@ -1,0 +1,13 @@
+/* ------------------------------------------------------------------ courbe des points du compte (Accueil) */
+.points-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-6); margin: var(--sp-3) 0; color: var(--text-secondary); font-size: var(--fs-label); }
+.points-now { color: var(--text-primary); font-family: var(--font-mono); font-size: var(--fs-h3); }
+.points-up { color: var(--state-ok); }
+.points-down { color: var(--state-err); }
+.points-chart { margin: var(--sp-3) 0; }
+.points-svg { display: block; max-width: 100%; height: auto; }
+.points-grid { stroke: var(--border); stroke-width: 1; }
+.points-axis { fill: var(--text-muted); font-family: var(--font-mono); font-size: 11px; }
+.points-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.points-dot { fill: var(--bg-surface); stroke: var(--accent); stroke-width: 2; }
+.points-dot:last-of-type { fill: var(--accent); }
+.points-dot:hover { fill: var(--accent); filter: var(--halo-filter); }

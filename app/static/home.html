@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/static/tokens.css">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/icons.css">
+  <link rel="stylesheet" href="/static/points-chart.css">
 </head>
 <body data-page="home">
   <header class="top">
@@ -57,6 +58,16 @@
     </section>
 
     <div id="instance-view">
+    <section class="card" aria-labelledby="points-title">
+      <h2 id="points-title">Points du compte</h2>
+      <div id="points-summary" class="points-summary"></div>
+      <div id="points-chart" class="points-chart"></div>
+      <div class="row">
+        <button id="points-read" type="button">Relever maintenant</button>
+        <span id="points-msg" class="msg" role="status"></span>
+      </div>
+      <p id="points-hint" class="hint"></p>
+    </section>
     <div class="grid-2">
       <section class="card" aria-labelledby="planets-title">
         <h2 id="planets-title">Mes planètes</h2>
@@ -74,5 +85,6 @@
   <script src="/static/instance.js"></script>
   <script src="/static/shell.js"></script>
   <script src="/static/home.js"></script>
+  <script src="/static/points-chart.js"></script>
 </body>
 </html>

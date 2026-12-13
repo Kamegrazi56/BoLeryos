@@ -62,6 +62,7 @@ from .probe_routes import install_probes
 from .roi import build_rows
 from .combat_recycle_routes import install_combat_recycle
 from .device_routes import install_devices
+from .points_routes import install_points
 from .foundry_routes import install_foundry
 from .ruin_routes import install_ruins
 from .feature_hours import FEATURES as FEATURE_HOURS
@@ -648,6 +649,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     install_probes(app, bot, _check_origin, _known_planets)
     install_devices(app, bot, _check_origin, _known_planets)
+    install_points(app, bot, _check_origin)
 
     def _inventory() -> dict:
         return {**bot.inventory.get(), "reading": bot.inventory_reader.reading}

@@ -15,6 +15,7 @@ from .planets import GameUiError, Interrupted, PlanetsReader
 from .shipyard import ModelScanner
 from .preferences import Preferences
 from .scan_cache import ScanCache, age_of, describe_age, is_fresh, scope_of
+from .account_points import day_of
 
 SCAN_AUTO_ATTEMPTS = 3  # tentatives du scan de démarrage par connexion (pas d'acharnement si le jeu change)
 NO_UNIVERSE_WAIT = "sur la page des serveurs, aucun univers choisi"  # attente normale : ni alerte ni événement
@@ -61,6 +62,9 @@ class ConnectionSupervisor:
         self._inventory_attempts = 0
         self._explo_models_done_session = False
         self._explo_models_attempts = 0
+        self._points_done_session = False  # les points du compte ont été relevés pour cette connexion (GRAZI-267)
+        self._points_attempts = 0  # tentatives du jour en cours (le compteur repart à zéro chaque jour)
+        self._points_day = ""
         # Connexion automatique
         self.connection = ""  # état affiché dans l'interface
         self._keeper: asyncio.Task | None = None
@@ -238,6 +242,7 @@ class ConnectionSupervisor:
             self._pillars_done_session, self._pillars_attempts = False, 0
             self._inventory_done_session, self._inventory_attempts = False, 0
             self._explo_models_done_session, self._explo_models_attempts = False, 0
+            self._points_done_session = False
         if screen == "game":
             self._universe_attempts = 0
             if not self._in_game:  # arrivée (ou retour) dans la partie
@@ -333,6 +338,23 @@ class ConnectionSupervisor:
             self._explo_models_attempts += 1
             result = await explorer.scan_models("démarrage")  # modèles Piliers et Flotte (lecture seule)
             self._explo_models_done_session = not result.get("error")
+        await self._read_points()
+
+    async def _read_points(self) -> None:
+        """Points et classement du compte : un relevé au démarrage de chaque connexion, puis un par nouveau jour (la courbe de
+        l'Accueil veut un point par jour même si le bot reste connecté plusieurs jours). Lecture seule, au plus SCAN_AUTO_ATTEMPTS essais par jour."""
+        b, reader = self.bot, getattr(self.bot, "points_reader", None)
+        if reader is None:
+            return
+        today = day_of(time.time())
+        if today != self._points_day:
+            self._points_day, self._points_attempts = today, 0
+        if (self._points_done_session and not reader.due_today()) or self._points_attempts >= SCAN_AUTO_ATTEMPTS or b.work.locked():
+            return
+        self._points_attempts += 1
+        source = "nouveau jour" if self._points_done_session else "démarrage"
+        result = await reader.refresh(source)
+        self._points_done_session = self._points_done_session or (not result["error"] and not reader.due_today())
 
     def reset_connection(self) -> None:
         """Nouveaux identifiants ou nouvelle demande : les blocages de connexion précédents tombent."""

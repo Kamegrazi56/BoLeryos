@@ -125,6 +125,10 @@ class GameHandle:
         """Errants de la carte du faux jeu : {owner, faction, planet, address, points} ; `expire` : « consultation expirée » au premier affichage (`"retour"` : aussi à chaque retour sur « Secteurs »)."""
         httpx.post(self.url + "/api/_errants", json={"rows": rows, "expire": expire}, timeout=5).raise_for_status()
 
+    def set_account(self, **values) -> None:
+        """Page « Vue d'ensemble » du faux jeu : points, rank, players ; hidden=True fait disparaître le panneau."""
+        httpx.post(self.url + "/api/_account", json=values, timeout=5).raise_for_status()
+
     def set_hack(self, **values) -> None:
         httpx.post(self.url + "/api/_hack", json=values, timeout=5).raise_for_status()
 

@@ -147,6 +147,7 @@ def initial_state():
         "hack": {"busy": False, "active": None, "no_effect": False},
         # Bonus d'activité : bouton présent seulement quand un gain est disponible (vrai jeu, 07/11)
         "bonus": False,
+        "account": {"points": 1234567, "rank": 31, "players": 886},  # page « Vue d'ensemble » : points du compte et classement (GRAZI-267)
         # Recyclage des ruines (événement « Ruée de Ruines ») : désactivé par défaut, réglé par les tests (`/api/_ruins`)
         "ruins_on": False, "errant_rows": [], "errant_expire": False, "ruins": [], "recyclers": {}, "recycle_travel": {}, "recycle_blocked": False, "wave_popup": None,
         # Fonderie (événement « Fonderies Khar'Zul ») : attaques groupées affichées dans Opérations (`/api/_foundry`)
@@ -611,6 +612,16 @@ const EMPIRE_GROUPS = [
   ['Installations techniques', ['Usine Robot', 'Chantier Spatial', 'Centre de Recherche', 'Caserne', 'Institut de Formation', 'Tour à Résonance',
                                 'Matrice de Coalescence', 'Terraformeur']],
 ];
+// Vue d'ensemble (relevée sur le vrai jeu, Asterion, 13/12) : panneau de gauche avec deux cartes « libellé puis valeur »
+// (Points, Classement « rang / joueurs »). `account.hidden` : panneau absent (le jeu a changé) ; `account.late_ms` : il arrive en retard.
+function overviewMain() {
+  const a = state.account || {};
+  if (a.hidden) return '<h2>Vue d’ensemble</h2>';
+  const big = (n) => String(n).replace(/\\B(?=(\\d{3})+(?!\\d))/g, String.fromCharCode(8239));
+  const card = (label, value) => `<div><div class="lbl">${label}</div><div class="val">${value}</div></div>`;
+  return '<h2>Vue d’ensemble</h2><aside class="overview-panel"><section><h2>Joueur</h2></section><div class="grid">'
+    + card('Points', big(a.points)) + card('Classement', `${a.rank} / ${a.players}`) + '</div></aside>';
+}
 function empireMain() {
   const tabs = [['dash', 'Tableau de bord'], ['inv', 'Inventaire']].map(([k, n]) =>
     `<button type="button" role="tab" class="etab" data-k="${k}" aria-selected="${ui.empireTab === k}">${n}</button>`).join('');
@@ -720,7 +731,7 @@ function render() {
   if (!state) return;
   const p = state.planets[state.active], s = sec();
   const title = {buildings: 'Industrie', facilities: 'Infrastructures', tech: 'Laboratoire'}[s] || 'Vue';
-  const isProd = ['staff', 'shipyard', 'specialized', 'defense', 'operations', 'galaxy', 'alliance', 'missions', 'empire'].includes(s);
+  const isProd = ['staff', 'shipyard', 'specialized', 'defense', 'operations', 'galaxy', 'alliance', 'missions', 'empire', 'overview'].includes(s);
   let cards = '';
   if (isProd) cards = '';
   else if (s === 'tech') cards = state.tech.filter((t) => t.tab === ui.techTab).map((t) => techCard(p, t, state.research_busy)).join('');
@@ -743,7 +754,7 @@ function render() {
     + `<div class="res"><div aria-label="FER : ${big(p.stocks.Fer)}"><span>${big(p.stocks.Fer)}</span><span>FER</span></div><div aria-label="CRISTAL : ${big(p.stocks.Cristal)}"><span>${big(p.stocks.Cristal)}</span><span>CRISTAL</span></div>`
     + `<div aria-label="ÉTHER : ${big(p.stocks['Éther'])}"><span>${big(p.stocks['Éther'])}</span><span>ÉTHER</span></div><div><span>${int(p.energy)}</span><span>ÉNERGIE</span></div>`
     + '<div><span>4 808</span><span>ASTRIUM</span></div><div><span>492</span><span>ÉCHOS</span></div></div>'
-    + (isProd ? `<main${s === 'galaxy' && state.ruins_on ? ' aria-label="Carte continue de la galaxie"' : ''}>${s === 'operations' ? opsMain() : s === 'galaxy' ? galaxyMain() : s === 'alliance' ? allianceMain() : s === 'missions' ? missionsMain() : s === 'empire' ? empireMain() : prodMain(p, s)}</main>` : `<main><h2>${title}</h2>${(s === 'buildings' || s === 'facilities') ? '<div>' + [['buildings', 'Industrie'], ['facilities', 'Infrastructures']].map(([k, n]) => `<button type="button" role="tab" class="tabnav" aria-selected="${k === s}" data-s="${k}">${n}</button>`).join('') + '</div>' : ''}${s === 'tech' ? '<div>' + ['Civil', 'Militaire'].map((n) => `<button type="button" role="tab" class="techtab" aria-selected="${n === ui.techTab}" data-t="${n}">${n}</button>`).join('') + '</div>' : ''}${(s === 'buildings' || s === 'facilities') ? queueBanner('build', p) : s === 'tech' ? queueBanner('tech', p) : ''}<div class="grid">${cards}</div></main>`)
+    + (isProd ? `<main${s === 'galaxy' && state.ruins_on ? ' aria-label="Carte continue de la galaxie"' : ''}>${s === 'operations' ? opsMain() : s === 'galaxy' ? galaxyMain() : s === 'alliance' ? allianceMain() : s === 'missions' ? missionsMain() : s === 'empire' ? empireMain() : s === 'overview' ? overviewMain() : prodMain(p, s)}</main>` : `<main><h2>${title}</h2>${(s === 'buildings' || s === 'facilities') ? '<div>' + [['buildings', 'Industrie'], ['facilities', 'Infrastructures']].map(([k, n]) => `<button type="button" role="tab" class="tabnav" aria-selected="${k === s}" data-s="${k}">${n}</button>`).join('') + '</div>' : ''}${s === 'tech' ? '<div>' + ['Civil', 'Militaire'].map((n) => `<button type="button" role="tab" class="techtab" aria-selected="${n === ui.techTab}" data-t="${n}">${n}</button>`).join('') + '</div>' : ''}${(s === 'buildings' || s === 'facilities') ? queueBanner('build', p) : s === 'tech' ? queueBanner('tech', p) : ''}<div class="grid">${cards}</div></main>`)
     + '<nav><button class="nav" data-s="facilities"><span class="sr-only">Installations</span></button><button class="nav" data-s="tech"><span class="sr-only">Laboratoire</span></button>'
     + '<button class="nav" data-s="staff"><span class="sr-only">Population</span></button><button class="nav" data-s="shipyard"><span class="sr-only">Chantier spatial</span></button>'
     + '<button class="nav" data-s="specialized"><span class="sr-only">Appareils spécialisés</span></button><button class="nav" data-s="defense"><span class="sr-only">Défenses</span></button><button class="nav" data-s="operations"><span class="sr-only">Opérations</span></button><button class="nav" data-s="galaxy"><span class="sr-only">Galaxie</span></button>'
@@ -1707,6 +1718,13 @@ def create_mock_game() -> FastAPI:
             return {"ok": True}
         h["active"] = {"origin": planet["name"], "origin_coords": planet["coords"], "target": body["target"],
                        "name": row["planet"] if row else body["target"], "end": time.time() + 1800}
+        return {"ok": True}
+
+    @app.post("/api/_account")
+    async def set_account(request: Request):
+        """Crochet de test : points du compte, rang, nombre de joueurs ; `hidden` fait disparaître le panneau de la page."""
+        body, g = await request.json(), app.state.game
+        g["account"] = {**g["account"], **body}
         return {"ok": True}
 
     @app.post("/api/_errants")

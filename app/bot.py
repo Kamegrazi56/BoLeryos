@@ -37,6 +37,7 @@ from .explore import MAX_SNAPSHOTS, SNAPSHOT_JS, Recorder, should_skip_host
 from .preferences import Preferences
 from .builder import ConstructionPass
 from .constructions import ConstructionSettings
+from .account_points import PointsReader, PointsStore
 from .inventory import InventoryReader, InventoryStore
 from .roi_reader import RoiReader, RoiStore
 from . import components, devices
@@ -194,6 +195,8 @@ class BotSession:
         self.builder = ConstructionPass(self)  # lancement des constructions (clic sur « Améliorer »)
         self.inventory = InventoryStore(settings.data_dir)  # niveaux des bâtiments de chaque planète (Empire › Inventaire)
         self.inventory_reader = InventoryReader(self, self.inventory)  # relevé de l'inventaire (lecture seule)
+        self.account_points = PointsStore(settings.data_dir)  # points et classement du compte, un relevé par jour (courbe de l'Accueil)
+        self.points_reader = PointsReader(self, self.account_points)  # relevé de la page « Vue d'ensemble » (lecture seule)
         self.roi = RoiStore(settings.data_dir)  # coûts du prochain niveau des mines, par planète (ROI des constructions)
         self.roi_reader = RoiReader(self, self.roi)  # relevé de ces coûts (lecture seule)
         self.action_log = ActionLog()  # actions envoyées par la page au serveur du jeu (observation, voir action_log.py)
