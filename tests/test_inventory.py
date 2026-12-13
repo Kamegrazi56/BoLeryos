@@ -451,3 +451,27 @@ def test_a_missing_table_says_what_the_page_contained(game_client, monkeypatch):
     monkeypatch.setattr(inventory, "READ_POLL_SECONDS", 0.01)
     error = _refresh(game_client)["error"]
     assert "tableau absent ; page : onglets" in error and "tableau(x)" in error
+
+
+def _foreign_scan(bot, names):
+    bot.supervisor.scanned_planets = [{"name": n, "coords": "", "fer": 0.0, "cristal": 0.0, "ether": None} for n in names]
+
+
+def test_a_table_without_any_planet_of_the_instance_is_refused_and_the_old_one_kept(game_client, game, monkeypatch):
+    import app.inventory as inventory_module
+
+    monkeypatch.setattr(inventory_module, "FOREIGN_TABLE_RETRY_SECONDS", 0.0)
+    bot = game_client.app.state.bot
+    first = _refresh(game_client)  # relevé normal : les planètes du faux jeu
+    assert len(first["planets"]) == 3
+    _foreign_scan(bot, ["K64-Ker", "Colonie 2"])  # le scan de l'instance ne connaît aucune de ces planètes
+    again = _refresh(game_client)
+    assert "pas celui de cette instance" in again["error"]
+    assert [p["name"] for p in again["planets"]] == [p["name"] for p in first["planets"]] and again["read_at"] == first["read_at"]
+
+
+def test_a_table_with_one_known_planet_is_kept_even_with_a_new_colony(game_client, game):
+    bot = game_client.app.state.bot
+    _foreign_scan(bot, ["8-50-Concorde", "Ancienne colonie"])  # une planète connue sur deux : tableau accepté
+    inventory = _refresh(game_client)
+    assert inventory["error"] == "" and len(inventory["planets"]) == 3

@@ -31,6 +31,8 @@ TAB_NAME = "Inventaire"
 READ_ATTEMPTS = 40  # le tableau arrive un instant après le clic sur l'onglet
 READ_POLL_SECONDS = 0.25
 RECLICK_AFTER = 12  # lectures sans tableau avant de recliquer une fois sur l'onglet (le premier clic peut ne pas avoir pris)
+FOREIGN_TABLE_ATTEMPTS = 2  # lectures avant de refuser un tableau sans aucune planète de l'instance
+FOREIGN_TABLE_RETRY_SECONDS = 3.0  # pause avant de relire (laisser la page se recharger)
 
 # Ce que la page contient quand le tableau manque : état des onglets et nombre de tableaux (aucun texte de jeu).
 DIAGNOSE_INVENTORY_JS = r"""
@@ -246,13 +248,28 @@ class InventoryReader(ConstructionPass):
         return (f"onglets {', '.join(info['tabs']) or 'aucun'} ; {info['tables']} tableau(x) dont {info['visible']} visible(s), "
                 f"{info['heads']} avec en-tête, {info['grids']} grille(s) ARIA")
 
+    async def _read_of_this_universe(self) -> tuple[list[dict], dict[str, int]]:
+        """Relit l'inventaire jusqu'à ce qu'il montre au moins une planète connue de cette instance (scan). Vu sur Kael
+        le 13/12/2026 : le jeu a un jour affiché le tableau d'un autre univers (13 planètes d'Asterion pour 7 de Kael) ; le
+        garder aurait montré les mauvaises planètes jusqu'au relevé suivant. Un tableau sans aucune planète connue est
+        refusé ; une colonie neuve (inconnue du scan) ne suffit pas à le faire refuser. Sans scan, rien à comparer."""
+        known = {p["name"] for p in self.bot.supervisor.scanned_planets}
+        for attempt in range(FOREIGN_TABLE_ATTEMPTS):
+            planets, researches = await self.bot.engine.read_inventory()
+            if not known or known & {p["name"] for p in planets}:
+                return planets, researches
+            self.bot.log(f"Inventaire : le tableau ne montre aucune des {len(known)} planète(s) de cette instance "
+                         f"({len(planets)} planète(s) d'ailleurs), relevé refusé (essai {attempt + 1}).", "warn", event=True)
+            await asyncio.sleep(FOREIGN_TABLE_RETRY_SECONDS)
+        raise GameUiError("le tableau affiché n'est pas celui de cette instance (autre univers ?)")
+
     async def update(self, source: str) -> list[dict] | None:
         """Relit et enregistre ; rend les planètes qui viennent d'être lues, ou None si la lecture a échoué (l'ancien tableau
         reste affiché mais n'est plus « frais »). L'appelant tient `bot.work`. Un échec est gardé dans l'inventaire (et
         journalisé) ; seule une interruption (contrôle manuel…) remonte."""
         was_reading, self.reading = self.reading, True
         try:
-            planets, researches = await self.bot.engine.read_inventory()
+            planets, researches = await self._read_of_this_universe()
         except Interrupted:
             raise
         except Exception as exc:  # GameUiError, mais aussi erreur Playwright (navigation lente, page rechargée…) : jamais fatal
