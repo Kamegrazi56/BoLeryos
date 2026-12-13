@@ -2,6 +2,21 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { color-scheme: dark; }
+
+/* Barres de défilement : fines, sans piste visible, poignée cyan de la charte (au lieu du gris du navigateur).
+   Chromium dessine la poignée via ::-webkit-scrollbar ; Firefox n'a que scrollbar-color, d'où le @supports. */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--accent) 45%, transparent) transparent; }
+@supports selector(::-webkit-scrollbar) {
+  * { scrollbar-width: auto; scrollbar-color: auto; }
+  *::-webkit-scrollbar { width: 12px; height: 12px; }
+  *::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+  *::-webkit-scrollbar-thumb {
+    min-height: 40px; min-width: 40px; border: 4px solid transparent; border-radius: 999px; background-clip: padding-box;
+    background-color: color-mix(in srgb, var(--accent) 40%, transparent); transition: background-color var(--dur-fast);
+  }
+  *::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--accent) 75%, transparent); }
+  *::-webkit-scrollbar-thumb:active { background-color: var(--accent); }
+}
 body {
   margin: 0;
   min-height: 100vh;

@@ -93,6 +93,7 @@ Signature : **coins coupés** (angles biseautés en haut à gauche et en bas à 
 - Surfaces au repos : bordure de **1 px** (`border`), **aucune ombre**.
 - Surfaces flottantes (menus, fenêtres) : une ombre douce (`drop-shadow(0 12px 20px rgba(0, 0, 0, 0.6))`), appliquée sur un conteneur parent.
 - Les coins coupés se font avec `clip-path`. Limite connue (identique au bot actuel) : la bordure ne suit pas le coin biseauté ; un `clip-path` rogne aussi l'ombre et le contour de focus, d'où le parent qui porte le `filter`.
+- **Barres de défilement** (GRAZI-253) : fines (12 px de zone, poignée de 4 px), sans piste visible, poignée arrondie **cyan de l'accent** (40 %, 75 % au survol, 100 % pendant le glisser) au lieu du gris du navigateur ; règle globale dans `style.css` (Chromium via `::-webkit-scrollbar`, Firefox via `scrollbar-color`).
 
 ## Phase 6 — Icônes
 

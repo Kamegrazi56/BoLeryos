@@ -1511,3 +1511,13 @@ def test_settings_menu_and_panel_scroll_on_their_own_without_moving_the_page(ui)
     after = page.evaluate(read)
     assert after["panels"] > 0 and after["side"] == moved["side"] and after["page"] == 0
     assert errors == []
+
+
+def test_scrollbars_use_the_accent_colour_instead_of_the_browser_grey(ui):
+    page, errors, app = ui
+    css = page.request.get(page.base + "/static/style.css").text()
+    thumb = css.split("*::-webkit-scrollbar-thumb {")[1].split("}")[0]
+    hover = css.split("*::-webkit-scrollbar-thumb:hover {")[1].split("}")[0]
+    # poignée cyan de la charte (pas de gris), plus vive au survol ; Firefox : scrollbar-color sur l'accent
+    assert "var(--accent)" in thumb and "var(--accent)" in hover and "999px" in thumb
+    assert "scrollbar-color: color-mix(in srgb, var(--accent)" in css
