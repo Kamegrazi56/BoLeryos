@@ -126,6 +126,7 @@ def test_the_daily_quota_and_the_active_places_are_respected(game_client, game):
     assert [(a["planet"], a["copies"]) for a in _launched(game)] == [(CONCORDE, 1)]
     assert any("1 expédition(s) sur 2 demandées" in e["msg"] and "quota quotidien" in e["msg"] for e in _bot(game_client).events(20))
     assert "quota quotidien atteint (46/46)" in _run(game_client)  # plus rien : le passage s'arrête
+    _bot(game_client).explorer._quota_day = "veille"  # le lendemain : le bot repart normalement (GRAZI-273)
     game.set_exp(daily=3, active=9, active_max=10)  # une seule place active libre
     _set(game_client, copies=1, planets=[{"name": CONCORDE, "copies": 2}, {"name": EGIDE, "copies": 1}])
     result = _run(game_client)

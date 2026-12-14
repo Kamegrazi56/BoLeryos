@@ -22,6 +22,7 @@ import time
 from . import builder, human, interruptions
 from .builder import UNCONFIRMED_LIMIT, ConstructionPass
 from .exploration_returns import ReturnsTimer
+from .exploration_quota import QuotaGuard
 from .exploration_auto import auto_fill
 from .exploration_units import UnitMemory
 from .exploration_map import formula_distance, nearest_from_objects, parse_address  # noqa: F401 — réexportés (tests)
@@ -218,7 +219,7 @@ def compact(address: str) -> str:
 
 
 # ------------------------------------------------------------------------------ passage
-class ExplorationPass(ReturnsTimer, ConstructionPass):
+class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
     """Relevé du jour puis lancement des explorations, planète par planète, dans les limites du compte."""
 
     feature_id = "explorations"
@@ -538,8 +539,11 @@ class ExplorationPass(ReturnsTimer, ConstructionPass):
     # ------------------------------------------------------------------ lancement
     async def run_pass(self) -> str:
         """Un lancement par planète, avec l'envoi de la planète (commun ou le sien) et ses expéditions simultanées."""
+        if self.quota_blocked():  # quota du jour atteint puis revérifié : on n'ouvre même pas le jeu
+            return "quota quotidien atteint : plus aucune exploration aujourd'hui, reprise demain"
         s = self.store.get()
         self._certain = False  # les retours ne sont sûrs qu'après une lecture réussie en fin de passage
+        stale = self.last_counters  # relu pendant le passage : sert à savoir si le quota est atteint à la fin
         common_used = not (s["per_planet"] and s["planets"] and all(p["send"] for p in s["planets"]))
         if common_used and not self._composed(s):
             return "composition non réglée (onglet Exploration), rien à lancer"
@@ -583,7 +587,23 @@ class ExplorationPass(ReturnsTimer, ConstructionPass):
         tracked = await self._track_returns(todo[0]["method"])
         # Planète sautée, quota du jour ou places de mission du compte épuisés : ce n'est pas un retour d'exploration qui les libère.
         self._certain = tracked and not skipped and not stop.startswith(("quota", "plus de place de mission"))
+        if note := self.note_quota(stop.startswith("quota") or self._quota_full(stale)):
+            self.bot.log(note, event=True)
         return self._summary(launched, skipped, stop)
+
+    def _quota_full(self, stale: dict | None) -> bool:
+        """Vrai si un compteur lu pendant ce passage (pas `stale`, celui d'avant) montre le quota atteint, y compris après un lancement."""
+        if self.last_counters is stale:
+            return False
+        daily = (self.last_counters or {}).get("daily")
+        return bool(daily) and daily[0] >= daily[1]
+
+    def next_due(self) -> float | None:
+        """Quota atteint et revérifié : prochain passage demain ; sinon, le plus proche retour d'exploration."""
+        return self.tomorrow() if self.quota_blocked() else super().next_due()
+
+    def needs_loop(self) -> bool:
+        return False if self.quota_blocked() else super().needs_loop()
 
     @staticmethod
     def _composed(plan: dict) -> bool:
