@@ -400,6 +400,13 @@ tr:nth-child(even) td { background: var(--accent-faint); }
 .log div.error { color: var(--state-err); }
 .log div.warn { color: var(--state-warn); }
 .log .ts { color: var(--text-secondary); margin-right: 8px; }
+/* Heure et texte en deux colonnes : un texte long reste dans sa colonne au lieu de passer sous l'heure. */
+.log .log-line { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 8px; align-items: start; }
+.log .log-line .ts { margin-right: 0; }
+.log .log-line .log-text { overflow-wrap: anywhere; }
+.fold-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.fold-head h2 { margin: 0; }
+#captures-body { margin-top: var(--sp-3); }
 .tabpanel .log { height: calc(100vh - 290px); min-height: 260px; }
 .captures { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin-top: 12px; max-height: 380px; overflow-y: auto; }
 .capture { display: block; color: inherit; text-decoration: none; border: 1px solid var(--border); border-radius: var(--r-field); overflow: hidden; }

@@ -33,11 +33,14 @@ function render(data) {
   const stick = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 8;
   logBox.replaceChildren(...data.logs.map((entry) => {
     const row = document.createElement("div");
-    row.className = entry.level;
+    row.className = `log-line ${entry.level}`;
     const ts = document.createElement("span");
     ts.className = "ts";
     ts.textContent = entry.ts;
-    row.append(ts, document.createTextNode(entry.msg));
+    const msg = document.createElement("span");
+    msg.className = "log-text";
+    msg.textContent = entry.msg;
+    row.append(ts, msg);
     return row;
   }));
   if (stick) logBox.scrollTop = logBox.scrollHeight;

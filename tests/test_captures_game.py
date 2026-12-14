@@ -21,6 +21,11 @@ def test_a_real_warning_keeps_a_real_jpeg_and_the_follow_up_page_shows_it(ui, tm
     bot.captures = ErrorCaptures(str(tmp_path))
     page.goto(page.base + "/suivi")
     page.wait_for_function("document.querySelector('#captures').textContent.includes('Aucune capture')", timeout=10000)
+    # GRAZI-277 : la section est repliée au départ (titre + bouton), le bouton la déplie puis la replie.
+    assert not page.is_visible("#captures-body") and page.get_attribute("#captures-toggle", "aria-expanded") == "false"
+    page.click("#captures-toggle")
+    assert page.is_visible("#captures-body") and page.get_attribute("#captures-toggle", "aria-expanded") == "true"
+    assert page.inner_text("#captures-toggle") == "Replier"
 
     loop = bot._page._loop  # la boucle du serveur, où vit le bot (celle de Playwright)
     loop.call_soon_threadsafe(bot.log, "Sondage des Errants : la page Galaxie ne s'affiche pas.", "warn", True)
@@ -38,3 +43,20 @@ def test_a_real_warning_keeps_a_real_jpeg_and_the_follow_up_page_shows_it(ui, tm
     page.click("#captures-clear")
     page.wait_for_function("document.querySelector('#captures').textContent.includes('Aucune capture')", timeout=10000)
     assert bot.captures.entries() == [] and errors == []
+
+
+def test_a_long_log_message_stays_beside_its_time_not_under_it(ui):  # noqa: F811
+    """GRAZI-277 : un texte long du journal reste dans sa colonne, à droite de l'heure."""
+    page, errors, app = ui
+    bot = app.state.bot
+    page.goto(page.base + "/suivi")
+    loop = bot._page._loop
+    loop.call_soon_threadsafe(bot.log, "Texte très long " + "mot " * 200, "warn", True)
+    page.wait_for_function("document.querySelector('#log .log-line .log-text')", timeout=10000)
+    boxes = page.evaluate(
+        "(() => { const l = document.querySelector('#log .log-line'); const t = l.querySelector('.ts').getBoundingClientRect();"
+        " const m = l.querySelector('.log-text').getBoundingClientRect(); return [t.right, m.left, t.top, m.top, m.height, t.height]; })()")
+    ts_right, msg_left, ts_top, msg_top, msg_height, ts_height = boxes
+    assert msg_left >= ts_right and abs(msg_top - ts_top) < 2  # à droite de l'heure, sur la même ligne de départ
+    assert msg_height > ts_height * 2  # le texte long passe bien à la ligne, mais dans sa colonne
+    assert errors == []

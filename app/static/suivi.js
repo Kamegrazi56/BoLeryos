@@ -19,7 +19,7 @@ function renderLog() {
     box.replaceChildren(el("div", { className: "empty-state", textContent: empty }));
     return;
   }
-  box.replaceChildren(...shown.map((e) => el("div", { className: e.level }, el("span", { className: "ts", textContent: e.ts }), e.msg)));
+  box.replaceChildren(...shown.map((e) => el("div", { className: `log-line ${e.level}` }, el("span", { className: "ts", textContent: e.ts }), el("span", { className: "log-text", textContent: e.msg }))));
   if (atTop) box.scrollTop = 0;
   else box.scrollTop += box.scrollHeight - before;
 }
@@ -51,6 +51,13 @@ refresh();
 setInterval(refresh, 2000);
 
 // ------------------------------------------------------------------------------------ captures d'écran des erreurs
+// Section repliée au départ : seuls le titre et le bouton à droite sont visibles (les images ne se chargent qu'à l'ouverture).
+$("captures-toggle").addEventListener("click", () => {
+  const open = $("captures-body").hidden; // hidden = replié : le clic l'ouvre
+  $("captures-body").hidden = !open;
+  $("captures-toggle").setAttribute("aria-expanded", String(open));
+  $("captures-toggle").textContent = open ? "Replier" : "Déplier";
+});
 let shownCaptures = null; // null : rien encore dessiné (une liste vide doit afficher son message)
 function renderCaptures(list) {
   const key = list.map((c) => c.name).join("|");
