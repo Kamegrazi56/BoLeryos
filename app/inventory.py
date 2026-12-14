@@ -257,9 +257,12 @@ class InventoryReader(ConstructionPass):
         for attempt in range(FOREIGN_TABLE_ATTEMPTS):
             planets, researches = await self.bot.engine.read_inventory()
             if not known or known & {p["name"] for p in planets}:
+                if attempt:  # un tableau d'ailleurs a été écarté puis corrigé par la relecture : à noter, pas à signaler
+                    self.bot.log(f"Inventaire : le premier tableau était celui d'un autre univers, relu correctement (essai {attempt + 1}).")
                 return planets, researches
+            # Pas d'alerte ici : tant qu'une relecture peut corriger, le journal ne signale rien (seul l'échec final est une alerte).
             self.bot.log(f"Inventaire : le tableau ne montre aucune des {len(known)} planète(s) de cette instance "
-                         f"({len(planets)} planète(s) d'ailleurs), relevé refusé (essai {attempt + 1}).", "warn", event=True)
+                         f"({len(planets)} planète(s) d'ailleurs), relecture (essai {attempt + 1}).")
             await asyncio.sleep(FOREIGN_TABLE_RETRY_SECONDS)
         raise GameUiError("le tableau affiché n'est pas celui de cette instance (autre univers ?)")
 

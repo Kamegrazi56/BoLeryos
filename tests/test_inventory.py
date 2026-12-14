@@ -475,3 +475,30 @@ def test_a_table_with_one_known_planet_is_kept_even_with_a_new_colony(game_clien
     _foreign_scan(bot, ["8-50-Concorde", "Ancienne colonie"])  # une planète connue sur deux : tableau accepté
     inventory = _refresh(game_client)
     assert inventory["error"] == "" and len(inventory["planets"]) == 3
+
+
+def test_a_foreign_table_fixed_by_the_second_read_raises_no_warning(game_client, game, monkeypatch):
+    """GRAZI-275 : sur Kael, le premier tableau est parfois celui d'Asterion ; la relecture le corrige. Le journal ne doit
+    alors contenir aucune alerte, seulement des lignes d'information."""
+    import app.inventory as inventory_module
+
+    monkeypatch.setattr(inventory_module, "FOREIGN_TABLE_RETRY_SECONDS", 0.0)
+    bot = game_client.app.state.bot
+    real = bot.engine.read_inventory
+    foreign = [{"name": "Planète d'ailleurs", "coords": "", "buildings": {}, "population": {}}]
+    calls = {"n": 0}
+
+    async def read_inventory():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return foreign, {}
+        return await real()
+
+    names = [p["name"] for p in _refresh(game_client)["planets"]]  # le scan connaît toutes les planètes : aucune alerte « partiel »
+    monkeypatch.setattr(bot.engine, "read_inventory", read_inventory)
+    _foreign_scan(bot, names)
+    inventory = _refresh(game_client)
+    assert inventory["error"] == "" and len(inventory["planets"]) == 3 and calls["n"] == 2
+    messages = [e for e in bot.logs(200) if "nventaire" in e["msg"]]
+    assert not [e for e in messages if e["level"] == "warn" or e["event"] and "relecture" in e["msg"]]
+    assert any("relu correctement" in e["msg"] for e in messages)
