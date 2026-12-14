@@ -58,10 +58,14 @@
   }
   const STATE_LABEL = { run: "En cours", err: "À vérifier", on: "Activée", off: "Désactivée" };
 
-  function statusText(f, waiting) {
+  /** `compact` (tuile de la liste) : sans « Prochain passage » ni « Désactivée » — la page de la fonctionnalité les garde. */
+  function statusText(f, waiting, compact = false) {
     if (f.running) return "Passage en cours…";
     const parts = [];
-    if (f.enabled) {
+    if (compact) {
+      if (f.enabled && f.paused) parts.push(`En pause : ${f.paused}`);
+      else if (f.enabled && waiting && f.next_in_s === 0) parts.push(`En attente : ${waiting}`);
+    } else if (f.enabled) {
       if (f.paused) parts.push(`En pause : ${f.paused}`);  // hors de ses horaires propres (Piratage, Exploration)
       else if (f.next_in_s === null) parts.push("Prochain passage : au démarrage du bot (ON)");
       else if (waiting && f.next_in_s === 0) parts.push(`En attente : ${waiting}`);
@@ -82,15 +86,16 @@
     return { node: el("span", { className: "t-dur" }, hours, " h ", minutes, " min"), read, inputs: [hours, minutes] };
   }
 
-  /** Interrupteur + minuteur d'une fonctionnalité ; `suffix` distingue les libellés de l'en-tête de page. */
-  function controls(f, suffix = "") {
+  /** Interrupteur + minuteur d'une fonctionnalité ; `suffix` distingue les libellés de l'en-tête de page, `compact` allège la tuile de la liste. */
+  function controls(f, suffix = "", compact = false) {
     const min = duration(f.min_minutes, "minimum", f, suffix);
     const max = duration(f.max_minutes, "maximum", f, suffix);
     const timer = () => ({ min_minutes: min.read(), max_minutes: max.read() });
     [...min.inputs, ...max.inputs].forEach((input) => input.addEventListener("input", () => schedulePush(f.id, timer)));
     const toggle = el("input", { type: "checkbox", checked: f.enabled, ariaLabel: `Activer ${f.label}${suffix}` });
     toggle.addEventListener("change", () => push(f.id, f.self_timed ? { enabled: toggle.checked } : { enabled: toggle.checked, ...timer() }));
-    const switchBox = el("label", { className: "toggle" }, toggle, el("span", { textContent: "Activée" }));
+    // Le texte « Activée » n'est affiché que dans l'en-tête de page ; dans la liste, l'interrupteur vert suffit (libellé gardé pour les lecteurs d'écran).
+    const switchBox = el("label", { className: "toggle" }, toggle, ...(compact ? [] : [el("span", { textContent: "Activée" })]));
     // Relance automatique (Fouilles, Piratage, Forages) : pas de minuteur, le bot repasse à la fin de chaque mission + le délai choisi.
     const timing = f.self_timed
       ? el("span", { className: "timing auto", title: "À la fin de chaque mission, plus le délai choisi dans sa page (vérification de secours toutes les 30 minutes).", textContent: "Relance automatique" })
@@ -109,7 +114,7 @@
   }
 
   function card(f, index, total, waiting) {
-    const { switchBox, timing } = controls(f);
+    const { switchBox, timing } = controls(f, "", true);
     const up = el("button", { type: "button", className: "secondary small icon ic ic-only ic-arrow-up", title: "Plus prioritaire", ariaLabel: `Monter ${f.label}`, disabled: index === 0 });
     const down = el("button", { type: "button", className: "secondary small icon ic ic-only ic-arrow-down", title: "Moins prioritaire", ariaLabel: `Descendre ${f.label}`, disabled: index === total - 1 });
     up.addEventListener("click", () => move(f.id, -1));
@@ -117,12 +122,12 @@
     const tab = FEATURE_TAB[f.id];
     const name = tab ? el("a", { href: "#" + tab, className: "feature-name", textContent: f.label, title: f.description }) : el("strong", { className: "feature-name", textContent: f.label, title: f.description });
     const state = stateOf(f);
+    const statusLine = el("p", { className: "status-line feature-status", textContent: statusText(f, waiting, true) });
     const li = el("li", { className: `feature state-${state}` + (f.enabled ? " enabled" : "") },
       el("span", { className: "rank", textContent: String(index + 1) }),
       el("div", { className: "feature-main" },
-        el("div", { className: "feature-head" }, name, el("span", { className: `pill ${state}`, textContent: STATE_LABEL[state] })),
-        offPlanning(f),
-        el("p", { className: "status-line feature-status", textContent: statusText(f, waiting) })),
+        el("div", { className: "feature-head" }, name, ...(state === "run" || state === "err" ? [el("span", { className: `pill ${state}`, textContent: STATE_LABEL[state] })] : [])),
+        statusLine),
       el("div", { className: "feature-controls" }, switchBox, timing),
       el("div", { className: "feature-order" }, up, down));
     li.dataset.feature = f.id;
@@ -167,7 +172,7 @@
     if (editingIn($("features")) && !force) { // pas de redessin pendant la saisie : on ne met à jour que les lignes d'état
       shown.forEach((f) => {
         const line = document.querySelector(`[data-feature="${f.id}"] .feature-status`);
-        if (line) line.textContent = statusText(f, state.waiting);
+        if (line) line.textContent = statusText(f, state.waiting, true);
       });
       return;
     }

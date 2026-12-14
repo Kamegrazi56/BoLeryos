@@ -276,7 +276,9 @@ def test_features_page_sets_the_timer_enables_reorders_and_the_switch_starts_the
     page.reload()
     page.wait_for_selector("[data-feature=test]")
     card = page.locator("[data-feature=test]")
-    assert "Désactivée" in card.inner_text()
+    texte = card.inner_text()  # tuile compacte : l'interrupteur dit l'état, pas de texte ni de ligne « Prochain passage »
+    assert not any(mot in texte for mot in ("Désactivée", "Activée", "Prochain passage", "hors planning"))
+    assert card.locator(".off-planning").count() == 0 and card.locator(".pill").count() == 0
     card.get_by_label("Activer Test (ne fait rien)").check()  # sans minuteur : refusé, la case revient
     page.wait_for_function("document.querySelector('#feat-msg').className.includes('error')", timeout=5000)
     assert "minuteur" in page.inner_text("#feat-msg").lower()
