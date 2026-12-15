@@ -132,20 +132,44 @@
       b.addEventListener("click", () => move(t.key, step));
       return b;
     };
-    const row = (t, i) => el("tr", {},
+    /** Glisser-déposer : on reste cliqué sur une ligne de thème et on la lâche sur une autre ; elle prend sa place (avant elle en montant, après en descendant). */
+    const dropOn = (fromKey, toKey) => {
+      if (!fromKey || fromKey === toKey) return;
+      const keys = automated.map((t) => t.key), from = keys.indexOf(fromKey), to = keys.indexOf(toKey);
+      if (from < 0 || to < 0) return;
+      keys.splice(to, 0, keys.splice(from, 1)[0]);
+      const slots = priority.map((k, n) => (keys.includes(k) ? n : -1)).filter((n) => n >= 0);  // places des thèmes dans l'ordre complet
+      const next = [...priority];
+      slots.forEach((n, j) => { next[n] = keys[j]; });
+      priority = next;
+      render();
+      save();
+    };
+    const draggable = (tr, t) => {
+      tr.draggable = true;
+      tr.dataset.key = t.key;
+      tr.title = "Restez cliqué sur la ligne pour la déplacer";
+      tr.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", t.key); e.dataTransfer.effectAllowed = "move"; tr.classList.add("dragging"); });
+      tr.addEventListener("dragend", () => tr.classList.remove("dragging"));
+      tr.addEventListener("dragover", (e) => { e.preventDefault(); tr.classList.add("drop-target"); });
+      tr.addEventListener("dragleave", () => tr.classList.remove("drop-target"));
+      tr.addEventListener("drop", (e) => { e.preventDefault(); tr.classList.remove("drop-target"); dropOn(e.dataTransfer.getData("text/plain"), t.key); });
+      return tr;
+    };
+    const row = (t, i) => draggable(el("tr", {},
       el("td", { className: "quest-rank" }, el("span", { textContent: String(i + 1) }), arrow(t, "▲", "Monter", -1, i === 0), arrow(t, "▼", "Descendre", 1, i === automated.length - 1)),
       el("td", {}, el("strong", { textContent: t.title }), el("div", { className: "quest-none", textContent: linked(t).textContent }),
         t.random_gain ? el("div", { className: "quest-none", textContent: "Gain aléatoire : accepté seulement s'il reste au moins 75 % du quota quotidien d'explorations." }) : document.createTextNode(""),
         measureNote(t)),
       ...levels.map((lv) => el("td", {}, levelBox(t, lv))),
-      el("td", {}, box(t, "reroll", "Actualiser")));
+      el("td", {}, box(t, "reroll", "Actualiser"))), t);
     const neverRow = (t) => el("tr", {}, el("td", {}, el("strong", { textContent: t.title })),
       el("td", { className: "quest-none", textContent: t.never_accepted ? "dépend du hasard" : "pas de fonction du bot" }), el("td", {}, box(t, "reroll", "Actualiser")));
     $("quests-list").replaceChildren(
       el("div", { className: "quest-block" },
         el("h3", { textContent: `Thèmes que le bot peut faire (${automated.length})` }),
         el("p", { className: "quest-hint", textContent: "Cochez les niveaux que le bot a le droit d'accepter (il vérifie toujours qu'il peut les finir à temps). "
-          + "Tout décoché : le bot n'accepte jamais ce thème. Les flèches règlent l'ordre des thèmes." }),
+          + "Tout décoché : le bot n'accepte jamais ce thème. Pour changer l'ordre, restez cliqué sur un thème et déplacez-le (ou utilisez les flèches)." }),
         el("table", { className: "quest-table" },
           el("thead", {}, el("tr", {}, ...["Ordre", "Thème", "Vert · 200 XP · 2 h", "Bleu · 400 XP · 4 h", "Violet · 700 XP · 8 h", "Si non accepté"].map((h) => el("th", { textContent: h })))),
           el("tbody", {}, ...automated.map(row)))),

@@ -838,3 +838,6 @@ ol.quest-preview { margin: 4px 0 12px 18px; padding: 0; font-size: 13px; }
 details.quest-never > summary { cursor: pointer; font-weight: 600; }
 .quest-level-box, .quest-level-box span, .quest-level-box small { white-space: nowrap; }
 table.quest-table td:nth-child(n+3) { min-width: 120px; }
+table.quest-table tr[draggable="true"] { cursor: grab; }
+table.quest-table tr.dragging { opacity: 0.5; }
+table.quest-table tr.drop-target td { border-top: 2px solid var(--accent); }

@@ -1633,3 +1633,26 @@ def test_quests_tab_screenshot_for_review(ui, tmp_path):
     if target:
         page.locator("#panel-quests").screenshot(path=target)
     assert errors == []
+
+
+def test_a_theme_can_be_moved_by_drag_and_drop_and_the_order_is_saved(ui):
+    page, errors, app = ui
+    page.set_viewport_size({"width": 1400, "height": 3000})  # tout le tableau visible : le glisser ne fait pas défiler la page
+    _open_quests(page)
+    rows = page.locator(".quest-table").first.locator("tbody tr")
+    keys = lambda: [r.get_attribute("data-key") for r in rows.all()]  # noqa: E731
+    before = keys()
+    assert before[0] == "alliance_technology_donations"
+    # on reste cliqué sur la ligne des dons et on la lâche sur la 4e ligne
+    page.drag_and_drop("tr[data-key=alliance_technology_donations]", f"tr[data-key={before[3]}]")
+    page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
+    after = keys()
+    assert after[3] == "alliance_technology_donations" and after[:3] == before[1:4]
+    prio = app.state.bot.quest_settings.priority()
+    assert [k for k in prio if k in set(after)] == after  # l'ordre enregistré suit le tableau
+    page.drag_and_drop("tr[data-key=alliance_technology_donations]", f"tr[data-key={after[0]}]")  # et on la remonte en tête
+    page.wait_for_function("document.querySelector('.quest-table tbody tr').dataset.key === 'alliance_technology_donations'", timeout=5000)
+    page.reload()
+    page.wait_for_function("document.getElementById('quests-list').children.length>0", timeout=5000)
+    assert keys() == before
+    assert errors == []
