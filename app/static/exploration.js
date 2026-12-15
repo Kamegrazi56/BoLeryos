@@ -2,7 +2,7 @@
 // composition, durée), option « Réglages différents par planète » (un envoi par planète cochée), relevé du jour.
 // Les réglages sont modifiés dans `form` et enregistrés par le bouton « Enregistrer ».
 (() => {
-  const { el } = window.ui;
+  const { el, help } = window.ui;
   const $ = (id) => document.getElementById(id);
   const api = "/api/explorations";
   const NO_PLANET = "Cochez au moins une planète, ou choisissez « Toutes les planètes ».";
@@ -54,8 +54,11 @@
       });
       return el("label", { className: "switch" }, box, " " + name);
     });
-    return [el("span", { className: "hint", textContent: "Unités que le bot a le droit d'envoyer. Il lit le plafond de gains sur la page d'exploration, " +
-      "règle les quantités pour l'atteindre (poids et fret) et ne lance rien si c'est impossible. Ordre d'emploi : transporteurs d'abord pour le fret, puis les autres unités dans l'ordre de cette liste." }), ...boxes];
+    // L'explication n'est plus écrite en clair : elle est dans une bulle « i » à côté du titre « Unités autorisées ».
+    const bubble = help("Unités que le bot a le droit d'envoyer. Il lit le plafond de gains sur la page d'exploration, " +
+      "règle les quantités pour l'atteindre (poids et fret) et ne lance rien si c'est impossible. Ordre d'emploi : transporteurs d'abord pour le fret, puis les autres unités dans l'ordre de cette liste.");
+    bubble.classList.add("help-wide");
+    return [el("span", { className: "unit-grid-title", textContent: "Unités autorisées" }, bubble), ...boxes];
   }
   function unitInputs(send, suffix) {
     const names = data.units[send.method] || [];

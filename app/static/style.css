@@ -475,6 +475,8 @@ body.screen-page .mode-banner { display: none; } /* le mode est affiché dans le
    plus large que son bloc ; les retours à la ligne du texte sont gardés. */
 .panel-head h2, h3:has(> .help-wide), .row:has(> .help-wide) { position: relative; }
 .help-wide { position: static; }
+.unit-grid-title { grid-column: 1 / -1; flex-basis: 100%; font-weight: 600; color: var(--text-secondary); }
+.unit-grid-title:has(> .help-wide) { position: relative; }
 .help-wide:hover::after, .help-wide:focus::after {
   left: 0; top: calc(100% + var(--sp-1)); width: min(560px, 100%); box-sizing: border-box; white-space: pre-line;
   font-size: var(--fs-label); line-height: 1.55;

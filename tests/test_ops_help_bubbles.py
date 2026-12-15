@@ -44,3 +44,22 @@ def test_the_info_icon_is_a_circled_i_and_its_bubble_stays_inside_the_panel(ui):
                 assert box["width"] <= box["panelRight"] - box["panelLeft"], (name, width, i, box)
                 assert box["left"] >= box["panelLeft"] - 1 and box["left"] + box["width"] <= box["panelRight"] + 1, (name, width, i, box)
     assert errors == []
+
+
+def test_exploration_auto_composition_explains_itself_in_a_bubble_not_in_plain_text(ui):  # noqa: F811
+    """Ce texte est construit par le script (pas dans la page) : il ne doit plus s'afficher en clair (GRAZI-281, retour utilisateur)."""
+    page, errors, _ = ui
+    page.goto(f"{page.base}/reglages#explorations")
+    page.wait_for_selector("#exp-composition")
+    page.select_option("#exp-method", "PILLARS")
+    page.select_option("#exp-composition", "auto")
+    page.wait_for_selector("#exp-units .unit-grid-title .help-wide")
+    assert "Unités que le bot a le droit" not in page.inner_text("#panel-explorations")  # plus visible en clair
+    bubble = page.locator("#exp-units .help-wide")
+    assert "plafond de gains" in bubble.get_attribute("data-help")
+    assert "Unités autorisées" in page.inner_text("#exp-units")
+    bubble.hover()
+    box = page.evaluate(MEASURE, ["#exp-units", 0])
+    panel = page.evaluate("() => { const r = document.querySelector('#panel-explorations').getBoundingClientRect(); return [r.left, r.right]; }")
+    assert box["width"] <= panel[1] - panel[0] and box["content"] > 100, box
+    assert errors == []
