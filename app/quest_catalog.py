@@ -156,10 +156,12 @@ def declared_view(seen: dict) -> dict[str, dict[str, dict[str, str]]]:
 PERCENT_KEYS = frozenset(t.key for t in QUEST_TYPES if t.key.startswith("gain_") or t.key.endswith(("_pve_value", "_pvp_value")))
 
 
-# Gains en pourcentage de la valeur totale (exploration) : le résultat dépend du hasard (butin des explorations), le bot ne peut pas s'engager à les
-# atteindre. Jamais acceptés par le bot, même si la case « Accepter » est cochée (constaté sur Asterion le 12/12 : « 0,625 % de vos points en valeur
-# de Fer » acceptée à l'aveugle). Le joueur peut toujours les accepter lui-même dans le jeu.
-NEVER_ACCEPTED = frozenset({"gain_exploration_value_all", "gain_exploration_value_pillars", "gain_exploration_value_fleet"})
+# Gains en pourcentage de la valeur totale (exploration) : le résultat dépend du hasard (butin des explorations). Jusqu'au 15/12/2026 ils n'étaient
+# jamais acceptés ; à la demande du joueur, ils le sont maintenant seulement s'il reste au moins EXPLORATION_GAINS_MIN_QUOTA du quota quotidien
+# d'explorations (en début de journée : beaucoup d'explorations restent à lancer, donc beaucoup de chances d'atteindre le gain).
+EXPLORATION_GAINS = frozenset({"gain_exploration_value_all", "gain_exploration_value_pillars", "gain_exploration_value_fleet"})
+EXPLORATION_GAINS_MIN_QUOTA = 0.75
+NEVER_ACCEPTED: frozenset[str] = frozenset()  # plus aucun type interdit d'office (voir EXPLORATION_GAINS)
 
 
 def _norm(text: str) -> str:

@@ -134,7 +134,9 @@
     };
     const row = (t, i) => el("tr", {},
       el("td", { className: "quest-rank" }, el("span", { textContent: String(i + 1) }), arrow(t, "▲", "Monter", -1, i === 0), arrow(t, "▼", "Descendre", 1, i === automated.length - 1)),
-      el("td", {}, el("strong", { textContent: t.title }), el("div", { className: "quest-none", textContent: linked(t).textContent }), measureNote(t)),
+      el("td", {}, el("strong", { textContent: t.title }), el("div", { className: "quest-none", textContent: linked(t).textContent }),
+        t.random_gain ? el("div", { className: "quest-none", textContent: "Gain aléatoire : accepté seulement s'il reste au moins 75 % du quota quotidien d'explorations." }) : document.createTextNode(""),
+        measureNote(t)),
       ...levels.map((lv) => el("td", {}, levelBox(t, lv))),
       el("td", {}, box(t, "reroll", "Actualiser")));
     const neverRow = (t) => el("tr", {}, el("td", {}, el("strong", { textContent: t.title })),

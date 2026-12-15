@@ -890,20 +890,27 @@ def test_defense_and_devices_points_are_never_gated_by_the_measure():
 
 # --- Constats sur Asterion (12/12) : gains en % de valeur jamais acceptés, titre d'une carte de points qui change, carte active reprise -----------
 
-def test_exploration_gains_in_percent_are_never_accepted_even_when_ticked():
-    from app.quest_catalog import NEVER_ACCEPTED
+def test_exploration_gains_need_at_least_75_percent_of_the_daily_exploration_quota():
+    from app.quest_catalog import EXPLORATION_GAINS, NEVER_ACCEPTED
+    from app.quest_fiches import gains_verdict
 
-    assert NEVER_ACCEPTED == {"gain_exploration_value_all", "gain_exploration_value_pillars", "gain_exploration_value_fleet"}
+    assert EXPLORATION_GAINS == {"gain_exploration_value_all", "gain_exploration_value_pillars", "gain_exploration_value_fleet"} and NEVER_ACCEPTED == set()
+    assert gains_verdict(0, 20, 0.75)["verdict"] == "accept"  # début de journée : tout le quota
+    assert gains_verdict(5, 20, 0.75)["verdict"] == "accept"  # 15/20 restantes = 75 % : juste assez
+    assert gains_verdict(6, 20, 0.75)["verdict"] == "no" and "trop tard" in gains_verdict(6, 20, 0.75)["reason"]  # 14/20 = 70 %
+    assert gains_verdict(0, 0, 0.75)["verdict"] == "no"  # quota illisible
     gain = "Obtenir des gains en exploration des Piliers pour 0,625 % de vos points en valeur de Fer"
     board = _board([_card(gain)])
-    assert decide(board, {"explorations"}, "PILLARS", {"gain_exploration_value_pillars"}, set(), {}, []) is None  # cochée, mais jamais acceptée
-    action = decide(board, {"explorations"}, "PILLARS", set(), {"gain_exploration_value_pillars"}, {}, [])
-    assert action.verb == "Actualiser"  # et actualisée si la case est cochée
+    assert decide(board, {"explorations"}, "PILLARS", {"gain_exploration_value_pillars"}, set(), {gain: "no"}, []) is None
+    assert decide(board, {"explorations"}, "PILLARS", {"gain_exploration_value_pillars"}, set(), {gain: "accept"}, []).verb == "Accepter"
+    assert decide(board, {"explorations"}, "FLEET", {"gain_exploration_value_pillars"}, set(), {gain: "accept"}, []) is None  # mauvais moyen
+    assert decide(board, {"explorations"}, "PILLARS", set(), {"gain_exploration_value_pillars"}, {}, []).verb == "Actualiser"
 
 
-def test_the_api_marks_the_types_the_bot_never_accepts(game_client):
+def test_the_api_marks_the_random_gain_types(game_client):
     types = {t["key"]: t for t in game_client.get("/api/quests").json()["types"]}
-    assert types["gain_exploration_value_pillars"]["never_accepted"] is True and types["finish_excavations"]["never_accepted"] is False
+    assert types["gain_exploration_value_pillars"]["random_gain"] is True and types["gain_exploration_value_pillars"]["never_accepted"] is False
+    assert types["finish_excavations"]["random_gain"] is False
 
 
 def test_the_plan_of_a_points_quest_is_created_even_though_the_game_renames_the_card_once_accepted(game_client, game):
@@ -1081,3 +1088,18 @@ def test_a_pass_chooses_the_card_with_the_most_xp_and_skips_an_unticked_level(ga
     game_client.portal.call(bot.quest_pass.run_pass)
     accepted = [t for v, t in _dq(game) if v == "accept"]
     assert accepted[0] == "Terminer des fouilles : 6" and "Terminer des fouilles : 12" not in accepted  # bleu (400) avant vert (200) ; violet décoché
+
+
+
+def test_a_pass_accepts_an_exploration_gain_only_early_in_the_day(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "explorations")
+    bot.explorations._settings = {**bot.explorations.get(), "method": "PILLARS", "duration": 1, "copies": 2, "planets": []}
+    bot.quest_settings.replace({"accept": ["gain_exploration_value_pillars"], "reroll": []})
+    gain = "Obtenir des gains en exploration des Piliers pour 0,625 % de vos points en valeur de Fer"
+    game.set_daily([{"title": gain, "status": "Disponible", "progress": 0, "goal": 1, "xp": 700, "echos": 3, "hours": 8}], pool=[])
+    bot.explorer.last_counters = {"daily": [8, 20], "active": [0, 10]}  # 12/20 restantes = 60 %
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")
+    assert any("trop tard dans la journée" in e["msg"] for e in bot.logs(30))
+    bot.explorer.last_counters = {"daily": [2, 20], "active": [0, 10]}  # 18/20 = 90 %
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("quêtes : 1 acceptée(s)")

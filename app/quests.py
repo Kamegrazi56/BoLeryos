@@ -21,9 +21,9 @@ from . import human
 from .builder import ConstructionPass
 from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
-from .quest_catalog import NEVER_ACCEPTED, doable, kind_of, objective_of
+from .quest_catalog import EXPLORATION_GAINS, EXPLORATION_GAINS_MIN_QUOTA, NEVER_ACCEPTED, doable, kind_of, objective_of
 from .excavations import slots as excavation_slots
-from .quest_fiches import FORECAST_TYPES, Capacity, ends_capacity, excavation_capacity, exploration_capacity, judge
+from .quest_fiches import FORECAST_TYPES, Capacity, ends_capacity, excavation_capacity, exploration_capacity, gains_verdict, judge
 from .quest_plans import REGEN_MINUTES, make_online, parse_hours, target_of, verdict
 from .quest_points import POINTS_KEYS, judge_points
 
@@ -123,7 +123,7 @@ def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll
             return False  # ce niveau (couleur) est décoché pour ce type
         if verdicts is not None and kind.key == ALLIANCE_KEY:
             return verdicts.get(card["title"]) == "accept"
-        if verdicts is not None and (kind.key in FORECAST_TYPES or kind.key in POINTS_KEYS):  # fouilles, explorations : accepter seulement si la capacité estimée suffit
+        if verdicts is not None and (kind.key in FORECAST_TYPES or kind.key in POINTS_KEYS or kind.key in EXPLORATION_GAINS):  # fouilles, explorations : accepter seulement si la capacité estimée suffit
             return doable(card["title"], enabled, method) and verdicts.get(card["title"]) == "accept"
         return not kind.features or doable(card["title"], enabled, method)
 
@@ -161,13 +161,14 @@ def preview(cards: list[dict], accept: set[str], reroll: set[str], priority: lis
         if kind is None:
             state, why = "ignorée", "type inconnu"
         elif kind.key in NEVER_ACCEPTED:
-            state, why = "jamais", "jamais acceptée par le bot (dépend du hasard)"
+            state, why = "jamais", "jamais acceptée par le bot"
         elif kind.key not in accept:
             state, why = "jamais", "pas automatisée"
         elif level in levels_off.get(kind.key, []):
             state, why = "jamais", f"niveau {level.lower()} décoché"
         else:
-            state, why = "candidate", "acceptée si elle est faisable au passage"
+            state, why = "candidate", ("acceptée s'il reste au moins 75 % du quota quotidien d'explorations (gain aléatoire)" if kind.key in EXPLORATION_GAINS
+                                       else "acceptée si elle est faisable au passage")
         if state != "candidate":
             why += " — " + ("actualisée" if kind and kind.key in reroll else "laissée telle quelle")
         theme, xp = rank.get(kind.key, len(rank)) if kind else len(rank), -(card.get("xp") or 0)
@@ -218,6 +219,7 @@ class QuestPass(ConstructionPass):
             settings = self.bot.quest_settings
             for _ in range(MAX_STEPS):
                 verdicts.update(self._assess_points(board))
+                verdicts.update(self._assess_gains(board))
                 verdicts.update(self._assess_forecasts(board))  # à chaque tour : une carte actualisée vient d'arriver, il faut la juger aussi
                 action = decide(board, enabled, method, settings.accepts(), settings.rerolls(), verdicts, settings.priority(),
                                 settings.levels_off(), settings.order_mode())
@@ -381,6 +383,25 @@ class QuestPass(ConstructionPass):
             self.bot.quest_plans.add(kind.key, card["title"], 0, window, pct=percents[0], next_check_at=now + MEASURE_EVERY_SECONDS)
             self.bot.log(f"Quêtes : points — carte active « {card['title']} » reprise ({percents[0]:g} % d'après le relevé) : le bot mesure sa progression.", event=True)
             tracked.add(kind.key)
+
+    def _assess_gains(self, board: dict) -> dict[str, str]:
+        """Gains d'exploration en % (aléatoires), cochés « Accepter » : seulement s'il reste au moins 75 % du quota quotidien d'explorations."""
+        verdicts: dict[str, str] = {}
+        settings = self.bot.quest_settings
+        for card in board["cards"]:
+            kind = kind_of(card["title"])
+            if not (kind and kind.key in EXPLORATION_GAINS and kind.key in settings.accepts() and card["status"].casefold() == "disponible" and _can(card, "Accepter")):
+                continue
+            counters = getattr(self.bot.explorer, "last_counters", None)
+            if not self.bot.scheduler.store.get("explorations")["enabled"]:
+                v = {"verdict": "no", "reason": "la fonctionnalité « Explorations » est désactivée : non acceptée"}
+            elif not counters:
+                v = {"verdict": "no", "reason": "compteurs d'exploration pas encore lus (un passage Exploration doit d'abord les relever) : non acceptée"}
+            else:
+                v = gains_verdict(counters["daily"][0], counters["daily"][1], EXPLORATION_GAINS_MIN_QUOTA)
+            verdicts[card["title"]] = v["verdict"]
+            self._say_once(card["title"], v["reason"])
+        return verdicts
 
     def _assess_points(self, board: dict) -> dict[str, str]:
         """Verdicts des cartes de points en pourcentage cochées « Accepter » : d'après la mesure, ou « apprentissage » avec la plus petite carte."""

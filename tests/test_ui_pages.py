@@ -1554,10 +1554,12 @@ def test_the_quests_tab_separates_automated_themes_from_never_automated_types(ui
     page, errors, app = ui
     _open_quests(page)
     assert "36 types de quêtes dans le jeu ; le bot sait en remplir 19." in page.locator("#quests-status").inner_text()
-    assert page.locator(".quest-table").first.locator("tbody tr").count() == 16  # 19 types que le bot sait remplir − 3 gains d'exploration jamais acceptés
+    assert page.locator(".quest-table").first.locator("tbody tr").count() == 19  # les 19 types que le bot sait remplir (gains d'exploration compris)
     never = page.locator("details.quest-never")
-    assert never.locator("tbody tr").count() == 20 and "Jamais en automatique (20 types)" in never.locator("summary").inner_text()
-    assert "Mener des attaques PvP" in never.text_content() and "dépend du hasard" in never.text_content()  # liste repliée : text_content
+    assert never.locator("tbody tr").count() == 17 and "Jamais en automatique (17 types)" in never.locator("summary").inner_text()
+    assert "Mener des attaques PvP" in never.text_content() and "Obtenir des gains" not in never.text_content()  # liste repliée : text_content
+    gains = page.locator(".quest-table").first.locator("tr", has_text="Obtenir des gains en exploration des Piliers").inner_text()
+    assert "75 % du quota quotidien" in gains
     assert "Mener des attaques PvP" not in page.locator(".quest-table").first.inner_text()  # plus dans le classement
     assert errors == []
 

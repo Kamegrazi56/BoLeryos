@@ -116,3 +116,14 @@ def judge(key: str, objective: int, window_min: float, margin_pct: int, capacity
     if got >= objective:
         return {"verdict": "accept", "accept_in": 0, "reason": f"faisable : {got:g} {unit} estimées pour {objective:g} demandées en {horizon} min (marge comprise)"}
     return {"verdict": "no", "accept_in": None, "reason": f"pas faisable : {got:g} {unit} estimées pour {objective:g} demandées en {horizon} min (marge et planning compris)"}
+
+
+def gains_verdict(daily: int, daily_max: int, min_share: float) -> dict:
+    """Gains d'exploration en % (aléatoires) : acceptés seulement s'il reste au moins `min_share` du quota quotidien d'explorations."""
+    if daily_max <= 0:
+        return {"verdict": "no", "accept_in": None, "reason": "quota quotidien d'explorations illisible : non acceptée"}
+    left = (daily_max - daily) / daily_max
+    detail = f"{daily_max - daily}/{daily_max} explorations restantes aujourd'hui ({left:.0%}, il en faut au moins {min_share:.0%})"
+    if left >= min_share:
+        return {"verdict": "accept", "accept_in": 0, "reason": "acceptée (gain aléatoire) : " + detail}
+    return {"verdict": "no", "accept_in": None, "reason": "trop tard dans la journée : " + detail}
