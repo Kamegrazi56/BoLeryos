@@ -2,7 +2,7 @@
 // modèles Piliers du jeu ou vaisseaux relevés sur les planètes donneuses (avec leur soute), marge par pas de 0,5 %.
 // Enregistrement automatique, comme la liste des constructions.
 (() => {
-  const { el } = window.ui;
+  const { el, help } = window.ui;
   const $ = (id) => document.getElementById(id);
   const WAIT_MS = 500;
 
@@ -104,7 +104,10 @@
     });
     parts.push(way);
     if (state.method === "PILLARS") {
-      parts.push(el("p", { className: "muted", textContent: "Par les Piliers, aucun modèle à choisir : le bot utilise les petits et grands transporteurs de la planète donneuse." }));
+      // L'explication est dans une bulle « i », plus affichée en clair.
+      const why = help("Par les Piliers, aucun modèle à choisir : le bot utilise les petits et grands transporteurs de la planète donneuse.");
+      why.classList.add("help-wide");
+      parts.push(el("p", { className: "muted", textContent: "Aucun modèle à choisir par les Piliers" }, why));
     }
     const none = "Aucun vaisseau relevé : utilisez « Relever les vaisseaux » ci-dessous.";
     const shipTitle = state.method === "PILLARS" ? "Vaisseaux de secours si les Piliers sont fermés" : "Vaisseaux à envoyer";

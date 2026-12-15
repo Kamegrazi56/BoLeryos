@@ -38,8 +38,8 @@ def test_the_info_icon_is_a_circled_i_and_its_bubble_stays_inside_the_panel(ui):
             panel = page.locator(f"#panel-{name}")
             bubble = panel.locator(".help-wide")
             for i in range(bubble.count()):  # titre du panneau, sous-titres et lignes de réglage
-                bubble.nth(i).scroll_into_view_if_needed()
-                bubble.nth(i).hover()
+                bubble.nth(i).evaluate("e => e.scrollIntoView({block: 'center'})")  # au centre : hors de la barre d'action collante du bas
+                bubble.nth(i).focus()  # le focus ouvre la même bulle que le survol
                 box = page.evaluate(MEASURE, [f"#panel-{name}", i])
                 assert box["content"] > 20, (name, width, i)
                 assert box["width"] <= box["panelRight"] - box["panelLeft"], (name, width, i, box)
