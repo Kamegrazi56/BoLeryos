@@ -977,23 +977,24 @@ def test_foundry_panel_recognises_scans_chooses_and_programs_the_send(ui, game):
     assert "Fonderie de FROZEN" in page.text_content("#fdry-operation") and "arrivée voulue à" in page.text_content("#fdry-operation")
     page.click("#fdry-scan")
     page.wait_for_selector("#fdry-rows tr", timeout=30000)
-    assert page.locator("#fdry-rows tr").count() == 2 and page.locator("#fdry-table").is_visible()  # Strate n'a pas de recycleur : absente
+    # Seul le Recycleur II est proposé : Concorde (Recycleur I seulement) et Strate (rien) sont absentes.
+    assert page.locator("#fdry-rows tr").count() == 1 and page.locator("#fdry-table").is_visible()
+    assert "Recycleur I (" not in page.inner_text("#fdry-table") and page.locator("#fdry-rows input").count() == 1
     row = page.locator("#fdry-rows tr", has_text="6-79-Egide")
     row.locator("input").first.fill("2")
     row.locator("input").first.dispatch_event("change")
     page.wait_for_function("document.querySelector('#fdry-rows input[data-planet=\"6-79-Egide\"]').value === '2'", timeout=5000)
-    assert bot.foundry_store.state()["selection"] == {"6-79-Egide": {"Recycleur I": 2}}
-    row.locator("button", has_text="Tout").nth(1).click()  # « Tout » du Recycleur II : tout le stock (3)
-    page.wait_for_function("document.querySelector('#fdry-msg') !== null", timeout=5000)
+    assert bot.foundry_store.state()["selection"] == {"6-79-Egide": {"Recycleur II": 2}}
+    row.locator("button", has_text="Tout").click()  # « Tout » : tout le stock de Recycleur II (3)
     page.wait_for_function("document.querySelector('#fdry-rows input[data-planet=\"6-79-Egide\"][data-unit=\"Recycleur II\"]').value === '3'", timeout=5000)
     page.click("#fdry-arm")  # fonctionnalité éteinte : refusé
     page.wait_for_function("document.querySelector('#fdry-msg').textContent.includes('désactivée')", timeout=5000)
     bot.scheduler.update("foundry", {"enabled": True})
     page.click("#fdry-arm")
     page.wait_for_function("document.querySelector('#fdry-status').textContent.includes('Envoi programmé vers B18 55 83')", timeout=60000)
-    assert bot.foundry_store.state()["armed"]["planets"][0]["counts"] == {"Recycleur I": 2, "Recycleur II": 3}
+    assert bot.foundry_store.state()["armed"]["planets"][0]["counts"] == {"Recycleur II": 3}
     row = page.locator("#fdry-plan-rows tr", has_text="6-79-Egide")  # le plan montre l'heure de départ de la planète (ici inconnue avant l'impact)
-    assert page.locator("#fdry-plan").is_visible() and "après l'impact" in row.inner_text() and "2 × Recycleur I + 3 × Recycleur II" in row.inner_text()
+    assert page.locator("#fdry-plan").is_visible() and "après l'impact" in row.inner_text() and "3 × Recycleur II" in row.inner_text() and "Recycleur I +" not in row.inner_text()
     page.click("#fdry-disarm")
     page.wait_for_function("document.querySelector('#fdry-status').textContent.includes('Rien de programmé')", timeout=5000)
     assert errors == []

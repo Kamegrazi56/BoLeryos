@@ -5,6 +5,7 @@
   const $ = (id) => document.getElementById(id);
   const api = "/api/foundry";
   const UNITS = ["Recycleur I", "Recycleur II"];
+  const SENT_UNIT = "Recycleur II"; // seul type proposé à l'envoi dans le tableau « Recycleurs à envoyer »
   let data = null;
   let dirtyDelay = false;
   let shown = "";
@@ -70,15 +71,16 @@
   }
 
   function renderTable() {
-    const planets = (data.scan && data.scan.planets) || [];
+    // Seul le Recycleur II est proposé : on ne garde que les planètes qui en ont en stock.
+    const planets = ((data.scan && data.scan.planets) || []).filter((p) => (p.stocks[SENT_UNIT] || 0) > 0);
     const key = JSON.stringify([data.scan, data.selection]);
     $("fdry-table").hidden = planets.length === 0;
     $("fdry-scan-note").textContent = !data.scan ? "Aucun scan pour l'instant : lancez « Scanner les recycleurs »."
-      : planets.length ? `Scan de ${clock(data.scan.read_at)} : ${planets.length} planète(s) avec des recycleurs. Mettez 0 pour ne rien envoyer d'un type.` : "Le scan ne trouve aucun recycleur sur vos planètes.";
+      : planets.length ? `Scan de ${clock(data.scan.read_at)} : ${planets.length} planète(s) avec des Recycleurs II. Mettez 0 pour n'en envoyer aucun.` : "Le scan ne trouve aucun Recycleur II sur vos planètes.";
     if (key === shown || $("fdry-rows").contains(document.activeElement)) return; // pas de redessin pendant une saisie
     shown = key;
     $("fdry-rows").replaceChildren(...planets.map((p) => el("tr", {}, el("td", { textContent: p.name }),
-      stockCell(p, UNITS[0]), inputCell(p, UNITS[0]), stockCell(p, UNITS[1]), inputCell(p, UNITS[1]))));
+      stockCell(p, SENT_UNIT), inputCell(p, SENT_UNIT))));
   }
 
   function render() {
