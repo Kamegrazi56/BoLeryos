@@ -68,7 +68,13 @@ LEVELS: tuple[tuple[str, int, int, int], ...] = (("Vert", 200, 1, 2), ("Bleu", 4
 
 
 _POINTS = {"Vert": "2 %", "Bleu": "4 %", "Violet": "6 %"}  # « Augmenter vos points » : le même pourcentage pour toutes les catégories
-_PRODUCE = {"Vert": "200", "Bleu": "2 000", "Violet": "5 000"}  # production de défenses, de population, de vaisseaux/composants, d'appareils
+_PRODUCE = {"Vert": "500", "Bleu": "2 000", "Violet": "5 000"}  # production de défenses, de population, de vaisseaux/composants, d'appareils (le joueur, 15/12 : mêmes objectifs pour les quatre)
+_VALUE_PCT = {"Vert": "pour 0,5 % de vos points en valeur de Fer", "Bleu": "pour 1,5 % de vos points en valeur de Fer",
+              "Violet": "pour 3 % de vos points en valeur de Fer"}  # détruire / piller / recycler en PvE et en PvP (liste du joueur, 15/12, d'après d'autres joueurs)
+_EXPLORATION_GAINS = {"Vert": "pour 0,125 % de vos points en valeur de Fer", "Bleu": "pour 0,25 % de vos points en valeur de Fer",
+                      "Violet": "pour 0,625 % de vos points en valeur de Fer"}
+_EXPLORATION_COUNT = {"Vert": "5", "Bleu": "10", "Violet": "20"}
+_ATTACKS = {"Vert": "3", "Bleu": "6", "Violet": "9"}
 
 # Objectifs indiqués par le joueur le 12/12/2026, « à vérifier lorsque les missions apparaîtront » : couleur → objectif tel qu'écrit
 # sur une carte. Ils ne viennent pas du jeu et ne sont jamais utilisés pour décider : ils servent d'aide à la lecture, avec un statut
@@ -79,7 +85,7 @@ DECLARED_OBJECTIVES: dict[str, dict[str, str]] = {
     "produce_defenses": _PRODUCE,
     "produce_population_units": _PRODUCE,
     "produce_ships_components": _PRODUCE,
-    "produce_special_devices": {**_PRODUCE, "Vert": "500"},  # vu sur Asterion le 12/12 : 500 au vert (les trois autres types : 200)
+    "produce_special_devices": _PRODUCE,
     "gain_building_points": _POINTS,
     "gain_technology_points": _POINTS,
     "gain_population_points": _POINTS,
@@ -89,6 +95,16 @@ DECLARED_OBJECTIVES: dict[str, dict[str, str]] = {
     "finish_mining_operations": {"Bleu": "4"},
     "finish_excavation_hours": {"Bleu": "48 h"},  # le joueur avait indiqué 46 h ; 48 h vu sur Asterion le 12/12, corrigé avec son accord
     "finish_excavations": {"Violet": "12"},
+    # Liste du joueur du 15/12/2026 (vue par d'autres joueurs, pas encore tous vus par le bot) : le texte « indiqué par vous » disparaît d'un niveau
+    # dès que le jeu le confirme ; les niveaux non vus gardent leur texte jusqu'à ce que le bot les voie.
+    "destroy_pve_value": _VALUE_PCT, "destroy_pvp_value": _VALUE_PCT, "loot_pve_value": _VALUE_PCT, "loot_pvp_value": _VALUE_PCT,
+    "recycle_pve_value": _VALUE_PCT, "recycle_pvp_value": _VALUE_PCT,
+    "perform_pve_attacks": _ATTACKS, "perform_pvp_attacks": _ATTACKS,
+    "finish_buildings": {"Vert": "5", "Bleu": "15", "Violet": "30"},
+    "finish_technologies": {"Vert": "1", "Bleu": "3", "Violet": "5"},
+    "finish_explorations_fleet": _EXPLORATION_COUNT, "finish_explorations_pillars": _EXPLORATION_COUNT,
+    "gain_exploration_value_all": _EXPLORATION_GAINS, "gain_exploration_value_fleet": _EXPLORATION_GAINS,
+    "gain_exploration_value_pillars": _EXPLORATION_GAINS,
 }
 
 

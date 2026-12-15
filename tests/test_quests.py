@@ -332,13 +332,13 @@ def test_declared_objectives_are_the_ones_given_by_the_player():
     assert DECLARED_OBJECTIVES["alliance_technology_donations"] == {"Violet": "9"}
     assert DECLARED_OBJECTIVES["finish_excavation_hours"] == {"Bleu": "48 h"} and DECLARED_OBJECTIVES["finish_excavations"] == {"Violet": "12"}  # 46 h corrigé en 48 h
     assert DECLARED_OBJECTIVES["finish_mining_operations"] == {"Bleu": "4"}
-    for key in ("produce_defenses", "produce_population_units", "produce_ships_components"):
-        assert DECLARED_OBJECTIVES[key] == {"Vert": "200", "Bleu": "2 000", "Violet": "5 000"}
-    assert DECLARED_OBJECTIVES["produce_special_devices"] == {"Vert": "500", "Bleu": "2 000", "Violet": "5 000"}  # vert corrigé : 500 vu sur Asterion
+    for key in ("produce_defenses", "produce_population_units", "produce_ships_components", "produce_special_devices"):
+        assert DECLARED_OBJECTIVES[key] == {"Vert": "500", "Bleu": "2 000", "Violet": "5 000"}  # les quatre types de production : mêmes objectifs (15/12)
     for key in ("gain_building_points", "gain_technology_points", "gain_population_points", "gain_ship_component_points", "gain_defense_points", "gain_device_points"):
         assert DECLARED_OBJECTIVES[key] == {"Vert": "2 %", "Bleu": "4 %", "Violet": "6 %"}
     assert set(DECLARED_OBJECTIVES) <= {t.key for t in QUEST_TYPES}  # que des types existants
     assert "spend_astrium" not in DECLARED_OBJECTIVES  # « pour les autres je ne sais pas » : rien d'inventé
+    assert "finish_exploration_hours" not in DECLARED_OBJECTIVES and "finish_explorations_all" not in DECLARED_OBJECTIVES  # pas dans la liste du 15/12
 
 
 def test_declared_status_is_to_verify_confirmed_or_different_by_comparing_numbers():
@@ -986,3 +986,32 @@ def test_the_quests_page_reports_a_write_error_and_the_bot_logs_it(game_client):
     assert any(e["kind"] == "attention" and "quest_seen.json" in e["msg"] for e in bot.logs())
     bot.quest_seen.write_error = ""
     assert game_client.get("/api/quests").json()["write_error"] == ""
+
+
+# --- Liste du joueur du 15/12 : combats, constructions, recherches, explorations, production ---------------------------------------
+
+def test_the_declared_list_of_15_december_is_recorded_as_given():
+    values = DECLARED_OBJECTIVES
+    for key in ("destroy_pve_value", "destroy_pvp_value", "loot_pve_value", "loot_pvp_value", "recycle_pve_value", "recycle_pvp_value"):
+        assert [values[key][c] for c in ("Vert", "Bleu", "Violet")] == ["pour 0,5 % de vos points en valeur de Fer", "pour 1,5 % de vos points en valeur de Fer",
+                                                                     "pour 3 % de vos points en valeur de Fer"]
+    for key in ("perform_pve_attacks", "perform_pvp_attacks"):
+        assert values[key] == {"Vert": "3", "Bleu": "6", "Violet": "9"}
+    assert values["finish_buildings"] == {"Vert": "5", "Bleu": "15", "Violet": "30"}
+    assert values["finish_technologies"] == {"Vert": "1", "Bleu": "3", "Violet": "5"}
+    for key in ("finish_explorations_fleet", "finish_explorations_pillars"):
+        assert values[key] == {"Vert": "5", "Bleu": "10", "Violet": "20"}
+    for key in ("gain_exploration_value_all", "gain_exploration_value_fleet", "gain_exploration_value_pillars"):
+        assert [values[key][c] for c in ("Vert", "Bleu", "Violet")] == ["pour 0,125 % de vos points en valeur de Fer", "pour 0,25 % de vos points en valeur de Fer",
+                                                                      "pour 0,625 % de vos points en valeur de Fer"]
+    assert set(values) <= {t.key for t in QUEST_TYPES}
+
+
+def test_the_new_declared_percents_are_compared_by_number_with_what_the_bot_saw():
+    seen = {"loot_pvp_value": {"200": {"objectives": ["pour 0,5 % de vos points en valeur de Fer"]}, "700": {"objectives": ["pour 5 % de vos points en valeur de Fer"]}},
+            "gain_exploration_value_pillars": {"700": {"objectives": ["pour 0,625 % de vos points en valeur de Fer"]}, "400": {"objectives": ["pour 0,25 % de vos points en valeur de Fer"]}}}
+    view = declared_view(seen)
+    assert view["loot_pvp_value"]["Vert"]["status"] == "confirmé" and view["loot_pvp_value"]["Bleu"]["status"] == "à vérifier"
+    assert view["loot_pvp_value"]["Violet"]["status"] == "différent"  # 5 % vu, 3 % indiqué
+    assert view["gain_exploration_value_pillars"]["Violet"]["status"] == "confirmé" and view["gain_exploration_value_pillars"]["Bleu"]["status"] == "confirmé"
+    assert view["gain_exploration_value_pillars"]["Vert"]["status"] == "à vérifier"

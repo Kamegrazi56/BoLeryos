@@ -1498,7 +1498,7 @@ def test_the_quests_tab_lists_every_type_with_accept_and_reroll_boxes_saved_on_c
     assert levels == ["Vert · 200 XP · 1 Écho · 2 h — pas encore vu", "Bleu · 400 XP · 2 Échos · 4 h — pas encore vu · indiqué par vous : 50 (à vérifier)",
                       "Violet · 700 XP · 3 Échos · 8 h — pas encore vu"]
     defenses = page.locator("#quests-list li", has_text="Produire des défenses").locator(".quest-level").all_text_contents()
-    assert defenses[2].endswith("indiqué par vous : 5 000 (à vérifier)") and defenses[0].endswith("indiqué par vous : 200 (à vérifier)")
+    assert defenses[2].endswith("indiqué par vous : 5 000 (à vérifier)") and defenses[0].endswith("indiqué par vous : 500 (à vérifier)")
     assert "Niveaux vus sur des cartes : 0 sur 108." in page.locator("#quests-status").inner_text()
     # réglage de départ : accepte ce que le bot sait remplir, actualise le reste
     assert page.get_by_label("Accepter : Terminer des fouilles", exact=True).is_checked()
@@ -1585,3 +1585,19 @@ def test_scrollbars_use_the_accent_colour_instead_of_the_browser_grey(ui):
     # poignée cyan de la charte (pas de gris), plus vive au survol ; Firefox : scrollbar-color sur l'accent
     assert "var(--accent)" in thumb and "var(--accent)" in hover and "999px" in thumb
     assert "scrollbar-color: color-mix(in srgb, var(--accent)" in css
+
+
+def test_a_declared_objective_confirmed_by_the_game_loses_its_text_while_the_others_keep_it(ui):
+    page, errors, app = ui
+    app.state.bot.quest_seen.record([{"title": "Terminer des bâtiments : 15", "xp": 400, "echos": 2, "duration": "4 h"},   # confirme « Bleu : 15 »
+                                     {"title": "Terminer des bâtiments : 7", "xp": 700, "echos": 3, "duration": "8 h"}])  # contredit « Violet : 30 »
+    page.goto(page.base + "/reglages#quests")
+    page.reload()
+    page.wait_for_function("document.getElementById('quests-list').children.length>0", timeout=5000)
+    levels = page.locator("#quests-list li", has_text="Terminer des bâtiments").locator(".quest-level").all_text_contents()
+    assert levels[0] == "Vert · 200 XP · 1 Écho · 2 h — pas encore vu · indiqué par vous : 5 (à vérifier)"  # non vu : texte gardé
+    assert levels[1] == "Bleu · 400 XP · 2 Échos · 4 h — objectifs vus : 15"  # confirmé par le jeu : plus de « indiqué par vous »
+    assert levels[2] == "Violet · 700 XP · 3 Échos · 8 h — objectifs vus : 7 · indiqué par vous : 30 (différent)"  # différent : le texte reste visible
+    shown = page.locator("#quests-list li", has_text="Dépenser de l’Astrium").locator(".quest-level").all_text_contents()
+    assert all("indiqué par vous" not in line and "pas encore vu" in line for line in shown)  # rien dans la liste : texte actuel inchangé
+    assert errors == []

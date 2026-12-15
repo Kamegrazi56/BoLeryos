@@ -54,7 +54,8 @@
       const got = known[String(lv.xp)];
       const base = `${lv.name} · ${lv.xp} XP · ${plural(lv.echos, "Écho")} · ${lv.hours} h`;
       const mine = (declared[type.key] || {})[lv.name];
-      const note = mine ? ` · indiqué par vous : ${mine.objective} (${mine.status})` : "";
+      // Confirmé par le jeu : on ne montre plus que les objectifs vus (le texte « indiqué par vous » n'a plus de raison d'être).
+      const note = mine && mine.status !== "confirmé" ? ` · indiqué par vous : ${mine.objective} (${mine.status})` : "";
       return el("div", { className: got ? "quest-level" : "quest-level quest-none" },
         document.createTextNode(base + " — " + (got ? "objectifs vus : " + (got.objectives.join(" ; ") || "—") : "pas encore vu") + note));
     });
