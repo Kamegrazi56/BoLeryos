@@ -1499,7 +1499,9 @@ def test_the_quests_tab_lists_every_type_with_accept_and_reroll_boxes_saved_on_c
                       "Violet · 700 XP · 3 Échos · 8 h — pas encore vu"]
     defenses = page.locator("#quests-list li", has_text="Produire des défenses").locator(".quest-level").all_text_contents()
     assert defenses[2].endswith("indiqué par vous : 5 000 (à vérifier)") and defenses[0].endswith("indiqué par vous : 500 (à vérifier)")
-    assert "Niveaux vus sur des cartes : 0 sur 108." in page.locator("#quests-status").inner_text()
+    status = page.locator("#quests-status").inner_text()
+    assert "Niveaux : 0 vus dans le jeu sur 108" in status and "80 à vérifier (votre chiffre, pas encore vu dans le jeu)" in status
+    assert "28 sans information (ni vu, ni indiqué par vous)" in status  # 108 − 0 vu − 80 chiffres indiqués
     # réglage de départ : accepte ce que le bot sait remplir, actualise le reste
     assert page.get_by_label("Accepter : Terminer des fouilles", exact=True).is_checked()
     assert not page.get_by_label("Actualiser : Terminer des fouilles", exact=True).is_checked()
@@ -1600,4 +1602,16 @@ def test_a_declared_objective_confirmed_by_the_game_loses_its_text_while_the_oth
     assert levels[2] == "Violet · 700 XP · 3 Échos · 8 h — objectifs vus : 7 · indiqué par vous : 30 (différent)"  # différent : le texte reste visible
     shown = page.locator("#quests-list li", has_text="Dépenser de l’Astrium").locator(".quest-level").all_text_contents()
     assert all("indiqué par vous" not in line and "pas encore vu" in line for line in shown)  # rien dans la liste : texte actuel inchangé
+    assert errors == []
+
+
+def test_the_status_line_counts_seen_to_verify_and_without_information_levels(ui):
+    page, errors, app = ui
+    app.state.bot.quest_seen.record([{"title": "Terminer des bâtiments : 15", "xp": 400, "echos": 2, "duration": "4 h"},   # indiqué (15) et vu : compte « vu »
+                                     {"title": "Dépenser de l’Astrium : 1 000", "xp": 200, "echos": 1, "duration": "2 h"}])  # vu, sans chiffre indiqué : compte « vu »
+    page.goto(page.base + "/reglages#quests")
+    page.reload()
+    page.wait_for_function("document.getElementById('quests-list').children.length>0", timeout=5000)
+    status = page.locator("#quests-status").inner_text()
+    assert "Niveaux : 2 vus dans le jeu sur 108 · 79 à vérifier" in status and "27 sans information" in status  # 2 + 79 + 27 = 108
     assert errors == []

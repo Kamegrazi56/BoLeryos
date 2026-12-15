@@ -102,6 +102,17 @@
     return el("span", { className: "quest-none", textContent: text });
   }
 
+  /** Répartition des niveaux (couleur de chaque type) : vus dans le jeu / indiqués par vous mais pas encore vus / ni l'un ni l'autre. */
+  function levelCounts() {
+    const out = { seen: 0, toVerify: 0, none: 0, total: types.length * levels.length };
+    types.forEach((t) => levels.forEach((lv) => {
+      if ((seen[t.key] || {})[String(lv.xp)]) out.seen += 1;
+      else if ((declared[t.key] || {})[lv.name]) out.toVerify += 1;
+      else out.none += 1;
+    }));
+    return out;
+  }
+
   function render() {
     $("quests-margin").value = String(margin);
     renderPriority();
@@ -117,9 +128,10 @@
         el("div", { className: "quest-boxes" }, box(t, "accept", "Accepter"), box(t, "reroll", "Actualiser")),
         levelLines(t)))))));
     const handled = types.filter((t) => t.features.length).length;
-    const levelsSeen = Object.values(seen).reduce((n, byXp) => n + Object.keys(byXp).length, 0);
+    const count = levelCounts();
     $("quests-status").textContent = `${types.length} types de quêtes dans le jeu ; le bot sait en remplir ${handled}. `
-      + `Niveaux vus sur des cartes : ${levelsSeen} sur ${types.length * levels.length}.`;
+      + `Niveaux : ${count.seen} vus dans le jeu sur ${count.total} · ${count.toVerify} à vérifier (votre chiffre, pas encore vu dans le jeu) `
+      + `· ${count.none} sans information (ni vu, ni indiqué par vous).`;
     showWriteError();
   }
 
