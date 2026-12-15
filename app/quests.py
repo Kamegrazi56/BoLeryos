@@ -96,7 +96,8 @@ def _can(card: dict, label: str) -> bool:
 
 
 def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll: set[str],
-           verdicts: dict[str, str] | None = None, priority: list[str] | None = None) -> Action | None:
+           verdicts: dict[str, str] | None = None, priority: list[str] | None = None,
+           levels_off: dict[str, list[str]] | None = None, order: str = "theme") -> Action | None:
     """La prochaine action utile, ou None quand il n'y a plus rien à faire. Pur : ne touche pas à la page.
 
     `accept` / `reroll` : clés des types cochés dans les réglages. Un type que le bot sait remplir n'est accepté que si sa
@@ -104,7 +105,8 @@ def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll
     coché, est accepté : le joueur s'en charge lui-même.
     `verdicts` (titre de carte → « accept », « wait » ou « no ») : pour les dons d'alliance, la quête n'est acceptée que si le bot peut
     la remplir à temps (« accept »), et n'est pas actualisée tant qu'il attend d'avoir assez de jetons (« wait »).
-    `priority` : ordre des types ; entre plusieurs cartes acceptables, le type le plus haut passe d'abord, puis le plus d'XP."""
+    `priority` : ordre des thèmes ; `order` « theme » : le thème le plus haut passe d'abord, puis le plus d'XP ; « xp » : la carte qui rapporte
+    le plus d'XP d'abord, puis l'ordre des thèmes. `levels_off` : niveaux (Vert, Bleu, Violet) décochés par type : jamais acceptés."""
     cards = board["cards"]
     for i, card in enumerate(cards):
         if _can(card, "Récupérer"):
@@ -117,6 +119,8 @@ def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll
     def acceptable(card: dict, kind) -> bool:
         if not (kind and kind.key in accept and kind.key not in NEVER_ACCEPTED and _can(card, "Accepter")):
             return False
+        if level_of(card) in (levels_off or {}).get(kind.key, []):
+            return False  # ce niveau (couleur) est décoché pour ce type
         if verdicts is not None and kind.key == ALLIANCE_KEY:
             return verdicts.get(card["title"]) == "accept"
         if verdicts is not None and (kind.key in FORECAST_TYPES or kind.key in POINTS_KEYS):  # fouilles, explorations : accepter seulement si la capacité estimée suffit
@@ -124,8 +128,11 @@ def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll
         return not kind.features or doable(card["title"], enabled, method)
 
     rank = {key: n for n, key in enumerate(priority or [])}
-    candidates = sorted(((rank.get(kind.key, len(rank)), -(card.get("xp") or 0), i, card) for i, card, kind in free if acceptable(card, kind)),
-                        key=lambda c: c[:3])
+    def sort_key(i: int, card: dict, kind) -> tuple:
+        theme, xp = rank.get(kind.key, len(rank)), -(card.get("xp") or 0)
+        return (xp, theme, i) if order == "xp" else (theme, xp, i)
+
+    candidates = sorted(((*sort_key(i, card, kind), card) for i, card, kind in free if acceptable(card, kind)), key=lambda c: c[:3])
     if candidates:
         _, _, i, card = candidates[0]
         return Action("Accepter", i, card["title"])
@@ -134,6 +141,40 @@ def decide(board: dict, enabled: set[str], method: str, accept: set[str], reroll
             if kind and kind.key in reroll and _can(card, "Actualiser") and (verdicts or {}).get(card["title"]) != "wait":
                 return Action("Actualiser", i, card["title"])
     return None
+
+
+XP_LEVELS = {200: "Vert", 400: "Bleu", 700: "Violet"}  # gain de base de chaque couleur (wiki du jeu)
+
+
+def level_of(card: dict) -> str | None:
+    """Couleur d'une carte d'après son gain d'XP lu sur la carte ; None si illisible."""
+    return XP_LEVELS.get(card.get("xp"))
+
+
+def preview(cards: list[dict], accept: set[str], reroll: set[str], priority: list[str], levels_off: dict[str, list[str]], order: str) -> list[dict]:
+    """Aperçu pour l'onglet (pur) : pour chaque carte disponible du dernier relevé, ce que les réglages en font, dans l'ordre où le bot
+    les choisirait. La faisabilité (temps, jetons, capacité) n'est vérifiée qu'au passage : une carte « candidate » n'est acceptée que si elle est faisable."""
+    rank = {key: n for n, key in enumerate(priority)}
+    rows = []
+    for i, card in enumerate(c for c in cards if c.get("status", "").casefold() == "disponible"):
+        kind, level = kind_of(card["title"]), level_of(card)
+        if kind is None:
+            state, why = "ignorée", "type inconnu"
+        elif kind.key in NEVER_ACCEPTED:
+            state, why = "jamais", "jamais acceptée par le bot (dépend du hasard)"
+        elif kind.key not in accept:
+            state, why = "jamais", "pas automatisée"
+        elif level in levels_off.get(kind.key, []):
+            state, why = "jamais", f"niveau {level.lower()} décoché"
+        else:
+            state, why = "candidate", "acceptée si elle est faisable au passage"
+        if state != "candidate":
+            why += " — " + ("actualisée" if kind and kind.key in reroll else "laissée telle quelle")
+        theme, xp = rank.get(kind.key, len(rank)) if kind else len(rank), -(card.get("xp") or 0)
+        order_key = (0 if state == "candidate" else 1, *((xp, theme) if order == "xp" else (theme, xp)), i)
+        rows.append({"title": card["title"], "level": level, "xp": card.get("xp"), "state": state, "why": why, "_k": order_key})
+    rows.sort(key=lambda r: r["_k"])
+    return [{k: v for k, v in r.items() if k != "_k"} for r in rows]
 
 
 def _signature(board: dict) -> str:
@@ -178,7 +219,8 @@ class QuestPass(ConstructionPass):
             for _ in range(MAX_STEPS):
                 verdicts.update(self._assess_points(board))
                 verdicts.update(self._assess_forecasts(board))  # à chaque tour : une carte actualisée vient d'arriver, il faut la juger aussi
-                action = decide(board, enabled, method, settings.accepts(), settings.rerolls(), verdicts, settings.priority())
+                action = decide(board, enabled, method, settings.accepts(), settings.rerolls(), verdicts, settings.priority(),
+                                settings.levels_off(), settings.order_mode())
                 if action is None:
                     break
                 card_before = next((c for c in board["cards"] if c["title"] == action.title), {})  # le jeu change le titre d'une carte de points une fois acceptée

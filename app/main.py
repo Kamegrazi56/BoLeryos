@@ -35,7 +35,7 @@ from .features import FEATURES, FeaturesError
 from .quest_catalog import LEVELS, NEVER_ACCEPTED, QUEST_TYPES, declared_view, nature_of
 from .quest_seen import all_surveys, merge_seen
 from .quest_settings import QuestSettingsError
-from .quests import QuestScanRefused
+from .quests import QuestScanRefused, preview as quest_preview
 from .preferences import MAX_MENU_ENTRIES, MAX_UNIVERSE_LENGTH, PreferencesError
 from .quantities import LineError
 from .explorations import METHODS, PILLAR_UNITS, ExplorationError
@@ -274,6 +274,8 @@ class MiningRequest(BaseModel):
 class QuestSettingsRequest(BaseModel):
     accept: list[str] = Field(default_factory=list, max_length=100)
     reroll: list[str] = Field(default_factory=list, max_length=100)
+    levels_off: dict[str, list[str]] | None = None  # niveaux décochés par type
+    order_mode: str | None = None  # « xp » ou « theme »
     margin_percent: int | None = Field(default=None, ge=0, le=90)  # % du temps imparti gardé en réserve avant d'accepter
     priority: list[str] | None = Field(default=None, max_length=100)  # ordre des types : le premier passe d'abord
 
@@ -1165,6 +1167,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"types": types, "levels": levels, "seen": seen, "declared": declared_view(seen), "settings": store.get(),
                 "customized": store.customized, "persistent": store.persistent, "plans": bot.quest_plans.get(),
                 "points": bot.quest_points.get(),
+                "preview": quest_preview(bot.quest_seen.last_cards, set(store.get()["accept"]), set(store.get()["reroll"]), store.get()["priority"],
+                                         store.get()["levels_off"], store.get()["order_mode"]),
                 "write_error": bot.quest_seen.write_error or bot.quest_scan_day.write_error}
 
     @app.post("/api/quests/scan")

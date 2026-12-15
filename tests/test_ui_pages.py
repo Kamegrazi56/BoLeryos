@@ -1485,40 +1485,6 @@ def test_errants_probe_summary_shows_planet_factions_progress_state_and_four_cou
     assert errors == []
 
 
-def test_the_quests_tab_lists_every_type_with_accept_and_reroll_boxes_saved_on_change(ui):
-    page, errors, app = ui
-    page.goto(page.base + "/reglages#quests")
-    page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
-    assert page.locator("#quests-list li").count() == 36
-    assert "36 types de quêtes dans le jeu ; le bot sait en remplir 19." in page.locator("#quests-status").inner_text()
-    assert page.locator("#quests-list li", has_text="Terminer des fouilles pour cumuler").locator(".quest-line").inner_text() == "Terminer des fouilles pour cumuler — Fouilles · Objectif : des heures cumulées"
-    assert "Pas gérée par le bot" in page.locator("#quests-list li", has_text="Mener des attaques PvP").inner_text()
-    assert page.locator("#quests-list input[type=checkbox]").count() == 72
-    # trois niveaux par type, avec le gain de base ; rien de vu au départ
-    levels = page.locator("#quests-list li", has_text="Dépenser des Échos").locator(".quest-level").all_text_contents()
-    assert levels == ["Vert · 200 XP · 1 Écho · 2 h — pas encore vu", "Bleu · 400 XP · 2 Échos · 4 h — pas encore vu · indiqué par vous : 50 (à vérifier)",
-                      "Violet · 700 XP · 3 Échos · 8 h — pas encore vu"]
-    defenses = page.locator("#quests-list li", has_text="Produire des défenses").locator(".quest-level").all_text_contents()
-    assert defenses[2].endswith("indiqué par vous : 5 000 (à vérifier)") and defenses[0].endswith("indiqué par vous : 500 (à vérifier)")
-    status = page.locator("#quests-status").inner_text()
-    assert "Niveaux : 0 vus dans le jeu sur 108" in status and "80 à vérifier (votre chiffre, pas encore vu dans le jeu)" in status
-    assert "28 sans information (ni vu, ni indiqué par vous)" in status  # 108 − 0 vu − 80 chiffres indiqués
-    # réglage de départ : accepte ce que le bot sait remplir, actualise le reste
-    assert page.get_by_label("Accepter : Terminer des fouilles", exact=True).is_checked()
-    assert not page.get_by_label("Actualiser : Terminer des fouilles", exact=True).is_checked()
-    assert page.get_by_label("Actualiser : Mener des attaques PvP", exact=True).is_checked()
-    page.get_by_label("Accepter : Dépenser des Échos", exact=True).check()
-    page.get_by_label("Actualiser : Mener des attaques PvP", exact=True).uncheck()
-    page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
-    store = app.state.bot.quest_settings
-    assert "spend_echos" in store.accepts() and "perform_pvp_attacks" not in store.rerolls()
-    page.reload()
-    page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
-    assert page.get_by_label("Accepter : Dépenser des Échos", exact=True).is_checked()  # les cases reviennent après rechargement
-    assert not page.get_by_label("Actualiser : Mener des attaques PvP", exact=True).is_checked()
-    assert errors == []
-
-
 def test_the_quests_tab_has_a_saved_safety_margin_and_a_priority_order(ui):
     page, errors, app = ui
     page.goto(page.base + "/reglages#quests")
@@ -1540,20 +1506,6 @@ def test_the_quests_tab_has_a_saved_safety_margin_and_a_priority_order(ui):
     page.reload()
     page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
     assert page.locator("#quests-margin").input_value() == "40" and "Faire don de technologies d’alliance" not in page.locator("#quests-priority li").first.inner_text()
-    assert errors == []
-
-
-def test_the_quests_tab_shows_what_the_bot_measured_for_points_quests(ui):
-    page, errors, app = ui
-    bot = app.state.bot
-    bot.quest_points.observe("gain_building_points", 4, 0, 2000, 0.0)
-    bot.quest_points.observe("gain_building_points", 4, 1000, 2000, 3600.0)
-    page.goto(page.base + "/reglages#quests")
-    page.reload()  # la page était déjà ouverte sur /reglages : un simple changement de #ancre ne recharge pas les données
-    page.wait_for_function("document.getElementById('quests-list').children.length>0", timeout=5000)
-    line = page.locator("#quests-list li", has_text="Augmenter vos points de bâtiments").locator(".quest-line").inner_text()
-    assert "Mesure (cette instance) : base 50" in line and "vitesse 1" in line and "(1/3 mesures)" in line
-    assert "Mesure" not in page.locator("#quests-list li", has_text="Terminer des fouilles pour cumuler").locator(".quest-line").inner_text()
     assert errors == []
 
 
@@ -1590,29 +1542,73 @@ def test_scrollbars_use_the_accent_colour_instead_of_the_browser_grey(ui):
     assert "scrollbar-color: color-mix(in srgb, var(--accent)" in css
 
 
-def test_a_declared_objective_confirmed_by_the_game_loses_its_text_while_the_others_keep_it(ui):
-    page, errors, app = ui
-    app.state.bot.quest_seen.record([{"title": "Terminer des bâtiments : 15", "xp": 400, "echos": 2, "duration": "4 h"},   # confirme « Bleu : 15 »
-                                     {"title": "Terminer des bâtiments : 7", "xp": 700, "echos": 3, "duration": "8 h"}])  # contredit « Violet : 30 »
+def _open_quests(page):
     page.goto(page.base + "/reglages#quests")
-    page.reload()
+    page.reload()  # la page était déjà ouverte sur /reglages : un simple changement de #ancre ne recharge pas les données
     page.wait_for_function("document.getElementById('quests-list').children.length>0", timeout=5000)
-    levels = page.locator("#quests-list li", has_text="Terminer des bâtiments").locator(".quest-level").all_text_contents()
-    assert levels[0] == "Vert · 200 XP · 1 Écho · 2 h — pas encore vu · indiqué par vous : 5 (à vérifier)"  # non vu : texte gardé
-    assert levels[1] == "Bleu · 400 XP · 2 Échos · 4 h — objectifs vus : 15"  # confirmé par le jeu : plus de « indiqué par vous »
-    assert levels[2] == "Violet · 700 XP · 3 Échos · 8 h — objectifs vus : 7 · indiqué par vous : 30 (différent)"  # différent : le texte reste visible
-    shown = page.locator("#quests-list li", has_text="Dépenser de l’Astrium").locator(".quest-level").all_text_contents()
-    assert all("indiqué par vous" not in line and "pas encore vu" in line for line in shown)  # rien dans la liste : texte actuel inchangé
+
+
+def test_the_quests_tab_separates_automated_themes_from_never_automated_types(ui):
+    page, errors, app = ui
+    _open_quests(page)
+    assert "36 types de quêtes dans le jeu ; le bot sait en remplir 19." in page.locator("#quests-status").inner_text()
+    assert page.locator(".quest-table").first.locator("tbody tr").count() == 16  # 19 types que le bot sait remplir − 3 gains d'exploration jamais acceptés
+    never = page.locator("details.quest-never")
+    assert never.locator("tbody tr").count() == 20 and "Jamais en automatique (20)" in never.locator("summary").inner_text()
+    assert "Mener des attaques PvP" in never.text_content() and "dépend du hasard" in never.text_content()  # liste repliée : text_content
+    assert "Mener des attaques PvP" not in page.locator(".quest-table").first.inner_text()  # plus dans le classement
     assert errors == []
 
 
-def test_the_status_line_counts_seen_to_verify_and_without_information_levels(ui):
+def test_each_level_of_a_theme_has_its_own_box_saved_on_change(ui):
     page, errors, app = ui
-    app.state.bot.quest_seen.record([{"title": "Terminer des bâtiments : 15", "xp": 400, "echos": 2, "duration": "4 h"},   # indiqué (15) et vu : compte « vu »
-                                     {"title": "Dépenser de l’Astrium : 1 000", "xp": 200, "echos": 1, "duration": "2 h"}])  # vu, sans chiffre indiqué : compte « vu »
-    page.goto(page.base + "/reglages#quests")
+    _open_quests(page)
+    store = app.state.bot.quest_settings
+    assert page.get_by_label("Violet : Terminer des fouilles", exact=True).is_checked()  # réglage de départ : tout coché pour les thèmes gérés
+    page.get_by_label("Violet : Terminer des fouilles", exact=True).uncheck()
+    page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
+    assert store.levels_off() == {"finish_excavations": ["Violet"]} and "finish_excavations" in store.accepts()
+    page.get_by_label("Vert : Terminer des fouilles", exact=True).uncheck()
+    page.get_by_label("Bleu : Terminer des fouilles", exact=True).uncheck()  # les trois décochés : le thème n'est plus automatisé
+    page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
+    assert "finish_excavations" not in store.accepts() and "finish_excavations" not in store.levels_off()
+    page.get_by_label("Bleu : Terminer des fouilles", exact=True).check()
+    page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
+    assert "finish_excavations" in store.accepts() and store.levels_off() == {"finish_excavations": ["Vert", "Violet"]}
     page.reload()
     page.wait_for_function("document.getElementById('quests-list').children.length>0", timeout=5000)
+    assert page.get_by_label("Bleu : Terminer des fouilles", exact=True).is_checked() and not page.get_by_label("Vert : Terminer des fouilles", exact=True).is_checked()
+    assert errors == []
+
+
+def test_the_order_mode_the_reroll_boxes_and_the_preview_are_saved_and_shown(ui):
+    page, errors, app = ui
+    bot = app.state.bot
+    bot.quest_seen.record([{"title": "Terminer des fouilles : 12", "status": "Disponible", "xp": 700, "echos": 3, "duration": "8 h"},
+                           {"title": "Terminer des bâtiments : 5", "status": "Disponible", "xp": 200, "echos": 1, "duration": "2 h"},
+                           {"title": "Mener des attaques PvP : 3", "status": "Disponible", "xp": 200, "echos": 1, "duration": "2 h"}])
+    _open_quests(page)
+    assert page.locator("input[name=quests-order][value=xp]").is_checked()
+    lines = page.locator("#quests-preview li").all_text_contents()
+    assert "Terminer des fouilles : 12" in lines[0] and "violet, +700 XP" in lines[0] and "faisable" in lines[0]  # le plus d'XP d'abord
+    assert "Terminer des bâtiments : 5" in lines[1] and "Mener des attaques PvP : 3" in lines[2] and "pas automatisée" in lines[2]
+    page.locator("input[name=quests-order][value=theme]").check()
+    page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
+    assert bot.quest_settings.order_mode() == "theme"
+    page.get_by_label("Actualiser : Terminer des fouilles", exact=True).check()
+    page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
+    assert "finish_excavations" in bot.quest_settings.rerolls()
+    assert errors == []
+
+
+def test_the_levels_show_the_seen_objective_or_the_declared_one_to_verify(ui):
+    page, errors, app = ui
+    app.state.bot.quest_seen.record([{"title": "Terminer des bâtiments : 15", "xp": 400, "echos": 2, "duration": "4 h"}])
+    _open_quests(page)
+    row = page.locator(".quest-table").first.locator("tr", has_text="Terminer des bâtiments")
+    text = row.inner_text()
+    assert "15" in row.locator("label").nth(1).inner_text() and "?" not in row.locator("label").nth(1).inner_text()  # vu : sans point d'interrogation
+    assert row.locator("label").nth(0).inner_text().strip() == "5?" and "30?" in row.locator("label").nth(2).inner_text()  # indiqué par le joueur, pas encore vu
     status = page.locator("#quests-status").inner_text()
-    assert "Niveaux : 2 vus dans le jeu sur 108 · 79 à vérifier" in status and "27 sans information" in status  # 2 + 79 + 27 = 108
+    assert "Niveaux : 1 vus dans le jeu sur 108" in status and "79 à vérifier" in status and "28 sans information" in status
     assert errors == []

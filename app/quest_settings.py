@@ -24,6 +24,8 @@ class QuestSettingsError(Exception):
         self.errors = errors
 
 
+COLORS = ("Vert", "Bleu", "Violet")
+ORDER_MODES = ("xp", "theme")  # « xp » : la carte qui rapporte le plus d'XP d'abord ; « theme » : votre ordre des thèmes d'abord
 DEFAULT_MARGIN = 25  # % du temps imparti gardé en réserve avant d'accepter une quête
 MAX_MARGIN = 90
 FIRST_PRIORITY = "alliance_technology_donations"  # premier type géré « à la faisabilité » (étape 1)
@@ -38,7 +40,7 @@ def default_priority() -> list[str]:
 def defaults() -> dict:
     handled = [t.key for t in QUEST_TYPES if t.features and t.key not in NEVER_ACCEPTED]
     return {"accept": handled, "reroll": [t.key for t in QUEST_TYPES if not t.features or t.key in NEVER_ACCEPTED],
-            "margin_percent": DEFAULT_MARGIN, "priority": default_priority()}
+            "margin_percent": DEFAULT_MARGIN, "priority": default_priority(), "levels_off": {}, "order_mode": "xp"}
 
 
 def validate(data) -> dict:
@@ -55,6 +57,25 @@ def validate(data) -> dict:
         out[field] = [t.key for t in QUEST_TYPES if t.key in keys]  # ordre du catalogue, sans doublon
     out["margin_percent"] = _margin(data.get("margin_percent", DEFAULT_MARGIN))
     out["priority"] = _priority(data.get("priority", default_priority()))
+    out["levels_off"] = _levels_off(data.get("levels_off", {}))
+    order = data.get("order_mode", "xp")
+    if order not in ORDER_MODES:
+        raise QuestSettingsError(["Quêtes : l'ordre de choix est « xp » (le plus d'XP d'abord) ou « theme » (votre ordre des thèmes d'abord)."])
+    out["order_mode"] = order
+    return out
+
+
+def _levels_off(data) -> dict[str, list[str]]:
+    """Niveaux décochés par type : {type: ["Vert", …]}. Un type absent a ses trois niveaux cochés."""
+    if not isinstance(data, dict):
+        raise QuestSettingsError(["Quêtes : les niveaux décochés doivent être donnés par type."])
+    out: dict[str, list[str]] = {}
+    for key, colors in data.items():
+        if key not in KNOWN or not isinstance(colors, list) or any(c not in COLORS for c in colors):
+            raise QuestSettingsError([f"Quêtes : niveaux illisibles pour « {key} » (Vert, Bleu ou Violet)."])
+        kept = [c for c in COLORS if c in colors]
+        if kept:
+            out[key] = kept
     return out
 
 
@@ -98,7 +119,7 @@ class QuestSettings:
         return self._saved
 
     def get(self) -> dict:
-        return {k: (list(v) if isinstance(v, list) else v) for k, v in self._data.items()}
+        return json.loads(json.dumps(self._data))
 
     def accepts(self) -> set[str]:
         return set(self._data["accept"])
@@ -108,6 +129,12 @@ class QuestSettings:
 
     def margin_percent(self) -> int:
         return self._data["margin_percent"]
+
+    def levels_off(self) -> dict[str, list[str]]:
+        return {k: list(v) for k, v in self._data["levels_off"].items()}
+
+    def order_mode(self) -> str:
+        return self._data["order_mode"]
 
     def priority(self) -> list[str]:
         return list(self._data["priority"])

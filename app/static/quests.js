@@ -14,6 +14,9 @@
   const chosen = { accept: new Set(), reroll: new Set() };
   let margin = 25;
   let priority = [];
+  let levelsOff = {};
+  let orderMode = "xp";
+  let preview = [];
 
   const say = (text, kind) => { $("quests-msg").textContent = text; $("quests-msg").className = "msg " + (kind || ""); };
   const errorText = (body) => (Array.isArray(body.detail) ? body.detail.join(" · ") : body.detail || "Refusé.");
@@ -28,7 +31,7 @@
     say("Enregistrement…");
     try {
       const res = await fetch(api, { method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accept: [...chosen.accept], reroll: [...chosen.reroll], margin_percent: margin, priority }) });
+        body: JSON.stringify({ accept: [...chosen.accept], reroll: [...chosen.reroll], margin_percent: margin, priority, levels_off: levelsOff, order_mode: orderMode }) });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { say(errorText(body), "error"); await load(); return; }
       say("Enregistré.", "ok");
@@ -43,6 +46,26 @@
       save();
     });
     return el("label", { className: "quest-box" }, input, document.createTextNode(" " + label));
+  }
+
+  const COLORS = ["Vert", "Bleu", "Violet"];
+  const levelOn = (type, color) => chosen.accept.has(type.key) && !(levelsOff[type.key] || []).includes(color);
+
+  /** Case d'un niveau : cochée = le bot peut accepter ce niveau de ce type. Tout décoché = le type n'est plus automatisé. */
+  function levelBox(type, lv) {
+    const got = (seen[type.key] || {})[String(lv.xp)], mine = (declared[type.key] || {})[lv.name];
+    const objective = got && got.objectives.length ? got.objectives.join(" ; ") : mine ? `${mine.objective}?` : "?";
+    const input = el("input", { type: "checkbox", checked: levelOn(type, lv.name), ariaLabel: `${lv.name} : ${type.title}` });
+    input.addEventListener("change", () => {
+      const off = new Set(levelsOff[type.key] || []);
+      if (input.checked) { chosen.accept.add(type.key); off.delete(lv.name); }
+      else off.add(lv.name);
+      if (COLORS.every((c) => off.has(c))) { chosen.accept.delete(type.key); off.clear(); }
+      if (off.size) levelsOff[type.key] = COLORS.filter((c) => off.has(c)); else delete levelsOff[type.key];
+      render();
+      save();
+    });
+    return el("label", { className: "quest-box", title: `${lv.xp} XP · ${lv.echos} Écho(s) · ${lv.hours} h` }, input, document.createTextNode(` ${objective}`));
   }
 
   const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
@@ -116,17 +139,28 @@
   function render() {
     $("quests-margin").value = String(margin);
     renderPriority();
-    const groups = new Map();
-    types.forEach((t) => groups.set(t.category, [...(groups.get(t.category) || []), t]));
-    $("quests-list").replaceChildren(...[...groups].map(([name, items]) => el("section", {},
-      el("h3", { textContent: `${name} (${items.length})` }),
-      el("ul", { className: "quest-types" }, ...items.map((t) => el("li", {},
-        el("div", { className: "quest-line" }, el("strong", { textContent: t.title }), document.createTextNode(" — "), linked(t),
-          el("span", { className: "quest-none", textContent: ` · Objectif : ${t.nature}` }),
-          t.never_accepted ? el("span", { className: "quest-none", textContent: " · jamais acceptée par le bot (dépend du hasard)" }) : document.createTextNode(""),
-          measureNote(t)),
-        el("div", { className: "quest-boxes" }, box(t, "accept", "Accepter"), box(t, "reroll", "Actualiser")),
-        levelLines(t)))))));
+    const automated = types.filter((t) => t.features.length && !t.never_accepted);
+    const never = types.filter((t) => !t.features.length || t.never_accepted);
+    const rankOf = (k) => priority.indexOf(k);
+    automated.sort((x, y) => rankOf(x.key) - rankOf(y.key));
+    const row = (t, i) => el("tr", {},
+      el("td", { textContent: String(i + 1) }),
+      el("td", {}, el("strong", { textContent: t.title }), el("div", { className: "quest-none", textContent: `${linked(t).textContent} · Objectif : ${t.nature}` }), measureNote(t)),
+      ...levels.map((lv) => el("td", {}, levelBox(t, lv))),
+      el("td", {}, box(t, "reroll", "Actualiser")));
+    const neverRow = (t) => el("tr", {}, el("td", {}, el("strong", { textContent: t.title })),
+      el("td", { className: "quest-none", textContent: t.never_accepted ? "dépend du hasard" : "pas de fonction du bot" }), el("td", {}, box(t, "reroll", "Actualiser")));
+    $("quests-list").replaceChildren(
+      el("h3", { textContent: `Thèmes automatisés (${automated.length})` }),
+      el("table", { className: "quest-table" },
+        el("thead", {}, el("tr", {}, ...["#", "Thème / type", "Vert · 200 XP", "Bleu · 400 XP", "Violet · 700 XP", "Actualiser si non voulu"].map((h) => el("th", { textContent: h })))),
+        el("tbody", {}, ...automated.map(row))),
+      el("details", { className: "quest-never" }, el("summary", { textContent: `Jamais en automatique (${never.length})` }),
+        el("table", { className: "quest-table" }, el("thead", {}, el("tr", {}, ...["Type", "Pourquoi", "Actualiser la carte ?"].map((h) => el("th", { textContent: h })))),
+          el("tbody", {}, ...never.map(neverRow)))));
+    document.querySelectorAll('input[name="quests-order"]').forEach((r) => { r.checked = r.value === orderMode; });
+    $("quests-preview").replaceChildren(...(preview.length ? preview.map((p) => el("li", { className: p.state === "candidate" ? "" : "quest-none" },
+      document.createTextNode(`${p.title}${p.level ? " (" + p.level.toLowerCase() + ", +" + p.xp + " XP)" : ""} — ${p.why}`))) : [el("li", { className: "quest-none", textContent: "Aucune carte disponible au dernier relevé." })]));
     const handled = types.filter((t) => t.features.length).length;
     const count = levelCounts();
     $("quests-status").textContent = `${types.length} types de quêtes dans le jeu ; le bot sait en remplir ${handled}. `
@@ -157,6 +191,9 @@
       chosen.reroll = new Set(body.settings.reroll);
       margin = body.settings.margin_percent;
       priority = body.settings.priority;
+      levelsOff = body.settings.levels_off || {};
+      orderMode = body.settings.order_mode || "xp";
+      preview = body.preview || [];
       render();
     } catch { $("quests-status").textContent = "Liste indisponible : le bot ne répond pas."; }
   }
@@ -175,6 +212,8 @@
     } catch { say("Simulation impossible : le bot ne répond pas.", "error"); }
   });
 
+  document.querySelectorAll('input[name="quests-order"]').forEach((r) => r.addEventListener("change", () => { orderMode = r.value; save(); }));
+
   $("quests-margin").addEventListener("change", () => {
     const value = Number($("quests-margin").value);
     if (!Number.isInteger(value) || value < 0 || value > 90) { say("La marge est un nombre entier de 0 à 90 (% du temps imparti).", "error"); $("quests-margin").value = String(margin); return; }
@@ -190,6 +229,7 @@
       if (!res.ok) { say(errorText(body), "error"); return; }
       seen = body.seen;
       declared = body.declared;
+      preview = body.preview || [];
       writeError = body.write_error || "";
       render();
       say("Relevé : " + body.result + "." + (writeError ? " Mais il n'a pas pu être enregistré sur le disque." : ""), writeError ? "error" : "ok");

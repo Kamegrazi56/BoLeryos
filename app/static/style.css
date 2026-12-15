@@ -821,3 +821,8 @@ ol.quest-priority .rank { min-width: 22px; color: var(--text-secondary); }
 ol.quest-priority li button { margin-left: 4px; }
 ol.quest-priority li button:first-of-type { margin-left: auto; }
 ul.quest-sim { margin: 8px 0 12px; padding-left: 16px; font-size: var(--fs-label); color: var(--text-secondary); }
+table.quest-table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 13px; }
+table.quest-table th, table.quest-table td { text-align: left; padding: 5px 8px; border-top: 1px solid var(--border); vertical-align: top; }
+details.quest-never { margin: 8px 0; }
+fieldset.quests-order { border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; display: grid; gap: 4px; }
+ol.quest-preview { margin: 4px 0 12px 18px; padding: 0; font-size: 13px; }

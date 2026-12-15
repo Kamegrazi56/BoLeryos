@@ -1015,3 +1015,69 @@ def test_the_new_declared_percents_are_compared_by_number_with_what_the_bot_saw(
     assert view["loot_pvp_value"]["Violet"]["status"] == "différent"  # 5 % vu, 3 % indiqué
     assert view["gain_exploration_value_pillars"]["Violet"]["status"] == "confirmé" and view["gain_exploration_value_pillars"]["Bleu"]["status"] == "confirmé"
     assert view["gain_exploration_value_pillars"]["Vert"]["status"] == "à vérifier"
+
+
+# --- Réorganisation : choix par XP, niveaux décochés, aperçu ---------------------------------------------------------------------
+
+def _xp_card(title, xp):
+    card = _card(title)
+    card["xp"] = xp
+    return card
+
+
+def test_by_default_the_card_that_gives_the_most_xp_is_chosen_whatever_the_theme_rank():
+    board = _board([_xp_card("Terminer des bâtiments : 5", 200), _xp_card("Terminer des fouilles : 12", 700)])
+    accept, enabled = {"finish_buildings", "finish_excavations"}, {"constructions", "excavations"}
+    prio = ["finish_buildings", "finish_excavations"]  # bâtiments classés 1er, fouilles 2e
+    assert decide(board, enabled, "", accept, set(), None, prio, {}, "xp").title == "Terminer des fouilles : 12"  # 700 XP avant 200 XP
+    assert decide(board, enabled, "", accept, set(), None, prio, {}, "theme").title == "Terminer des bâtiments : 5"  # ordre des thèmes d'abord
+    tie = _board([_xp_card("Terminer des fouilles : 2", 200), _xp_card("Terminer des bâtiments : 5", 200)])
+    assert decide(tie, enabled, "", accept, set(), None, prio, {}, "xp").title == "Terminer des bâtiments : 5"  # égalité d'XP : ordre des thèmes
+
+
+def test_an_unticked_level_is_never_accepted_while_the_other_levels_of_the_type_are():
+    board = _board([_xp_card("Terminer des fouilles : 12", 700), _xp_card("Terminer des fouilles : 6", 400)])
+    accept, enabled = {"finish_excavations"}, {"excavations"}
+    action = decide(board, enabled, "", accept, set(), None, [], {"finish_excavations": ["Violet"]}, "xp")
+    assert action.title == "Terminer des fouilles : 6"  # le violet est décoché : le bleu passe
+    assert decide(board, enabled, "", accept, set(), None, [], {"finish_excavations": ["Violet", "Bleu"]}, "xp") is None
+
+
+def test_the_preview_orders_the_cards_and_explains_what_the_settings_do_with_each():
+    from app.quests import preview
+
+    cards = [{"title": "Terminer des bâtiments : 5", "status": "Disponible", "xp": 200}, {"title": "Mener des attaques PvP : 3", "status": "Disponible", "xp": 200},
+             {"title": "Terminer des fouilles : 12", "status": "Disponible", "xp": 700}, {"title": "Terminer des fouilles : 6", "status": "Active", "xp": 400},
+             {"title": "Terminer des fouilles : 2", "status": "Disponible", "xp": 200}]
+    rows = preview(cards, {"finish_buildings", "finish_excavations"}, {"perform_pvp_attacks"}, ["finish_buildings", "finish_excavations"], {"finish_excavations": ["Vert"]}, "xp")
+    assert [r["title"] for r in rows[:2]] == ["Terminer des fouilles : 12", "Terminer des bâtiments : 5"]  # les candidates d'abord, le plus d'XP en tête
+    assert rows[0]["state"] == "candidate" and rows[0]["level"] == "Violet" and len(rows) == 4  # la carte active n'apparaît pas : seules les disponibles
+    other = {r["title"]: r for r in rows[2:]}
+    assert other["Mener des attaques PvP : 3"]["why"].endswith("actualisée") and "pas automatisée" in other["Mener des attaques PvP : 3"]["why"]
+    assert "niveau vert décoché" in other["Terminer des fouilles : 2"]["why"] and other["Terminer des fouilles : 2"]["why"].endswith("laissée telle quelle")
+    assert [r["title"] for r in preview(cards, {"finish_buildings", "finish_excavations"}, set(), ["finish_buildings", "finish_excavations"], {}, "theme")][:2] == [
+        "Terminer des bâtiments : 5", "Terminer des fouilles : 12"]
+
+
+def test_levels_off_and_order_mode_are_saved_validated_and_kept(game_client):
+    h = {"Origin": "http://testserver"}
+    ok = game_client.put("/api/quests", json={"accept": ["finish_excavations"], "reroll": [], "levels_off": {"finish_excavations": ["Violet"]}, "order_mode": "theme"}, headers=h)
+    assert ok.status_code == 200 and ok.json()["settings"]["levels_off"] == {"finish_excavations": ["Violet"]} and ok.json()["settings"]["order_mode"] == "theme"
+    again = game_client.put("/api/quests", json={"accept": ["finish_excavations"], "reroll": []}, headers=h).json()["settings"]
+    assert again["levels_off"] == {"finish_excavations": ["Violet"]} and again["order_mode"] == "theme"  # champs non envoyés : gardés
+    assert game_client.put("/api/quests", json={"accept": [], "reroll": [], "levels_off": {"finish_excavations": ["Rouge"]}}, headers=h).status_code == 422
+    assert game_client.put("/api/quests", json={"accept": [], "reroll": [], "order_mode": "hasard"}, headers=h).status_code == 422
+    assert game_client.get("/api/quests").json()["preview"] == []  # aucun relevé : aucune carte à montrer
+
+
+def test_a_pass_chooses_the_card_with_the_most_xp_and_skips_an_unticked_level(game_client, game):
+    bot = game_client.app.state.bot
+    _enable(bot, "excavations")
+    _excavations(bot)
+    bot.quest_settings.replace({"accept": ["finish_excavations"], "reroll": [], "levels_off": {"finish_excavations": ["Violet"]}, "order_mode": "xp"})
+    game.set_daily([{"title": "Terminer des fouilles : 2", "status": "Disponible", "progress": 0, "goal": 2, "xp": 200, "echos": 1, "hours": 2},
+                    {"title": "Terminer des fouilles : 12", "status": "Disponible", "progress": 0, "goal": 12, "xp": 700, "echos": 3, "hours": 8},
+                    {"title": "Terminer des fouilles : 6", "status": "Disponible", "progress": 0, "goal": 6, "xp": 400, "echos": 2, "hours": 4}], pool=[])
+    game_client.portal.call(bot.quest_pass.run_pass)
+    accepted = [t for v, t in _dq(game) if v == "accept"]
+    assert accepted[0] == "Terminer des fouilles : 6" and "Terminer des fouilles : 12" not in accepted  # bleu (400) avant vert (200) ; violet décoché

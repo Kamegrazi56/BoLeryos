@@ -52,6 +52,7 @@ class QuestSeen:
         folder = Path(data_dir) if data_dir and os.path.isdir(data_dir) else None
         self._path = folder / FILE_NAME if folder else None
         self._data: dict[str, dict[str, dict]] = {}
+        self.last_cards: list[dict] = []  # cartes du dernier relevé (titre, état, XP), en mémoire
         if self._path is not None:
             try:
                 saved = json.loads(self._path.read_text(encoding="utf8"))
@@ -74,6 +75,7 @@ class QuestSeen:
     def record(self, cards: list[dict]) -> int:
         """Note les cartes lues (type connu et gain d'XP lisible). Renvoie le nombre de nouveautés (niveau ou objectif jamais vu)."""
         today, new = datetime.now(TIMEZONE).strftime("%Y-%m-%d"), 0
+        self.last_cards = [{"title": c["title"], "status": c.get("status", ""), "xp": c.get("xp")} for c in cards]  # pour l'aperçu de l'onglet
         for card in cards:
             kind, xp = kind_of(card["title"]), card.get("xp")
             if kind is None or not isinstance(xp, int):
