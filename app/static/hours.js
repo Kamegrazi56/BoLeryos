@@ -2,7 +2,7 @@
 // saisies sur la grille de la semaine (heures où le bot est à l'arrêt grisées).
 // Monté dans chaque conteneur [data-feature-hours="<id>"] ; enregistré par PUT /api/feature-hours/<id>.
 (() => {
-  const { el } = window.ui;
+  const { el, help } = window.ui;
   const NAMES = {
     hackings: { of: "du piratage", limit: "Limiter le piratage à des horaires" },
     explorations: { of: "de l'exploration", limit: "Limiter l'exploration à des horaires" },
@@ -34,11 +34,17 @@
         el("label", {}, "Décalage aléatoire des débuts et fins : de ", offMin),
         el("label", {}, "à ", offMax, " minutes")));
 
-    root.replaceChildren(
-      el("h3", { textContent: `Horaires ${name}` }),
-      el("p", { className: "hint", textContent: "Cliquez-glissez sur la grille pour allumer ou éteindre des heures (vers le bas : plusieurs jours d'un coup), "
+    // Explication dans une bulle « i » à côté du titre, plus affichée en clair.
+    const hoursHelp = () => {
+      const bubble = help("Cliquez-glissez sur la grille pour allumer ou éteindre des heures (vers le bas : plusieurs jours d'un coup), "
         + "ou tapez les plages à droite (ex. 8-10, 16-20). Hors de ses plages la fonctionnalité ne lance rien de nouveau "
-        + "(une mission partie va jusqu'au bout) et reprend seule au début de la plage suivante. Un jour sans plage : rien ce jour-là." }),
+        + "(une mission partie va jusqu'au bout) et reprend seule au début de la plage suivante. Un jour sans plage : rien ce jour-là.");
+      bubble.classList.add("help-wide");
+      return bubble;
+    };
+
+    root.replaceChildren(
+      el("h3", { textContent: `Horaires ${name}` }, hoursHelp()),
       el("div", { className: "row" }, el("label", { className: "switch" }, enabled, " " + NAMES[fid].limit)),
       details,
       status,

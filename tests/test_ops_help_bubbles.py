@@ -20,6 +20,7 @@ def test_each_operations_panel_explains_itself_in_an_info_bubble(ui):  # noqa: F
         panel = page.locator(f"#panel-{name}")
         assert panel.is_visible()
         assert panel.locator("details.help-box").count() == 0, name  # plus de bloc « Comment ça marche ? » déplié en clair
+        assert panel.locator(".lede").count() == 0, name  # le sous-titre est dans la bulle, plus affiché en clair
         bubble = panel.locator(".panel-head .help-wide").first
         text = bubble.get_attribute("data-help") or ""
         assert len(text) > 100 and "<" not in text, name  # texte complet, sans balise
@@ -62,4 +63,18 @@ def test_exploration_auto_composition_explains_itself_in_a_bubble_not_in_plain_t
     box = page.evaluate(MEASURE, ["#exp-units", 0])
     panel = page.evaluate("() => { const r = document.querySelector('#panel-explorations').getBoundingClientRect(); return [r.left, r.right]; }")
     assert box["width"] <= panel[1] - panel[0] and box["content"] > 100, box
+    assert errors == []
+
+
+def test_hours_grid_explains_itself_in_a_bubble_for_exploration_and_hacking(ui):  # noqa: F811
+    """Le texte « Cliquez-glissez sur la grille… » est construit par le script des horaires (GRAZI-281, retour utilisateur)."""
+    page, errors, _ = ui
+    for name in ("explorations", "hackings"):
+        page.goto(f"{page.base}/reglages#{name}")
+        page.wait_for_selector(f"#panel-{name} .feature-hours h3 .help-wide", timeout=10000)
+        assert "Cliquez-glissez" not in page.inner_text(f"#panel-{name}"), name
+        assert "Horaires" in page.inner_text(f"#panel-{name} .feature-hours h3")
+        bubble = page.locator(f"#panel-{name} .feature-hours h3 .help-wide")
+        assert "plage" in bubble.get_attribute("data-help") and "Un jour sans plage" in bubble.get_attribute("data-help")
+        bubble.hover()
     assert errors == []
