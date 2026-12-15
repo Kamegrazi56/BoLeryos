@@ -28,7 +28,7 @@ header.top nav a[href="/suivi"] { --icon: url("/static/icons/scroll-text.svg"); 
 .group-toggle::before { margin-right: var(--sp-2); vertical-align: -3px; }
 .planet-picker > summary { --icon: url("/static/icons/chevron-down.svg"); }
 .planet-picker > summary::after { margin-left: var(--sp-2); vertical-align: -3px; color: var(--text-secondary); }
-.help { --icon: url("/static/icons/circle-help.svg"); }
+.help { --icon: url("/static/icons/info.svg"); } /* « i » entouré */
 .help::before { width: 20px; height: 20px; }
 details.help-box > summary { --icon: url("/static/icons/info.svg"); }
 /* Chargement : le bouton qui travaille (aria-busy) affiche une icône qui tourne et ne réagit plus */

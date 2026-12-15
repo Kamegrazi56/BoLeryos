@@ -1,7 +1,11 @@
 // Page Réglages : délai de connexion, pause entre les actions, moteur de lecture, scan des planètes.
 const { el, fmt, table, help } = window.ui;
 const $ = (id) => document.getElementById(id);
-document.querySelectorAll("[data-help-text]").forEach((node) => node.replaceWith(help(node.dataset.helpText)));
+document.querySelectorAll("[data-help-text]").forEach((node) => {
+  const bubble = help(node.dataset.helpText);
+  if (node.hasAttribute("data-help-wide")) bubble.classList.add("help-wide"); // texte long : bulle large, sous la ligne
+  node.replaceWith(bubble);
+});
 
 const detailText = (data, fallback) => (Array.isArray(data.detail) ? data.detail.join(" · ") : data.detail || fallback);
 function say(text, kind) {
