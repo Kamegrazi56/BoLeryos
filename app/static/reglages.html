@@ -627,20 +627,24 @@
       </header>
       <p id="quests-status" class="status-line" role="status" aria-live="polite">Chargement…</p>
       <p id="quests-write-error" class="msg error" role="alert" hidden></p>
-      <div class="row actions"><button id="quests-scan" type="button" class="secondary">Relever les quêtes affichées</button><button id="quests-simulate" type="button" class="secondary">Simuler les dons d'alliance</button><p id="quests-msg" class="msg" role="status" aria-live="polite"></p></div>
-      <fieldset class="quests-order"><legend>① Choix entre plusieurs cartes faisables</legend>
-        <label><input type="radio" name="quests-order" value="xp"> D'abord <b>le plus d'XP</b> (violet › bleu › vert), puis l'ordre des thèmes en cas d'égalité</label>
-        <label><input type="radio" name="quests-order" value="theme"> D'abord l'ordre des thèmes, puis le plus d'XP</label></fieldset>
-      <div class="row quests-options">
+      <div class="quest-block">
+        <h3>Comment le bot choisit</h3>
+        <p class="quest-hint">Quand plusieurs cartes sont faisables en même temps :</p>
+        <label class="quest-radio"><input type="radio" name="quests-order" value="xp"> <span><b>La carte qui rapporte le plus d'XP</b> (violet, puis bleu, puis vert). À XP égale, l'ordre des thèmes ci-dessous départage.</span></label>
+        <label class="quest-radio"><input type="radio" name="quests-order" value="theme"> <span><b>L'ordre des thèmes</b> ci-dessous. Dans un même thème, la carte qui rapporte le plus d'XP.</span></label>
+        <div class="row quests-options">
         <label>Marge de sécurité <input id="quests-margin" type="number" min="0" max="90" step="5" aria-label="Marge de sécurité en pourcentage du temps imparti"> % du temps imparti
           <span data-help-text="Avant d'accepter une quête de dons d'alliance, le bot vérifie qu'il peut la finir dans le temps imparti, en gardant cette part du temps en réserve (25 % : il compte sur 75 % de la durée). Plus la marge est grande, plus il est prudent et plus il accepte peu de quêtes. Étape 1 : seuls les dons d'alliance sont concernés. Enregistré tout seul."></span></label>
+        </div>
       </div>
-      <ul id="quests-sim" class="quest-sim" aria-live="polite"></ul>
-      <h3>Priorité entre les types que le bot sait remplir <span data-help-text="Quand plusieurs cartes sont acceptables, le type le plus haut est accepté d&#x27;abord (puis, à type égal, la carte qui donne le plus d&#x27;XP). Les deux places occupées sont ainsi réservées aux types qui comptent le plus pour vous." data-help-wide></span></h3>
-      <ol id="quests-priority" class="quest-priority"></ol>
-      <h3>④ Aperçu des cartes du dernier relevé</h3>
-      <ol id="quests-preview" class="quest-preview"></ol>
       <div id="quests-list"></div>
+      <div class="quest-block">
+        <h3>Cartes du dernier relevé</h3>
+        <p class="quest-hint">Ce que vos réglages feraient des cartes vues au dernier relevé, dans l'ordre où le bot les choisirait. Le temps, les jetons et la capacité ne sont vérifiés qu'au passage du bot.</p>
+        <ol id="quests-preview" class="quest-preview"></ol>
+        <div class="row actions"><button id="quests-scan" type="button" class="secondary">Relever les quêtes affichées</button><button id="quests-simulate" type="button" class="secondary">Simuler les dons d'alliance</button><p id="quests-msg" class="msg" role="status" aria-live="polite"></p></div>
+        <ul id="quests-sim" class="quest-sim" aria-live="polite"></ul>
+      </div>
     </section>
     <section class="tabpanel card" id="panel-discord" role="tabpanel" aria-labelledby="tab-discord" hidden>
       <header class="panel-head">

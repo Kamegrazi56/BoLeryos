@@ -826,3 +826,15 @@ table.quest-table th, table.quest-table td { text-align: left; padding: 5px 8px;
 details.quest-never { margin: 8px 0; }
 fieldset.quests-order { border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; display: grid; gap: 4px; }
 ol.quest-preview { margin: 4px 0 12px 18px; padding: 0; font-size: 13px; }
+.quest-block { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+.quest-block h3 { margin: 0 0 4px; }
+.quest-hint { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+.quest-radio { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }
+.quest-rank { white-space: nowrap; }
+.quest-rank span { display: inline-block; min-width: 20px; color: var(--muted); }
+.quest-level-box { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; }
+.quest-level-box.on { border-color: var(--accent); }
+.quest-level-box small { color: var(--muted); font-size: 11px; }
+details.quest-never > summary { cursor: pointer; font-weight: 600; }
+.quest-level-box, .quest-level-box span, .quest-level-box small { white-space: nowrap; }
+table.quest-table td:nth-child(n+3) { min-width: 120px; }

@@ -54,7 +54,8 @@
   /** Case d'un niveau : cochée = le bot peut accepter ce niveau de ce type. Tout décoché = le type n'est plus automatisé. */
   function levelBox(type, lv) {
     const got = (seen[type.key] || {})[String(lv.xp)], mine = (declared[type.key] || {})[lv.name];
-    const objective = got && got.objectives.length ? got.objectives.join(" ; ") : mine ? `${mine.objective}?` : "?";
+    const objective = got && got.objectives.length ? got.objectives.join(" ; ") : mine ? mine.objective : "inconnu";
+    const unsure = !(got && got.objectives.length);
     const input = el("input", { type: "checkbox", checked: levelOn(type, lv.name), ariaLabel: `${lv.name} : ${type.title}` });
     input.addEventListener("change", () => {
       const off = new Set(levelsOff[type.key] || []);
@@ -65,7 +66,8 @@
       render();
       save();
     });
-    return el("label", { className: "quest-box", title: `${lv.xp} XP · ${lv.echos} Écho(s) · ${lv.hours} h` }, input, document.createTextNode(` ${objective}`));
+    return el("label", { className: "quest-level-box" + (input.checked ? " on" : ""), title: `${lv.xp} XP · ${lv.echos} Écho(s) · ${lv.hours} h pour la réussir` }, input,
+      el("span", { textContent: objective }), unsure && mine ? el("small", { textContent: "à vérifier" }) : document.createTextNode(""));
   }
 
   const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
@@ -86,32 +88,6 @@
     extra.forEach((xp) => lines.push(el("div", { className: "quest-level" },
       document.createTextNode(`Autre niveau · ${xp} XP · ${plural(known[xp].echos ?? 0, "Écho")} · ${known[xp].duration || "?"} — objectifs vus : ${known[xp].objectives.join(" ; ") || "—"}`))));
     return el("div", { className: "quest-levels" }, ...lines);
-  }
-
-  /** Priorité entre types que le bot sait remplir : le premier de la liste est accepté d'abord (puis, à type égal, la carte qui donne le plus d'XP). */
-  function renderPriority() {
-    const handled = new Set(types.filter((t) => t.features.length).map((t) => t.key));
-    const shown = priority.filter((k) => handled.has(k));
-    const title = (k) => (types.find((t) => t.key === k) || { title: k }).title;
-    const move = (key, step) => {
-      const at = shown.indexOf(key), other = shown[at + step];
-      if (other === undefined) return;
-      const next = [...priority];
-      const i = next.indexOf(key), j = next.indexOf(other);
-      [next[i], next[j]] = [next[j], next[i]];
-      priority = next;
-      renderPriority();
-      save();
-    };
-    $("quests-priority").replaceChildren(...shown.map((k, i) => {
-      const button = (text, label, step, off) => {
-        const b = el("button", { type: "button", className: `secondary small icon ic ic-only ${ui.arrow[text]}`, title: label, ariaLabel: `${label} : ${title(k)}`, disabled: off });
-        b.addEventListener("click", () => move(k, step));
-        return b;
-      };
-      return el("li", {}, el("span", { className: "rank", textContent: String(i + 1) }), document.createTextNode(" " + title(k) + " "),
-        button("▲", "Monter", -1, i === 0), button("▼", "Descendre", 1, i === shown.length - 1));
-    }));
   }
 
   /** Types « points en % » : ce que le bot a mesuré sur cette instance (base de points, vitesse médiane, nombre de mesures). */
@@ -138,25 +114,42 @@
 
   function render() {
     $("quests-margin").value = String(margin);
-    renderPriority();
     const automated = types.filter((t) => t.features.length && !t.never_accepted);
     const never = types.filter((t) => !t.features.length || t.never_accepted);
     const rankOf = (k) => priority.indexOf(k);
     automated.sort((x, y) => rankOf(x.key) - rankOf(y.key));
+    const move = (key, step) => {
+      const at = automated.findIndex((t) => t.key === key), other = automated[at + step];
+      if (!other) return;
+      const next = [...priority], i = next.indexOf(key), j = next.indexOf(other.key);
+      [next[i], next[j]] = [next[j], next[i]];
+      priority = next;
+      render();
+      save();
+    };
+    const arrow = (t, text, label, step, off) => {
+      const b = el("button", { type: "button", className: `secondary small icon ic ic-only ${ui.arrow[text]}`, title: label, ariaLabel: `${label} : ${t.title}`, disabled: off });
+      b.addEventListener("click", () => move(t.key, step));
+      return b;
+    };
     const row = (t, i) => el("tr", {},
-      el("td", { textContent: String(i + 1) }),
-      el("td", {}, el("strong", { textContent: t.title }), el("div", { className: "quest-none", textContent: `${linked(t).textContent} · Objectif : ${t.nature}` }), measureNote(t)),
+      el("td", { className: "quest-rank" }, el("span", { textContent: String(i + 1) }), arrow(t, "▲", "Monter", -1, i === 0), arrow(t, "▼", "Descendre", 1, i === automated.length - 1)),
+      el("td", {}, el("strong", { textContent: t.title }), el("div", { className: "quest-none", textContent: linked(t).textContent }), measureNote(t)),
       ...levels.map((lv) => el("td", {}, levelBox(t, lv))),
       el("td", {}, box(t, "reroll", "Actualiser")));
     const neverRow = (t) => el("tr", {}, el("td", {}, el("strong", { textContent: t.title })),
       el("td", { className: "quest-none", textContent: t.never_accepted ? "dépend du hasard" : "pas de fonction du bot" }), el("td", {}, box(t, "reroll", "Actualiser")));
     $("quests-list").replaceChildren(
-      el("h3", { textContent: `Thèmes automatisés (${automated.length})` }),
-      el("table", { className: "quest-table" },
-        el("thead", {}, el("tr", {}, ...["#", "Thème / type", "Vert · 200 XP", "Bleu · 400 XP", "Violet · 700 XP", "Actualiser si non voulu"].map((h) => el("th", { textContent: h })))),
-        el("tbody", {}, ...automated.map(row))),
-      el("details", { className: "quest-never" }, el("summary", { textContent: `Jamais en automatique (${never.length})` }),
-        el("table", { className: "quest-table" }, el("thead", {}, el("tr", {}, ...["Type", "Pourquoi", "Actualiser la carte ?"].map((h) => el("th", { textContent: h })))),
+      el("div", { className: "quest-block" },
+        el("h3", { textContent: `Thèmes que le bot peut faire (${automated.length})` }),
+        el("p", { className: "quest-hint", textContent: "Cochez les niveaux que le bot a le droit d'accepter (il vérifie toujours qu'il peut les finir à temps). "
+          + "Tout décoché : le bot n'accepte jamais ce thème. Les flèches règlent l'ordre des thèmes." }),
+        el("table", { className: "quest-table" },
+          el("thead", {}, el("tr", {}, ...["Ordre", "Thème", "Vert · 200 XP · 2 h", "Bleu · 400 XP · 4 h", "Violet · 700 XP · 8 h", "Si non accepté"].map((h) => el("th", { textContent: h })))),
+          el("tbody", {}, ...automated.map(row)))),
+      el("details", { className: "quest-block quest-never" }, el("summary", { textContent: `Jamais en automatique (${never.length} types)` }),
+        el("p", { className: "quest-hint", textContent: "Le bot ne les accepte jamais. Cochez « Actualiser » pour qu'il remplace la carte quand elle apparaît." }),
+        el("table", { className: "quest-table" }, el("thead", {}, el("tr", {}, ...["Type", "Pourquoi", "Si la carte apparaît"].map((h) => el("th", { textContent: h })))),
           el("tbody", {}, ...never.map(neverRow)))));
     document.querySelectorAll('input[name="quests-order"]').forEach((r) => { r.checked = r.value === orderMode; });
     $("quests-preview").replaceChildren(...(preview.length ? preview.map((p) => el("li", { className: p.state === "candidate" ? "" : "quest-none" },

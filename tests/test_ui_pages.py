@@ -1485,27 +1485,29 @@ def test_errants_probe_summary_shows_planet_factions_progress_state_and_four_cou
     assert errors == []
 
 
-def test_the_quests_tab_has_a_saved_safety_margin_and_a_priority_order(ui):
+def test_the_quests_tab_has_a_saved_safety_margin_and_a_theme_order_in_the_table(ui):
     page, errors, app = ui
     page.goto(page.base + "/reglages#quests")
     page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
     assert page.locator("#quests-margin").input_value() == "25" and page.locator("#quests-simulate").count() == 1
-    items = page.locator("#quests-priority li")
-    assert items.count() == 19 and "Faire don de technologies d’alliance" in items.first.inner_text()  # les 19 types que le bot sait remplir
+    assert page.locator("#quests-priority").count() == 0  # plus de liste de priorité séparée : l'ordre est dans le tableau des thèmes
+    rows = page.locator(".quest-table").first.locator("tbody tr")
+    assert "Faire don de technologies d’alliance" in rows.first.inner_text()
     page.locator("#quests-margin").fill("40")
     page.locator("#quests-margin").dispatch_event("change")
     page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
     assert app.state.bot.quest_settings.margin_percent() == 40
     page.get_by_label("Descendre : Faire don de technologies d’alliance", exact=True).click()
     page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
-    assert app.state.bot.quest_settings.priority()[0] != "alliance_technology_donations"
-    assert "Faire don de technologies d’alliance" not in page.locator("#quests-priority li").first.inner_text()
+    assert app.state.bot.quest_settings.priority()[1] == "alliance_technology_donations"
+    assert "Faire don de technologies d’alliance" in rows.nth(1).inner_text() and "Faire don" not in rows.first.inner_text()
     page.locator("#quests-margin").fill("95")
     page.locator("#quests-margin").dispatch_event("change")
     assert "de 0 à 90" in page.locator("#quests-msg").inner_text() and page.locator("#quests-margin").input_value() == "40"
-    page.reload()
-    page.wait_for_function("document.getElementById('quests-list').children.length > 0", timeout=5000)
-    assert page.locator("#quests-margin").input_value() == "40" and "Faire don de technologies d’alliance" not in page.locator("#quests-priority li").first.inner_text()
+    # ordre de la page : réglage du choix, puis les thèmes, puis les cartes du dernier relevé et les boutons
+    order = page.evaluate("""() => ['quests-margin', 'quests-list', 'quests-scan'].map((id) => document.getElementById(id).getBoundingClientRect().top)""")
+    assert order == sorted(order)
+    assert "④" not in page.locator("#panel-quests").inner_text() and "①" not in page.locator("#panel-quests").inner_text()
     assert errors == []
 
 
@@ -1554,7 +1556,7 @@ def test_the_quests_tab_separates_automated_themes_from_never_automated_types(ui
     assert "36 types de quêtes dans le jeu ; le bot sait en remplir 19." in page.locator("#quests-status").inner_text()
     assert page.locator(".quest-table").first.locator("tbody tr").count() == 16  # 19 types que le bot sait remplir − 3 gains d'exploration jamais acceptés
     never = page.locator("details.quest-never")
-    assert never.locator("tbody tr").count() == 20 and "Jamais en automatique (20)" in never.locator("summary").inner_text()
+    assert never.locator("tbody tr").count() == 20 and "Jamais en automatique (20 types)" in never.locator("summary").inner_text()
     assert "Mener des attaques PvP" in never.text_content() and "dépend du hasard" in never.text_content()  # liste repliée : text_content
     assert "Mener des attaques PvP" not in page.locator(".quest-table").first.inner_text()  # plus dans le classement
     assert errors == []
@@ -1607,8 +1609,25 @@ def test_the_levels_show_the_seen_objective_or_the_declared_one_to_verify(ui):
     _open_quests(page)
     row = page.locator(".quest-table").first.locator("tr", has_text="Terminer des bâtiments")
     text = row.inner_text()
-    assert "15" in row.locator("label").nth(1).inner_text() and "?" not in row.locator("label").nth(1).inner_text()  # vu : sans point d'interrogation
-    assert row.locator("label").nth(0).inner_text().strip() == "5?" and "30?" in row.locator("label").nth(2).inner_text()  # indiqué par le joueur, pas encore vu
+    assert row.locator("label").nth(1).inner_text().strip() == "15"  # vu dans le jeu : le chiffre seul
+    assert row.locator("label").nth(0).inner_text().split() == ["5", "à", "vérifier"]  # votre chiffre, pas encore vu
+    assert "30" in row.locator("label").nth(2).inner_text() and "à vérifier" in row.locator("label").nth(2).inner_text()
     status = page.locator("#quests-status").inner_text()
     assert "Niveaux : 1 vus dans le jeu sur 108" in status and "79 à vérifier" in status and "28 sans information" in status
+    assert errors == []
+
+
+def test_quests_tab_screenshot_for_review(ui, tmp_path):
+    """Capture de l'onglet (pour relecture visuelle) ; aucune vérification fonctionnelle."""
+    import os
+
+    page, errors, app = ui
+    app.state.bot.quest_seen.record([{"title": "Terminer des fouilles : 12", "status": "Disponible", "xp": 700, "echos": 3, "duration": "8 h"},
+                                     {"title": "Terminer des bâtiments : 5", "status": "Disponible", "xp": 200, "echos": 1, "duration": "2 h"}])
+    page.set_viewport_size({"width": 1400, "height": 4200})
+    _open_quests(page)
+    page.evaluate("document.querySelector('details.quest-never').open = true")
+    target = os.environ.get("QUESTS_SHOT")
+    if target:
+        page.locator("#panel-quests").screenshot(path=target)
     assert errors == []
