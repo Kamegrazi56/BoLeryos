@@ -1492,7 +1492,7 @@ def test_the_quests_tab_has_a_saved_safety_margin_and_a_theme_order_in_the_table
     assert page.locator("#quests-margin").input_value() == "25" and page.locator("#quests-simulate").count() == 1
     assert page.locator("#quests-priority").count() == 0  # plus de liste de priorité séparée : l'ordre est dans le tableau des thèmes
     rows = page.locator(".quest-table").first.locator("tbody tr")
-    assert "Faire don de technologies d’alliance" in rows.first.inner_text()
+    assert rows.first.get_attribute("data-key") == "alliance_technology_donations" and "Dons d'alliance" in rows.first.inner_text()
     page.locator("#quests-margin").fill("40")
     page.locator("#quests-margin").dispatch_event("change")
     page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
@@ -1500,7 +1500,7 @@ def test_the_quests_tab_has_a_saved_safety_margin_and_a_theme_order_in_the_table
     page.get_by_label("Descendre : Faire don de technologies d’alliance", exact=True).click()
     page.wait_for_function("document.getElementById('quests-msg').textContent === 'Enregistré.'", timeout=5000)
     assert app.state.bot.quest_settings.priority()[1] == "alliance_technology_donations"
-    assert "Faire don de technologies d’alliance" in rows.nth(1).inner_text() and "Faire don" not in rows.first.inner_text()
+    assert rows.nth(1).get_attribute("data-key") == "alliance_technology_donations" and rows.first.get_attribute("data-key") != "alliance_technology_donations"
     page.locator("#quests-margin").fill("95")
     page.locator("#quests-margin").dispatch_event("change")
     assert "de 0 à 90" in page.locator("#quests-msg").inner_text() and page.locator("#quests-margin").input_value() == "40"
@@ -1558,8 +1558,8 @@ def test_the_quests_tab_separates_automated_themes_from_never_automated_types(ui
     never = page.locator("details.quest-never")
     assert never.locator("tbody tr").count() == 17 and "Jamais en automatique (17 types)" in never.locator("summary").inner_text()
     assert "Mener des attaques PvP" in never.text_content() and "Obtenir des gains" not in never.text_content()  # liste repliée : text_content
-    gains = page.locator(".quest-table").first.locator("tr", has_text="Obtenir des gains en exploration des Piliers").inner_text()
-    assert "75 % du quota quotidien" in gains
+    gains = page.locator(".quest-table").first.locator("tr[data-key=gain_exploration_value_pillars] .quest-info")
+    assert "75 % du quota quotidien" in gains.get_attribute("title")  # détail dans l'infobulle : une ligne par thème
     assert "Mener des attaques PvP" not in page.locator(".quest-table").first.inner_text()  # plus dans le classement
     assert errors == []
 
@@ -1609,7 +1609,7 @@ def test_the_levels_show_the_seen_objective_or_the_declared_one_to_verify(ui):
     page, errors, app = ui
     app.state.bot.quest_seen.record([{"title": "Terminer des bâtiments : 15", "xp": 400, "echos": 2, "duration": "4 h"}])
     _open_quests(page)
-    row = page.locator(".quest-table").first.locator("tr", has_text="Terminer des bâtiments")
+    row = page.locator(".quest-table").first.locator("tr[data-key=finish_buildings]")
     text = row.inner_text()
     assert row.locator("label").nth(1).inner_text().strip() == "15"  # vu dans le jeu : le chiffre seul
     assert row.locator("label").nth(0).inner_text().split() == ["5", "à", "vérifier"]  # votre chiffre, pas encore vu
@@ -1655,4 +1655,18 @@ def test_a_theme_can_be_moved_by_drag_and_drop_and_the_order_is_saved(ui):
     page.reload()
     page.wait_for_function("document.getElementById('quests-list').children.length>0", timeout=5000)
     assert keys() == before
+    assert errors == []
+
+
+def test_the_themes_table_is_compact_one_line_per_theme(ui):
+    page, errors, app = ui
+    page.set_viewport_size({"width": 1400, "height": 900})
+    _open_quests(page)
+    heights = page.locator(".quest-table").first.locator("tbody tr").evaluate_all("rows => rows.map((r) => r.getBoundingClientRect().height)")
+    box = page.locator(".quest-table").first.bounding_box()
+    assert len(heights) == 19 and max(heights) <= 40, heights  # aucune ligne sur deux ou trois lignes de texte
+    assert box["height"] <= 800, box  # le tableau tient dans un écran
+    wide = page.evaluate("() => { const t = document.querySelector('.quest-table'); return [t.scrollWidth, t.parentElement.clientWidth]; }")
+    cols = page.evaluate("() => [...document.querySelector('.quest-table thead tr').children].map((c) => Math.round(c.getBoundingClientRect().width))")
+    assert wide[0] <= wide[1] + 1, (wide, cols)  # pas de barre de défilement en largeur
     assert errors == []

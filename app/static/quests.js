@@ -54,7 +54,8 @@
   /** Case d'un niveau : cochée = le bot peut accepter ce niveau de ce type. Tout décoché = le type n'est plus automatisé. */
   function levelBox(type, lv) {
     const got = (seen[type.key] || {})[String(lv.xp)], mine = (declared[type.key] || {})[lv.name];
-    const objective = got && got.objectives.length ? got.objectives.join(" ; ") : mine ? mine.objective : "inconnu";
+    const short = (text) => (/(\d[\d\s\u202f\u00a0,.]*\s*%)/.exec(text) || [null, text])[1];  // « pour 0,125 % de vos points… » → « 0,125 % »
+    const objective = got && got.objectives.length ? got.objectives.map(short).join(" ; ") : mine ? short(mine.objective) : "inconnu";
     const unsure = !(got && got.objectives.length);
     const input = el("input", { type: "checkbox", checked: levelOn(type, lv.name), ariaLabel: `${lv.name} : ${type.title}` });
     input.addEventListener("change", () => {
@@ -99,6 +100,28 @@
     const text = ` · Mesure (cette instance) : base ${m.base === null ? "inconnue" : nf.format(Math.round(m.base)) + " points"}, `
       + (median === null ? "aucune vitesse mesurée" : `vitesse ${nf.format(Math.round(median))} points/h`) + ` (${rates.length}/3 mesures)`;
     return el("span", { className: "quest-none", textContent: text });
+  }
+
+  // Noms courts pour le tableau (une ligne par thème) ; le titre complet du jeu reste dans l'infobulle.
+  const SHORT = {
+    alliance_technology_donations: "Dons d'alliance", finish_buildings: "Bâtiments terminés", finish_technologies: "Technologies terminées",
+    finish_excavations: "Fouilles terminées", finish_excavation_hours: "Fouilles (heures cumulées)", finish_mining_operations: "Forages terminés",
+    finish_explorations_all: "Explorations (tout type)", finish_explorations_fleet: "Explorations de flotte", finish_explorations_pillars: "Explorations des Piliers",
+    finish_exploration_hours: "Explorations (heures cumulées)", gain_exploration_value_all: "Gains d'exploration (tout type)",
+    gain_exploration_value_fleet: "Gains d'exploration de flotte", gain_exploration_value_pillars: "Gains d'exploration des Piliers",
+    gain_building_points: "Points de bâtiments", gain_technology_points: "Points de technologies", gain_population_points: "Points de population / armée",
+    gain_ship_component_points: "Points de vaisseaux / composants", produce_population_units: "Produire population / unités",
+    produce_ships_components: "Produire vaisseaux / composants",
+  };
+
+  /** Cellule « Thème » sur une seule ligne (tableau court) : le détail (fonction du bot, règle, mesure) est dans l'infobulle du « i ». */
+  function themeCell(type) {
+    const details = [type.title, linked(type).textContent];
+    if (type.random_gain) details.push("Gain aléatoire : accepté seulement s'il reste au moins 75 % du quota quotidien d'explorations.");
+    const measure = measureNote(type).textContent.replace(/^ · /, "");
+    if (measure) details.push(measure);
+    const info = el("span", { className: "quest-info", textContent: "i", title: details.join("\n"), ariaLabel: `Détails : ${details.join(". ")}` });
+    return el("td", {}, el("div", { className: "quest-theme" }, el("strong", { textContent: SHORT[type.key] || type.title, title: type.title }), info));
   }
 
   /** Répartition des niveaux (couleur de chaque type) : vus dans le jeu / indiqués par vous mais pas encore vus / ni l'un ni l'autre. */
@@ -158,9 +181,7 @@
     };
     const row = (t, i) => draggable(el("tr", {},
       el("td", { className: "quest-rank" }, el("span", { textContent: String(i + 1) }), arrow(t, "▲", "Monter", -1, i === 0), arrow(t, "▼", "Descendre", 1, i === automated.length - 1)),
-      el("td", {}, el("strong", { textContent: t.title }), el("div", { className: "quest-none", textContent: linked(t).textContent }),
-        t.random_gain ? el("div", { className: "quest-none", textContent: "Gain aléatoire : accepté seulement s'il reste au moins 75 % du quota quotidien d'explorations." }) : document.createTextNode(""),
-        measureNote(t)),
+      themeCell(t),
       ...levels.map((lv) => el("td", {}, levelBox(t, lv))),
       el("td", {}, box(t, "reroll", "Actualiser"))), t);
     const neverRow = (t) => el("tr", {}, el("td", {}, el("strong", { textContent: t.title })),
@@ -171,7 +192,7 @@
         el("p", { className: "quest-hint", textContent: "Cochez les niveaux que le bot a le droit d'accepter (il vérifie toujours qu'il peut les finir à temps). "
           + "Tout décoché : le bot n'accepte jamais ce thème. Pour changer l'ordre, restez cliqué sur un thème et déplacez-le (ou utilisez les flèches)." }),
         el("table", { className: "quest-table" },
-          el("thead", {}, el("tr", {}, ...["Ordre", "Thème", "Vert · 200 XP · 2 h", "Bleu · 400 XP · 4 h", "Violet · 700 XP · 8 h", "Si non accepté"].map((h) => el("th", { textContent: h })))),
+          el("thead", {}, el("tr", {}, ...["Ordre", "Thème", "Vert · 200 XP", "Bleu · 400 XP", "Violet · 700 XP", "Si refusée"].map((h) => el("th", { textContent: h })))),
           el("tbody", {}, ...automated.map(row)))),
       el("details", { className: "quest-block quest-never" }, el("summary", { textContent: `Jamais en automatique (${never.length} types)` }),
         el("p", { className: "quest-hint", textContent: "Le bot ne les accepte jamais. Cochez « Actualiser » pour qu'il remplace la carte quand elle apparaît." }),

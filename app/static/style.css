@@ -837,7 +837,16 @@ ol.quest-preview { margin: 4px 0 12px 18px; padding: 0; font-size: 13px; }
 .quest-level-box small { color: var(--muted); font-size: 11px; }
 details.quest-never > summary { cursor: pointer; font-weight: 600; }
 .quest-level-box, .quest-level-box span, .quest-level-box small { white-space: nowrap; }
-table.quest-table td:nth-child(n+3) { min-width: 120px; }
+
 table.quest-table tr[draggable="true"] { cursor: grab; }
 table.quest-table tr.dragging { opacity: 0.5; }
 table.quest-table tr.drop-target td { border-top: 2px solid var(--accent); }
+/* Tableau des thèmes compact : une ligne par thème, pour éviter une longue page à faire défiler. */
+table.quest-table td, table.quest-table th { padding: 3px 6px; vertical-align: middle; }
+.quest-theme { display: flex; align-items: center; gap: 6px; max-width: 220px; }
+.quest-theme strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.quest-info { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--border); border-radius: 50%; font-size: 10px; color: var(--muted); cursor: help; }
+.quest-level-box { padding: 1px 6px; }
+.quest-rank .ic-only { width: 24px; height: 24px; min-height: 0; padding: 0; }
+table.quest-table { table-layout: auto; }
+table.quest-table label { margin: 0; }
