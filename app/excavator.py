@@ -19,12 +19,16 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from playwright.async_api import Error as PlaywrightError
+
 from . import builder, human, planning
 from .builder import UNCONFIRMED_LIMIT
+from .excavation_event import CACHE_KEY, READ_JS, active_event, choose_duration, refresh_due, remaining, summary
 from .excavation_sync import DEFER, GO, decide, late_mira, measure_cut, new_cycle, next_wake, serving_order, site_reserve
 from .excavations import DURATIONS, SITES_KEPT, describe, slots
 from .explorer import CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass, describe_view, formula_distance
-from .long_excavation import longer_duration
+from .long_excavation import longer_duration, sleep_after
+from .missions import MISSIONS_PATH
 from .planets import GameUiError, Interrupted
 
 EXCAVATION_PATH = "operations?method=PILLARS&mission=EXCAVATION"
@@ -101,6 +105,7 @@ MISSIONS_READY_JS = (
 }"""
 )
 
+EVENT_REFRESH_SECONDS = 15.0  # attente de la relecture des évènements par le jeu, après ouverture de la page Missions
 READY_SECONDS = 4.0  # attente d'un bouton ou d'un état qui se met à jour après le chargement des données
 STABLE_SECONDS = 6.0  # attente de deux lectures identiques et cohérentes de « Missions en cours »
 STABLE_POLL_SECONDS = 0.75
@@ -311,6 +316,8 @@ class ExcavationPass(ExplorationPass):
 
     feature_id = "excavations"
     _over_budget = False  # le dernier lancement a été refusé pour son coût en RT (plafond réglé)
+    _event: dict | None = None  # évènement de Fouilles en cours pendant ce passage (GRAZI-289)
+    _missions_visit = 0.0  # dernière ouverture de la page Missions pour rafraîchir les évènements
 
     # ------------------------------------------------------------------ relevé du jour
     def _planets_of(self, settings: dict) -> list[str]:
@@ -392,7 +399,8 @@ class ExcavationPass(ExplorationPass):
         # Une heure déjà passée = place libre que ce passage n'a pas pu remplir : on ne repasse pas toutes les minutes.
         now, s, tracked = time.time(), self.store.get(), self.store.tracked()
         upcoming = [t["ready"] for t in tracked if t["ready"] > now]
-        late = next_wake(slots(s, self._all_planets()), tracked, now, self.store.mira_cut(), s["sync"])  # départ retardé de Mira
+        sync = s["sync"] and not self.store.event_running(now)  # pendant l'évènement, chaque Fouille repart seule
+        late = next_wake(slots(s, self._all_planets()), tracked, now, self.store.mira_cut(), sync)  # départ retardé de Mira
         return min([*upcoming, *([late] if late else [])], default=None)
 
     @staticmethod
@@ -419,6 +427,7 @@ class ExcavationPass(ExplorationPass):
                 await self._daily_scan(s, "quotidien")
             else:
                 await self._complete_daily(s)
+            self._event = await self._read_event(s)
             await self._open_excavations()
             tracked, busy = await self._read_tracked(s, wanted)
             await self._serve_all(wanted, s, tracked, busy, state)
@@ -450,7 +459,8 @@ class ExcavationPass(ExplorationPass):
     async def _serve_all(self, wanted: list[dict], s: dict, tracked: list[dict], busy: set[str], state: PassState) -> None:
         """Parcourt les Fouilles réglées : lance les libres, laisse attendre celles d'un groupe pas encore relançable."""
         stuck: set[str] = set()  # planètes sans site libre ou dont un lancement a échoué : leurs autres Fouilles attendent
-        cut, sync = self.store.mira_cut(), s["sync"]
+        cut = self.store.mira_cut()
+        sync = s["sync"] and self._event is None  # pendant l'évènement, les durées diffèrent : chaque Fouille repart seule
         reserve = site_reserve(wanted, tracked, cut, sync)  # emplacements gardés pour Mira, qui part après les autres
         late = {(w["planet"], w["index"]) for w in late_mira(wanted, cut, sync)}
         for slot in serving_order(wanted, cut, sync):
@@ -461,7 +471,7 @@ class ExcavationPass(ExplorationPass):
                 reserve[slot["planet"]] -= 1  # son tour est venu : l'emplacement gardé est le sien
             if slot["planet"] in stuck:
                 continue
-            verdict, at = decide(slot, wanted, tracked, time.time(), self.store.mira_cut(), s["sync"])
+            verdict, at = decide(slot, wanted, tracked, time.time(), cut, sync)
             if verdict != GO:
                 state.held.append(self._held_text(slot, verdict, at))
                 continue
@@ -498,29 +508,87 @@ class ExcavationPass(ExplorationPass):
         if site is None:
             await self._open_excavations()  # le relevé a laissé le bot sur la carte : la planète suivante lit les compteurs
             return "", None
-        sentence, slot = await self._launch_chosen(slot, s, site)
+        sentence, slot = await self._launch_chosen(slot, s, site, tracked)
         if sentence is None:
             return "", None
         now = time.time()
         end = now + slot["duration"] * 3600
         # `cycle` : début du départ groupé ; `hero` + `launched_at` : de quoi mesurer la réduction de Mira à la lecture suivante.
         tracked.append({"planet": planet, "slot": slot["index"], "duration": slot["duration"], "site": site, "end": end, "ready": end + draw_delay(s),
-                        "launched_at": now, "cycle": new_cycle(slot, wanted, tracked, now), "hero": ", avec Mira Venn" in sentence})
+                        "launched_at": now, "cycle": new_cycle(slot, wanted, tracked, now), "hero": ", avec Mira Venn" in sentence,
+                        "event": self._event["id"] if self._event else None})
         self.store.set_tracked(tracked)
         busy.add(site)
         return "", sentence
 
-    async def _launch_chosen(self, slot: dict, s: dict, site: str) -> tuple[str | None, dict]:
-        """Lance la Fouille, allongée si « Longue fouille pendant sommeil » s'applique. Renvoie (phrase ou None, Fouille réellement lancée)."""
-        long = self._long_slot(slot, s)
+    async def _launch_chosen(self, slot: dict, s: dict, site: str, tracked: list[dict]) -> tuple[str | None, dict]:
+        """Lance la Fouille avec la durée choisie pour l'évènement, sinon allongée si « Longue fouille pendant sommeil » s'applique.
+        Renvoie (phrase ou None, Fouille réellement lancée)."""
+        long = self._event_slot(slot, s, tracked) or self._long_slot(slot, s)
         if long is None:
             return await self._launch(slot, site), slot
         self._over_budget = False
         sentence = await self._launch(long, site)
         if sentence is None and self._over_budget:  # trop cher en RT : la durée réglée part à la place, sans bloquer la planète
-            self.bot.log(f"Fouilles : {slot['planet']}, la longue fouille de {long['duration']} h dépasse le plafond de RT, retour à {slot['duration']} h.", event=True)
+            self.bot.log(f"Fouilles : {slot['planet']}, la Fouille de {long['duration']} h dépasse le plafond de RT, retour à {slot['duration']} h.", event=True)
             return await self._launch(slot, site), slot
         return sentence, long
+
+    def _event_slot(self, slot: dict, s: dict, tracked: list[dict]) -> dict | None:
+        """Pendant un évènement de Fouilles : la Fouille avec la durée qui fait avancer les objectifs (voir excavation_event).
+        None : pas d'évènement, ou aucune durée ne finit avant sa fin (la Fouille part comme réglée)."""
+        if self._event is None:
+            return None
+        now = time.time()
+        left = remaining(self._event, tracked)
+        choice = choose_duration(slot["mira"], left, now, self._event["ends_at"], self._sleep(now), s["delay_min"] * 60)
+        if choice is None:
+            return None
+        hours, why = choice
+        rest = ", ".join(f"{k.removeprefix('duration_').replace('mira', 'Mira')} : {v}" for k, v in left.items() if v) or "aucun"
+        self.bot.log(f"Fouilles : évènement — {slot['planet']}, Fouille {slot['index'] + 1} : {hours} h ({why} ; reste à faire : {rest}).", event=True)
+        return {**slot, "duration": hours}
+
+    def _sleep(self, now: float) -> tuple[float, float] | None:
+        """(début de la pause, réveil) du planning en secondes, None : pas de pause à venir ou Fouilles hors planning."""
+        if self.bot.scheduler.store.ignores_planning(self.feature_id):
+            return None
+        pause = sleep_after(self.bot.planning.get(), datetime.fromtimestamp(now, planning.TIMEZONE))
+        return (pause[0].timestamp(), pause[1].timestamp()) if pause else None
+
+    async def _read_event(self, s: dict) -> dict | None:
+        """Évènement de Fouilles en cours, lu dans la mémoire du jeu, rafraîchi par la page Missions quand il est trop ancien.
+        None : case décochée, aucun évènement ou mémoire illisible (les Fouilles partent alors comme réglées)."""
+        if not s.get("event_auto", True):
+            return None
+        now = time.time()
+        try:
+            cache = await self.page.evaluate(READ_JS, CACHE_KEY)
+            event = active_event(cache, now)
+            if refresh_due(cache, event, now, self._missions_visit):
+                self._missions_visit = now
+                await self._goto(MISSIONS_PATH)
+                cache = await self._newer_cache(cache)
+                event = active_event(cache, time.time())
+        except PlaywrightError as exc:  # page rechargée pendant la lecture : ce passage se fait sans l'évènement
+            self.bot.log(f"Fouilles : évènements du jeu non lus ({str(exc).splitlines()[0][:120]}).", "warn", event=True)
+            return None
+        if cache.get("error"):
+            self.bot.log("Fouilles : mémoire des évènements du jeu illisible, les Fouilles partent comme réglées.", "warn", event=True)
+            return None
+        self.store.set_event(summary(event, remaining(event, self.store.tracked())) if event else None)
+        return event
+
+    async def _newer_cache(self, old: dict) -> dict:
+        """Attend que le jeu ait relu ses évènements (date de lecture plus récente) ; au-delà de 15 s, garde la dernière lecture."""
+        end = time.monotonic() + EVENT_REFRESH_SECONDS
+        cache = old
+        while time.monotonic() < end:
+            await asyncio.sleep(1.0)
+            cache = await self.page.evaluate(READ_JS, CACHE_KEY)
+            if (cache.get("fetched_at") or 0) > (old.get("fetched_at") or 0):
+                break
+        return cache
 
     def _long_slot(self, slot: dict, s: dict) -> dict | None:
         """« Longue fouille pendant sommeil » : la Fouille réglée avec la durée qui finit au plus près du réveil du bot, quand c'est

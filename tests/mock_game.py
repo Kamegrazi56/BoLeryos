@@ -168,6 +168,7 @@ def initial_state():
                                {"name": "Canalisation Éthérique", "progress": 0, "need": 180},
                                {"name": "Veines Profondes", "progress": 0, "need": 0}]},
         # Fouilles : plafond personnel, Fouilles en cours (origine, site, durée, fin), Mira Venn, autres missions actives
+        "runtime_events": [],  # évènements du jeu (mémoire de l'onglet, voir crochet /api/_runtime_events)
         "exc": {"max": 6, "active": [], "mira_busy": False, "other_missions": 0, "no_effect": False, "rt_rate": 0.1, "mira_cut": 0.0},
         # Piliers (fenêtre « Gérer les Piliers », vrai jeu 10/11) : planète → {"closed", "pending": {"to", "end"} | None} ;
         # absente = Piliers actifs. no_effect : le clic de confirmation ne fait rien.
@@ -1202,7 +1203,13 @@ function wireRuins() {
   const ex = document.getElementById('ev-close'); if (ex) ex.onclick = () => { ui.rulesOpen = false; render(); };
 }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.rulesOpen) { ui.rulesOpen = false; render(); } });
-async function load() { state = await (await fetch('/api/state')).json(); render(); }
+// Vrai jeu (code public du 16/12/2026) : les évènements et leurs missions sont gardés dans la mémoire de l'onglet.
+const RUNTIME_KEY = 'aleryos:runtime-events-cache:v1';
+function cacheEvents() {
+  if (!Array.isArray(state.runtime_events)) return;
+  sessionStorage.setItem(RUNTIME_KEY, JSON.stringify({ contextKey: 'mock', entries: state.runtime_events, fetchedAt: Date.now() }));
+}
+async function load() { state = await (await fetch('/api/state')).json(); cacheEvents(); render(); }
 setInterval(() => {  // la durée de retour affichée avance en direct (le texte seul change, comme dans une page à compteur)
   const clock = document.getElementById('recall-clock');
   if (state && clock && state.movements[ui.recallDialog]) clock.textContent = returnText(state.movements[ui.recallDialog]);
@@ -1807,6 +1814,12 @@ def create_mock_game() -> FastAPI:
             app.state.game["missions_max"] = body["missions_max"]
         if "active" in body:
             exc["active"] = [{"name": f"Site {a['site']}", **a, "end": time.time() + a.pop("end_in", 3600)} for a in body["active"]]
+        return {"ok": True}
+
+    @app.post("/api/_runtime_events")
+    async def set_runtime_events(request: Request):
+        """Crochet de test : évènements tels que le vrai jeu les garde (event, availability, missions)."""
+        app.state.game["runtime_events"] = (await request.json())["entries"]
         return {"ok": True}
 
     @app.post("/api/_forbidden")

@@ -789,6 +789,22 @@ def test_excavation_panel_sets_departure_planets_and_the_duration_and_team_of_ea
     page.reload()
     page.click("#tab-excavations")
     page.wait_for_function("document.getElementById('exc-mira-cut').textContent.includes('3 %')")
+    # Évènement de Fouilles (GRAZI-289) : choix de la durée coché par défaut, enregistré ; objectifs lus affichés
+    assert s["event_auto"] is True and page.is_checked("#exc-event-auto")
+    assert "Aucun évènement de Fouilles en cours" in page.text_content("#exc-event")
+    page.uncheck("#exc-event-auto")
+    page.click("#exc-save")
+    page.wait_for_function("document.getElementById('exc-msg').textContent === 'Enregistré.'")
+    assert app.state.bot.excavations.get()["event_auto"] is False
+    page.check("#exc-event-auto")
+    page.click("#exc-save")
+    page.wait_for_function("document.getElementById('exc-msg').textContent === 'Enregistré.'")
+    app.state.bot.excavations.set_event({"id": "ev1", "title": "Appel des profondeurs", "ends_at": time.time() + 86400, "fetched_at": time.time(),
+                                         "goals": [{"family": "duration_3h", "progress": 4, "goal": 40, "left": 36}]})
+    page.reload()
+    page.click("#tab-excavations")
+    page.wait_for_function("document.getElementById('exc-event').textContent.includes('3 h : 4/40')")
+    assert "Appel des profondeurs en cours" in page.text_content("#exc-event")
     # vérification de secours : 30 min par défaut, délai modifiable, case décochée = désactivée, délai gardé en recochant
     assert s["recheck_min"] == 30 and page.is_checked("#exc-recheck-on") and page.input_value("#exc-recheck-min") == "30"
     page.fill("#exc-recheck-min", "90")

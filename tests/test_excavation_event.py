@@ -1,0 +1,148 @@
+"""Évènement de Fouilles « Appel des profondeurs » (GRAZI-289) : lecture des objectifs et choix de la durée."""
+
+import time
+
+import pytest
+
+from app.excavation_event import (END_MARGIN_SECONDS, active_event, choose_duration, family_of, refresh_due, remaining,
+                                  summary)
+
+from .test_excavator import EGIDE, _bot, _launched, _run, _scan, _set
+
+NOW = 1_800_000_000.0
+DAY = 86400
+
+
+def _mission(family: str | None = None, progress: float = 0, target: float = 5, scope: str = "solo", **manifest) -> dict:
+    m = {"source": "excavation_event", "scope": scope, **manifest}
+    if family:
+        m["family"] = family
+    return {"manifest": m, "progress": progress, "target": target, "completed": progress >= target}
+
+
+def _cache(missions: list[dict], fetched: float = NOW, ends: float = NOW + 5 * DAY, availability: str | None = "active") -> dict:
+    entry = {"id": "ev1", "title": "Appel des profondeurs", "archetype": "excavation_event", "starts_at": (NOW - DAY) * 1000,
+             "ends_at": ends * 1000, "availability": availability, "missions": missions}
+    return {"fetched_at": fetched * 1000, "entries": [entry]}
+
+
+# ------------------------------------------------------------------------------------------ lecture des objectifs
+def test_families_follow_the_game_rules():
+    assert family_of({"source": "excavation_event", "metric": "completed_by_duration", "durationHours": 12}) == "duration_12h"
+    assert family_of({"source": "excavation_event", "metric": "completed_with_hero", "heroId": "mira_venn"}) == "mira"
+    assert family_of({"source": "excavation_event", "metric": "completed_hours"}) == "cumulative_hours"
+    assert family_of({"source": "excavation_event", "family": "duration_3h"}) == "duration_3h"
+    assert family_of({"source": "debris_rush", "family": "duration_3h"}) is None
+    assert family_of({"source": "excavation_event", "metric": "completed_by_duration", "durationHours": 5}) is None
+
+
+def test_the_solo_goal_is_the_highest_tier_and_alliance_goals_are_ignored():
+    missions = [_mission("duration_3h", 4, t) for t in (2, 5, 10, 20, 40)] + [_mission("duration_3h", 99, 500, scope="alliance")]
+    event = active_event(_cache(missions), NOW)
+    assert event["families"]["duration_3h"] == {"progress": 4, "goal": 40, "tiers": 5, "done": 1}
+    assert event["ends_at"] == NOW + 5 * DAY and event["fetched_at"] == NOW
+
+
+@pytest.mark.parametrize("availability, ends", [("upcoming", NOW + DAY), ("ended_claimable", NOW - 1), ("active", NOW - 1)])
+def test_an_event_not_running_is_ignored(availability, ends):
+    assert active_event(_cache([_mission("duration_3h")], ends=ends, availability=availability), NOW) is None
+
+
+def test_an_empty_or_foreign_cache_gives_no_event():
+    assert active_event({"fetched_at": None, "entries": []}, NOW) is None
+    other = _cache([_mission("duration_3h")])
+    other["entries"][0]["archetype"] = "debris_rush"
+    assert active_event(other, NOW) is None
+
+
+def test_excavations_finishing_after_the_reading_are_deducted():
+    event = active_event(_cache([_mission("duration_3h", 2, 5), _mission("mira", 0, 3), _mission("duration_24h", 1, 1)]), NOW)
+    tracked = [{"event": "ev1", "duration": 3, "end": NOW + 100, "hero": True},  # pas encore compté par le jeu
+               {"event": "ev1", "duration": 3, "end": NOW - 100, "hero": False},  # fini avant la lecture : déjà compté
+               {"event": None, "duration": 3, "end": NOW + 100, "hero": False}]  # lancé avant l'évènement
+    assert remaining(event, tracked) == {"duration_3h": 2, "mira": 2, "duration_24h": 0}
+    assert summary(event, remaining(event, tracked))["goals"][0] == {"family": "duration_3h", "progress": 2, "goal": 5, "left": 2}
+
+
+def test_the_missions_page_is_opened_only_when_the_reading_is_old():
+    event = {"id": "ev1"}
+    assert not refresh_due(_cache([], fetched=NOW - 60), event, NOW, 0)
+    assert refresh_due(_cache([], fetched=NOW - 3600), event, NOW, 0)
+    assert not refresh_due(_cache([], fetched=NOW - 3600), None, NOW, 0)  # sans évènement : 6 h de tolérance
+    assert refresh_due({"fetched_at": None, "entries": []}, None, NOW, 0)
+    assert not refresh_due({"fetched_at": None, "entries": []}, None, NOW, NOW - 60)  # visite récente : pas de nouvelle visite
+
+
+# ------------------------------------------------------------------------------------------ choix de la durée
+LEFT = {"duration_3h": 10, "duration_6h": 2, "duration_12h": 0, "duration_24h": 3, "mira": 4}
+
+
+def test_mira_takes_the_shortest_duration_while_her_goal_is_open():
+    assert choose_duration(True, LEFT, NOW, NOW + 5 * DAY, None, 0) == (3, "objectif Mira")
+    assert choose_duration(True, {**LEFT, "mira": 0}, NOW, NOW + 5 * DAY, None, 0)[0] == 24  # Mira faite : comme les autres
+
+
+def test_by_day_the_largest_remaining_work_comes_first():
+    assert choose_duration(False, LEFT, NOW, NOW + 5 * DAY, None, 0) == (24, "objectif de durée")  # 3 × 24 h > 10 × 3 h
+    assert choose_duration(False, {**LEFT, "duration_24h": 1}, NOW, NOW + 5 * DAY, None, 0)[0] == 3  # 10 × 3 h > 24 h
+
+
+def test_all_goals_done_gives_the_longest_duration_that_ends_in_time():
+    done = dict.fromkeys(LEFT, 0)
+    assert choose_duration(False, done, NOW, NOW + 5 * DAY, None, 0) == (24, "objectifs faits : le plus d'heures")
+    assert choose_duration(False, done, NOW, NOW + 8 * 3600, None, 0)[0] == 6  # 12 h finirait après l'évènement
+
+
+def test_nothing_is_chosen_when_no_duration_ends_before_the_event():
+    assert choose_duration(False, LEFT, NOW, NOW + 3 * 3600 + END_MARGIN_SECONDS - 1, None, 0) is None
+
+
+def test_a_needed_duration_that_would_end_after_the_event_is_skipped():
+    left = {"duration_24h": 3, "duration_6h": 1}
+    assert choose_duration(False, left, NOW, NOW + 20 * 3600, None, 0)[0] == 6
+
+
+def test_at_night_the_duration_ends_near_the_wake_up():
+    sleep = (NOW + 1800, NOW + 11 * 3600)  # pause dans 30 min, réveil dans 11 h
+    assert choose_duration(False, LEFT, NOW, NOW + 5 * DAY, sleep, 0) == (24, "objectif de durée, nuit")
+    left = {"duration_3h": 5, "duration_12h": 2}
+    assert choose_duration(False, left, NOW, NOW + 5 * DAY, sleep, 0) == (12, "objectif de durée, nuit")
+    only_short = {"duration_3h": 5}  # 3 h laisserait la place vide 8 h : la nuit prend 12 h, les 3 h attendent le jour
+    assert choose_duration(False, only_short, NOW, NOW + 5 * DAY, sleep, 0) == (12, "nuit (objectifs courts gardés pour le jour)")
+    assert choose_duration(True, LEFT, NOW, NOW + 5 * DAY, sleep, 0) == (12, "Mira, nuit")
+
+
+def test_far_from_the_pause_the_day_rule_applies():
+    sleep = (NOW + 10 * 3600, NOW + 20 * 3600)
+    assert choose_duration(True, LEFT, NOW, NOW + 5 * DAY, sleep, 0) == (3, "objectif Mira")
+
+
+# ------------------------------------------------------------------------------------------ passage complet (faux jeu)
+def _runtime_entry(missions: list[dict]) -> dict:
+    now_ms = time.time() * 1000
+    return {"event": {"id": "ev1", "title": "Appel des profondeurs", "starts_at": now_ms - 3600_000, "ends_at": now_ms + 5 * DAY * 1000,
+                      "rules_manifest": {"eventArchetype": "excavation_event"}},
+            "availability": "active",
+            "missions": [{"id": f"m{i}", "match_manifest": m["manifest"], "progress": m["progress"], "target_value": m["target"],
+                          "completed": m["completed"], "claimed": False} for i, m in enumerate(missions)]}
+
+
+def test_during_the_event_the_bot_picks_each_duration_and_launches_them_alone(game_client, game):
+    _scan(game_client)
+    game.set_runtime_events([_runtime_entry([_mission("mira", 0, 2), _mission("duration_3h", 0, 3), _mission("duration_24h", 0, 1)])])
+    _set(game_client, planets=[{"name": EGIDE, "copies": 2}])  # réglées sur 6 h, Mira avec la Fouille 1 (2 sites libres)
+    summary_text = _run(game_client)
+    launched = _launched(game)
+    assert [(a["hours"], a["mira"]) for a in launched] == [(3, True), (24, False)], summary_text  # 24 h restant > 2 × 3 h
+    event = _bot(game_client).excavations.event()
+    assert event["title"] == "Appel des profondeurs" and [g["family"] for g in event["goals"]] == ["duration_3h", "duration_24h", "mira"]
+    assert all(t["event"] == "ev1" for t in _bot(game_client).excavations.tracked())
+
+
+def test_with_the_option_off_the_settings_apply(game_client, game):
+    _scan(game_client)
+    game.set_runtime_events([_runtime_entry([_mission("duration_3h", 0, 3)])])
+    _set(game_client, planets=[{"name": EGIDE, "copies": 1}], event_auto=False)
+    _run(game_client)
+    assert [a["hours"] for a in _launched(game)] == [6]
+    assert _bot(game_client).excavations.event() is None

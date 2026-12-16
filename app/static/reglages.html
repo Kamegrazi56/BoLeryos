@@ -306,6 +306,12 @@
         <span data-help-text="Les Fouilles de même durée repartent d&#x27;un seul passage, quand la dernière du groupe est relançable : elles arrivent et repartent ensemble. Une Fouille qui finit plus tôt attend les autres. La Fouille avec Mira Venn (qui raccourcit la durée) part un peu plus tard pour arriver en même temps. Des durées différentes forment des groupes séparés, chacun sur son propre horaire. Décochée : chaque Fouille repart seule à sa fin + son délai." data-help-wide></span>
         <span id="exc-mira-cut" class="hint"></span>
       </div>
+      <h3>Évènement Fouilles</h3>
+      <div class="row">
+        <label><input id="exc-event-auto" type="checkbox" aria-label="Évènement Fouilles : durée choisie par le bot"> Pendant un évènement de Fouilles, le bot choisit la durée</label>
+        <span data-help-text="Pendant un évènement de Fouilles (ex. « Appel des profondeurs »), le bot lit les objectifs Solo dans le jeu. Il choisit la durée de chaque Fouille pour finir d&#x27;abord les objectifs de nombre de Fouilles en 3, 6, 12 et 24 h, et ceux avec Mira Venn (la Fouille avec Mira prend la durée la plus courte). Une fois ces objectifs faits, il prend la durée la plus longue qui finit avant la fin de l&#x27;évènement, pour faire le plus d&#x27;heures. Pendant l&#x27;évènement, « Relancer ensemble » et « Longue fouille pendant sommeil » sont suspendues." data-help-wide></span>
+      </div>
+      <p id="exc-event" class="hint" role="status" aria-live="polite"></p>
       <h3>Sommeil du bot</h3>
       <div class="row">
         <label><input id="exc-long-sleep" type="checkbox" aria-label="Longue fouille pendant sommeil"> Longue fouille pendant sommeil</label>

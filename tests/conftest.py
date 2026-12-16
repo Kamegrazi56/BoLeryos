@@ -142,6 +142,9 @@ class GameHandle:
     def set_exc(self, **values) -> None:
         httpx.post(self.url + "/api/_exc", json=values, timeout=5).raise_for_status()
 
+    def set_runtime_events(self, entries: list[dict]) -> None:
+        httpx.post(self.url + "/api/_runtime_events", json={"entries": entries}, timeout=5).raise_for_status()
+
     def set_recall(self, **values) -> None:
         httpx.post(self.url + "/api/_recall", json=values, timeout=5).raise_for_status()
 

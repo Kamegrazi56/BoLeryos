@@ -25,12 +25,16 @@ Réglages :
     quand la dernière du groupe est relançable, et la Fouille avec Mira part plus tard pour arriver avec les autres (voir
     `excavation_sync`) ;
   - `long_sleep` : « Longue fouille pendant sommeil » : la dernière Fouille avant une pause du planning prend la durée qui finit au
-    plus près du réveil (voir `long_excavation`) ; sans effet sans planning ou avec « Fonctionner hors planning ».
+    plus près du réveil (voir `long_excavation`) ; sans effet sans planning ou avec « Fonctionner hors planning » ;
+  - `event_auto` : « Évènement Fouilles : durée choisie par le bot » (cochée par défaut, GRAZI-289) : pendant un évènement de
+    Fouilles, le bot choisit la durée de chaque Fouille pour finir les objectifs (voir `excavation_event`) ; la relance groupée
+    et la longue fouille pendant sommeil sont alors suspendues.
 Le nombre de Fouilles réglées peut dépasser ce que le jeu permet à la fois (« Fouilles actives » : N / 6) ou ce que les sites
 libres d'une planète offrent : le bot traite les planètes dans l'ordre, lance ce qui est possible et laisse le reste attendre.
 L'ancien format (`lines` : planète, équipe, durée, places, Mira) est encore lu et converti.
 
-Fichier `<data_dir>/excavations.json` : {"settings": {...}, "daily": {...}, "tracked": [...], "mira_cut": 0.03 | null}.
+Fichier `<data_dir>/excavations.json` : {"settings": {...}, "daily": {...}, "tracked": [...], "mira_cut": 0.03 | null, "event": {...} | null}.
+`event` : dernier état lu de l'évènement de Fouilles en cours (objectifs, fin), pour l'interface et le prochain passage.
 `mira_cut` : réduction de durée de Mira Venn mesurée par le bot sur une de ses Fouilles (fraction, 0,03 = −3 %).
 `tracked` : les Fouilles suivies par le bot (planète, numéro de la Fouille `slot`, durée, site, fin, moment où la place est de
 nouveau libre = fin + délai tiré au hasard entre le minimum et le maximum choisis par le joueur).
@@ -71,6 +75,7 @@ DEFAULT_SETTINGS: dict = {
     "max_rt": None,  # coût maximum en RT d'une Fouille ; None = pas de plafond
     "long_sleep": False,  # « Longue fouille pendant sommeil » : dernière Fouille avant la pause du planning allongée
     "sync": True,  # « Relancer ensemble » : les Fouilles de même durée partent et arrivent ensemble (GRAZI-254)
+    "event_auto": True,  # pendant un évènement de Fouilles, le bot choisit la durée de chaque Fouille (GRAZI-289)
     "recheck_min": DEFAULT_RECHECK_MINUTES,  # vérification de secours, en minutes ; 0 = désactivée
     "recheck_kept_min": DEFAULT_RECHECK_MINUTES,  # dernier délai choisi, retrouvé en recochant la case
 }
@@ -219,6 +224,10 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
     if not isinstance(sync, bool):
         errors.append("Relancer ensemble : oui ou non.")
         sync = True
+    event_auto = data.get("event_auto", True)  # absent (anciens réglages) : cochée, choix du joueur
+    if not isinstance(event_auto, bool):
+        errors.append("Évènement Fouilles : oui ou non.")
+        event_auto = True
     recheck = data.get("recheck_min", DEFAULT_RECHECK_MINUTES)  # absent (anciens réglages) : 30 minutes comme avant
     if not _int_in(recheck, 0, MAX_DELAY_MINUTES):
         errors.append(f"Vérification de secours : de 1 à {MAX_DELAY_MINUTES} minutes, ou 0 pour la désactiver.")
@@ -228,7 +237,7 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
         kept = DEFAULT_RECHECK_MINUTES  # absent ou illisible : 30 minutes, sans refuser l'enregistrement
     out = {**common, "copies": copies, "fouilles": fouilles, "planets": planets, "per_slot": per_slot, "mira": mira,
            "delay_min": delay_min, "delay_max": delay_max, "max_rt": max_rt, "long_sleep": long_sleep, "sync": sync,
-           "recheck_min": recheck, "recheck_kept_min": kept}
+           "event_auto": event_auto, "recheck_min": recheck, "recheck_kept_min": kept}
     if not errors:  # chaque Fouille qui partira doit avoir une équipe complète
         for slot in slots(out, [] if planets else ["toutes les planètes"]):
             problem = _team_problem(slot["units"])
@@ -270,6 +279,7 @@ class ExcavationStore:
         self._daily = copy.deepcopy(EMPTY_DAILY)
         self._tracked: list[dict] = []
         self._mira_cut: float | None = None
+        self._event: dict | None = None
         if self._path is not None:
             self._load()
 
@@ -296,6 +306,9 @@ class ExcavationStore:
         cut = saved.get("mira_cut")
         if isinstance(cut, (int, float)) and not isinstance(cut, bool) and 0 <= cut <= 0.6:
             self._mira_cut = float(cut)
+        event = saved.get("event")
+        if isinstance(event, dict) and isinstance(event.get("ends_at"), (int, float)):
+            self._event = event
 
     @property
     def persistent(self) -> bool:
@@ -349,13 +362,28 @@ class ExcavationStore:
             self._mira_cut = cut
             self._save()
 
+    def event(self) -> dict | None:
+        """Dernier état lu de l'évènement de Fouilles (voir excavation_event.summary), None : aucun."""
+        return copy.deepcopy(self._event)
+
+    def event_running(self, now: float | None = None) -> bool:
+        """Un évènement de Fouilles lu par le bot est en cours et le choix automatique de durée est coché."""
+        now = time.time() if now is None else now
+        return bool(self._event and self._settings.get("event_auto", True) and self._event["ends_at"] > now)
+
+    def set_event(self, event: dict | None) -> None:
+        if event != self._event:
+            self._event = copy.deepcopy(event)
+            self._save()
+
     def _save(self) -> None:
         if not self._path:
             return
         try:
             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".excavations-")
             with os.fdopen(fd, "w", encoding="utf8") as f:
-                json.dump({"settings": self._settings, "daily": self._daily, "tracked": self._tracked, "mira_cut": self._mira_cut}, f, ensure_ascii=False, indent=2)
+                json.dump({"settings": self._settings, "daily": self._daily, "tracked": self._tracked, "mira_cut": self._mira_cut,
+                       "event": self._event}, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self._path)
         except OSError:
             pass  # l'enregistrement est facultatif : le bot continue en mémoire
