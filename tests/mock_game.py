@@ -142,7 +142,7 @@ def initial_state():
         # Forages : planètes minières (adresse, ressource, position) et forages du joueur (origine, site, phase, fin)
         "mining": {"mines": [["M68 18 22", "fer", 11500, 1600], ["M78 16 44", "fer", 11650, 1650], ["M70 00 01", "cristal", 11600, 1500],
                              ["Z25 50 50", "ether", 100, 100]],
-                   "active": [], "no_effect": False},
+                   "active": [], "no_effect": False, "drills": {"foreuse": 5, "navette": 0}},
         # Piratage : Naël Soryn (occupé ou non), piratage en cours (cible, fin), clic sans effet
         "hack": {"busy": False, "active": None, "no_effect": False},
         # Bonus d'activité : bouton présent seulement quand un gain est disponible (vrai jeu, 07/11)
@@ -283,7 +283,7 @@ function card(p, it, kind, busy) {
 const kfmt = (v) => v >= 1e9 ? (v / 1e9).toFixed(3).replace('.', ',') + ' G' : v >= 1e6 ? (v / 1e6).toFixed(3).replace('.', ',') + ' M' : v >= 1000 ? (v / 1000).toFixed(3).replace('.', ',') + ' K' : String(Math.round(v));
 const ui = {tab: 'Assaut', ship: 'Assemblages', way: 'Piliers', mission: 'ATTAQUE', techTab: 'Civil', zoom: 1, windowRows: [], modelsOpen: false,
             zoomLevel: 4.64, listShown: 25, toasts: [], report: null, freeRows: [], allyTab: 'vue', allyMsg: null, missionTab: 'missions', missionMsg: null,
-            empireTab: 'dash', form: {target: '', units: {}, cargo: {}, copies: '1', duration: '1', hours: 6, mira: false, foreuse: '1', mineur: ''}};
+            empireTab: 'dash', form: {target: '', units: {}, cargo: {}, copies: '1', duration: '1', hours: 6, mira: false, foreuse: '1', navette: '', mineur: ''}};
 (() => { const q = new URLSearchParams(location.search); if (q.get('mission')) ui.mission = q.get('mission'); if (q.get('method')) ui.way = q.get('method') === 'FLEET' ? 'Flotte' : 'Piliers'; })();
 const CK = {Fer: 'F', Cristal: 'C', 'Éther': 'E'};
 // cost_labels : vrai jeu du 21/11, le coût s'affiche « Fer » puis « 899 » (deux textes) au lieu de « F: 899 »
@@ -475,12 +475,16 @@ function mineCards() {
     : `<div class="mcard"><div><span>Forage</span><span>1 U</span></div>${m.phase === 'extraction' ? '<div><span>Extraction en cours</span></div>' : clockOf(m.end)}`
       + `<div><span>Origine</span><span>${m.origin}</span><span>${m.origin_coords}</span><span>KameGrazi</span></div><div><span>Destination</span><span>Planete miniere</span><span>${m.site}</span></div></div>`).join('');
 }
+// Navette de forage (code public, 17/12/2026) : un seul engin par forage ; une ligne d'engin n'existe que s'il y en a en stock ;
+// saisir un engin efface l'autre ; la Navette part sans Mineur (champ bloqué à 0).
 function mineForm(p) {
-  const f = ui.form, valid = /^[A-Z]\\d{2} \\d{2} \\d{2}$/.test(f.target);
-  const ok = valid && (+f.foreuse || 0) === 1 && (+f.mineur || 0) >= 1;
+  const f = ui.form, valid = /^[A-Z]\\d{2} \\d{2} \\d{2}$/.test(f.target), st = state.mining.drills;
+  const fo = st.foreuse > 0 ? (+f.foreuse || 0) : 0, na = st.navette > 0 ? (+f.navette || 0) : 0;
+  const ok = valid && fo + na === 1 && (fo === 1 ? (+f.mineur || 0) >= 1 : !(+f.mineur));
   return `<div class="cible"><label>Cible</label><input type="text" id="target" placeholder="G46 50 50" value="${f.target}">${valid ? `<span class="font-mono">${f.target}</span>` : ''}</div>`
     + '<div><span>Type de mission spéciale</span><span>Forage</span></div>'
-    + `<div><span>Foreuse orbitale</span><span>Stock : 5</span><input type="number" id="foreuse" aria-label="Quantité Foreuse orbitale" value="${f.foreuse}"></div>`
+    + (st.foreuse > 0 ? `<div class="operations-unit-row"><span>Foreuse orbitale</span><span>Stock : ${st.foreuse}</span><input type="number" id="foreuse" aria-label="Quantité Foreuse orbitale" value="${f.foreuse}"></div>` : '')
+    + (st.navette > 0 ? `<div class="operations-unit-row"><span>Navette de forage</span><span>Stock : ${st.navette}</span><input type="number" id="navette" aria-label="Quantité Navette de forage" value="${f.navette}"></div>` : '')
     + `<div><span>Mineur</span><span>Stock : 1 686 919</span><input type="number" id="mineur" aria-label="Quantité Mineur" value="${f.mineur}"></div>`
     + `<button type="button" id="mlaunch" ${ok ? '' : 'disabled'}>Lancer la flotte</button>`
     + `<section><h3>Missions en cours</h3>${mineCards() || '<p>Aucune mission disponible</p>'}</section>`
@@ -899,13 +903,17 @@ function render() {
     setTimeout(() => { ui.bonusMsg = null; render(); }, 4000);
     await load();
   };
-  const fo = document.getElementById('foreuse'); if (fo) fo.oninput = () => { ui.form.foreuse = fo.value; render(); };
-  const mi = document.getElementById('mineur'); if (mi) mi.oninput = () => { ui.form.mineur = mi.value; render(); };
+  const fo = document.getElementById('foreuse'); if (fo) fo.oninput = () => { ui.form.foreuse = fo.value; if (+fo.value > 0) ui.form.navette = ''; render(); };
+  const na = document.getElementById('navette');
+  if (na) na.oninput = () => { ui.form.navette = na.value; if (+na.value > 0) { ui.form.foreuse = ''; ui.form.mineur = ''; } render(); };
+  const mi = document.getElementById('mineur');
+  if (mi) mi.oninput = () => { ui.form.mineur = (+ui.form.navette > 0 && state.mining.drills.navette > 0) ? '' : mi.value; render(); };
   const ml = document.getElementById('mlaunch');
   if (ml) ml.onclick = async () => {
-    const r = await (await post('/api/mine', {target: ui.form.target, miners: +ui.form.mineur})).json();
+    const drill = state.mining.drills.navette > 0 && +ui.form.navette === 1 ? 'navette' : 'foreuse';
+    const r = await (await post('/api/mine', {target: ui.form.target, miners: drill === 'navette' ? 0 : +ui.form.mineur, drill})).json();
     if (r.message) { const t = {text: r.message}; ui.toasts.push(t); setTimeout(() => { ui.toasts = ui.toasts.filter((x) => x !== t); render(); }, 3000); }
-    if (r.message) ui.form = {...ui.form, target: '', mineur: ''};
+    if (r.message) ui.form = {...ui.form, target: '', mineur: '', navette: ''};
     await load();
   };
   const hg = document.getElementById('hlaunch');
@@ -1619,7 +1627,12 @@ def create_mock_game() -> FastAPI:
             return {"message": None}
         m["active"].append({"origin": planet["name"], "origin_coords": planet["coords"], "site": body["target"], "phase": "aller",
                             "end": time.time() + 730})
-        g["actions"].append({"kind": "mining", "planet": planet["name"], "target": body["target"], "miners": int(body["miners"])})
+        drill = body.get("drill", "foreuse")
+        if m["drills"].get(drill, 0) <= 0:
+            raise HTTPException(409, "aucun engin")
+        m["drills"][drill] -= 1  # l'engin part avec la flotte
+        g["actions"].append({"kind": "mining", "planet": planet["name"], "target": body["target"], "miners": int(body["miners"]),
+                             "drill": drill})
         return {"message": "Flotte en route : mission Forage."}
 
     @app.post("/api/_mine")
@@ -1628,7 +1641,7 @@ def create_mock_game() -> FastAPI:
         body, m = await request.json(), app.state.game["mining"]
         if "active" in body:
             m["active"] = [{"origin_coords": "M69 38 06", **a, "end": time.time() + a.get("end_in", 600)} for a in body["active"]]
-        for key in ("mines", "no_effect"):
+        for key in ("mines", "no_effect", "drills"):
             if key in body:
                 m[key] = body[key]
         return {"ok": True}

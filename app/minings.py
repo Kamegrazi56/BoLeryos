@@ -1,8 +1,8 @@
 """Forages de planètes minières : réglages et suivi des forages en cours.
 
-Réglages (`<data_dir>/minings.json`, clé "settings") : planètes de départ, ressources visées (fer, cristal, éther), nombre de
-Mineurs par forage (1 Foreuse orbitale + 1 à 200 000 Mineurs), nombre de places (forages en même temps), délai avant relance
-(minimum et maximum en minutes, choisis par le joueur).
+Réglages (`<data_dir>/minings.json`, clé "settings") : planètes de départ, ressources visées (fer, cristal, éther), engins de
+forage permis (Foreuse orbitale et/ou Navette de forage), nombre de Mineurs par forage avec une Foreuse (1 à 200 000 ; la Navette
+fore sans Mineur), nombre de places (forages en même temps), délai avant relance (minimum et maximum en minutes).
 Suivi (clé "tracked") : un forage par place — planète de départ, planète minière, ressource, phase (aller, extraction,
 retour, terminé), fin (retour réel) et moment où la place est de nouveau libre (fin + délai tiré au hasard).
 """
@@ -17,10 +17,13 @@ from pathlib import Path
 
 FILE_NAME = "minings.json"
 RESOURCES = {"fer": "Fer", "cristal": "Cristal", "ether": "Éther"}  # valeurs de `miningResourceType` sur la carte
+# Engins de forage, dans l'ordre de préférence : le jeu n'accepte qu'un engin par forage (code public, 17/12/2026). La Foreuse
+# passe d'abord : avec ses Mineurs elle extrait bien plus vite (50 000 + 1,4 par Mineur équivalent Fer/h) que la Navette (36 000/h).
+DRILLS = {"foreuse": "Foreuse orbitale", "navette": "Navette de forage"}
 MAX_MINERS = 200_000
 MAX_SLOTS = 20
 MAX_DELAY_MINUTES = 24 * 60
-DEFAULT_SETTINGS: dict = {"planets": [], "resources": [], "miners": MAX_MINERS, "slots": 1, "delay_min": None, "delay_max": None}
+DEFAULT_SETTINGS: dict = {"planets": [], "resources": [], "drills": ["foreuse"], "miners": MAX_MINERS, "slots": 1, "delay_min": None, "delay_max": None}
 
 
 class MiningError(Exception):
@@ -50,8 +53,13 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
         errors.append("Ressources : Fer, Cristal et/ou Éther.")
         resources = []
     resources = [r for r in RESOURCES if r in resources]
+    drills = data.get("drills", ["foreuse"])  # absent dans les anciens réglages : la Foreuse, comme avant
+    if not isinstance(drills, list) or not drills or any(d not in DRILLS for d in drills):
+        errors.append("Engins de forage : Foreuse orbitale et/ou Navette de forage (au moins un).")
+        drills = []
+    drills = [d for d in DRILLS if d in drills]
     miners = data.get("miners", MAX_MINERS)
-    if not _int_in(miners, 1, MAX_MINERS):
+    if "foreuse" in drills and not _int_in(miners, 1, MAX_MINERS):
         errors.append(f"Mineurs : de 1 à {MAX_MINERS} par forage.")
     slots = data.get("slots", 1)
     if not _int_in(slots, 1, MAX_SLOTS):
@@ -68,7 +76,9 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
             errors.append("Délai avant relance : le minimum dépasse le maximum.")
     if errors:
         raise MiningError(errors)
-    return {"planets": planets, "resources": resources, "miners": miners, "slots": slots, "delay_min": delay_min, "delay_max": delay_max}
+    if not _int_in(miners, 1, MAX_MINERS):
+        miners = MAX_MINERS  # navette seule : le nombre de Mineurs ne sert pas, on garde une valeur valide
+    return {"planets": planets, "resources": resources, "drills": drills, "miners": miners, "slots": slots, "delay_min": delay_min, "delay_max": delay_max}
 
 
 class MiningStore:

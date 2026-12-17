@@ -655,6 +655,23 @@ def test_slots_panel_saves_the_places_kept_free_and_the_priority(ui):
     assert errors == []
 
 
+def test_minings_panel_chooses_the_drills(ui):
+    page, errors, app = ui
+    page.goto(page.base + "/reglages#minings")
+    page.wait_for_function("document.querySelectorAll('#mine-drills input').length === 2", timeout=10000)
+    assert page.is_checked("input[aria-label='Engin de forage Foreuse orbitale']")
+    assert not page.is_checked("input[aria-label='Engin de forage Navette de forage']")
+    page.check("input[aria-label='Engin de forage Navette de forage']")
+    page.uncheck("input[aria-label='Engin de forage Foreuse orbitale']")
+    page.click("#mine-save")
+    page.wait_for_function("document.getElementById('mine-msg').textContent === 'Enregistré.'", timeout=5000)
+    assert app.state.bot.minings.get()["drills"] == ["navette"]
+    page.uncheck("input[aria-label='Engin de forage Navette de forage']")
+    page.click("#mine-save")
+    page.wait_for_function("document.getElementById('mine-msg').textContent.includes('Engins de forage')", timeout=5000)
+    assert errors == []
+
+
 def test_settings_page_has_twenty_four_tabs_and_only_one_panel_shows_at_a_time(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages")

@@ -54,6 +54,7 @@ from .slots import SlotError
 from .slots import need as slot_need
 from .spying import FACTIONS as SPY_FACTIONS
 from .alliance import AllianceError
+from .minings import DRILLS as MINING_DRILLS
 from .minings import MAX_MINERS as MINING_MAX_MINERS
 from .minings import RESOURCES as MINING_RESOURCES
 from .minings import MiningError
@@ -270,6 +271,7 @@ class PlanningRequest(BaseModel):
 class MiningRequest(BaseModel):
     planets: list[str] = Field(default_factory=list, max_length=200)
     resources: list[str] = Field(default_factory=list, max_length=3)
+    drills: list[str] = Field(default_factory=lambda: ["foreuse"], max_length=2)
     miners: int = Field(default=200_000, ge=0, le=10_000_000)
     slots: int = Field(default=1, ge=0, le=100)
     delay_min: int | None = Field(default=None, ge=0, le=100_000)
@@ -1149,7 +1151,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # --- Forages de planètes minières : réglages et forages suivis -----------
     def _minings_payload() -> dict:
         return {"settings": bot.minings.get(), "tracked": bot.minings.tracked(), "planets": _known_planets(),
-                "resources": MINING_RESOURCES, "max_miners": MINING_MAX_MINERS, "persistent": bot.minings.persistent}
+                "resources": MINING_RESOURCES, "drills": MINING_DRILLS, "max_miners": MINING_MAX_MINERS, "persistent": bot.minings.persistent}
 
     @app.get("/api/minings")
     async def api_minings():

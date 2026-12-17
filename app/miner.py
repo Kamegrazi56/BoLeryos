@@ -9,6 +9,9 @@ Relevé sur le vrai jeu (2026-11-08, forage Egide → M68 18 22, 1 Foreuse + 200
   - « Missions en cours » : (1) aller « Forage · Arrivée … · compte à rebours · Origine <planète> · Destination Planete miniere
     <adresse> », (2) « Forage · Extraction en cours » (aucune heure de fin : soute pleine ou planète épuisée, retour tout seul),
     (3) « Retour · Arrivée … · Origine Inconnue <adresse minière> · Destination <planète> ».
+Navette de forage (code public du jeu, 17/12/2026) : un forage part avec UN seul engin, soit 1 Foreuse orbitale (+ Mineurs),
+soit 1 Navette de forage (sans Mineur : le jeu remet les Mineurs à 0) ; saisir l'un efface l'autre. Une ligne d'engin n'est
+affichée que s'il y en a sur la planète : champ « Quantité <nom> » absent = aucun engin de ce type ici.
 Une planète minière ne reçoit jamais deux forages. Le bot ne rappelle jamais un forage.
 """
 
@@ -24,7 +27,7 @@ from . import human
 from .builder import UNCONFIRMED_LIMIT
 from .excavator import stable_read, wait_enabled, wait_missions_loaded
 from .explorer import CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass
-from .minings import RESOURCES
+from .minings import DRILLS, RESOURCES
 from .planets import GameUiError, Interrupted
 
 MINING_PATH = "operations?method=FLEET&mission=MINING"
@@ -65,6 +68,13 @@ CARDS_JS = """() => {
 
 SENT_JS = """() => [...document.querySelectorAll('body *')].some((e) => !e.children.length && e.getClientRects().length
   && /Flotte en route\\s*:\\s*mission Forage/i.test((e.textContent || '').trim()))"""
+
+
+NO_DRILL = "aucun-engin"  # la planète n'a aucun engin de forage permis : le bot essaie la planète de départ suivante
+
+
+def _drill_names(settings: dict) -> str:
+    return " ou ".join(DRILLS[d] for d in settings["drills"])
 
 
 def draw_delay(settings: dict) -> float:
@@ -178,24 +188,33 @@ class MiningPass(ExplorationPass):
             busy = {t["site"] for t in tracked}
             busy |= {c["destination"]["address"] if c["kind"] == "Forage" else c["origin"]["address"] for c in cards}
             preferred = [f["site"] for f in finished]  # relancer sur la même planète minière si elle existe encore
-            for _ in range(max(0, s["slots"] - len(tracked))):
+            need, empty = max(0, s["slots"] - len(tracked)), set()  # empty : planètes sans engin de forage permis
+            while need > 0:
                 room, why = await self._mission_room()  # places gardées libres et priorités (onglet Places de mission)
                 if room <= 0:
                     self.bot.log(f"Forages : plus de place de mission ({why}).", event=True)
                     return self._summary(launched, f"plus de place de mission ({why})")
-                planet = min(s["planets"], key=lambda p: sum(1 for t in tracked if t["planet"] == p))
+                free = [p for p in s["planets"] if p not in empty]
+                if not free:
+                    self.bot.log(f"Forages : aucun engin de forage ({_drill_names(s)}) sur les planètes de départ.", "warn", event=True)
+                    return self._summary(launched, "aucun engin de forage disponible")
+                planet = min(free, key=lambda p: sum(1 for t in tracked if t["planet"] == p))
                 site = await self._find_site(planet, s, busy, preferred)
                 if site is None:
                     self.bot.log(f"Forages : aucune planète minière ({', '.join(RESOURCES[r] for r in s['resources'])}) libre autour de {planet}.", event=True)
                     break
-                if not await self._launch(planet, site["address"], s):
+                drill = await self._launch(planet, site["address"], s)
+                if drill == NO_DRILL:
+                    empty.add(planet)
+                    continue
+                if drill is None:
                     break
-                delay = draw_delay(s)
-                tracked.append({"planet": planet, "site": site["address"], "resource": site["resource"], "phase": "aller",
-                                "end": None, "ready": None, "delay": delay})
+                tracked.append({"planet": planet, "site": site["address"], "resource": site["resource"], "drill": drill,
+                                "phase": "aller", "end": None, "ready": None, "delay": draw_delay(s)})
                 self.store.set_tracked(tracked)
                 busy.add(site["address"])
-                launched.append(f"{planet} → {site['address']} ({RESOURCES.get(site['resource'], site['resource'])})")
+                need -= 1
+                launched.append(f"{planet} → {site['address']} ({RESOURCES.get(site['resource'], site['resource'])}, {DRILLS[drill]})")
         except Interrupted as exc:
             return self._summary(launched, f"interrompu ({exc})")
         except GameUiError as exc:
@@ -215,38 +234,60 @@ class MiningPass(ExplorationPass):
         coords = self._coords(planet)
         return await self._search_map(planet, lambda objects, bounds: pick_site(objects, coords, bounds, s["resources"], busy, preferred))
 
-    async def _launch(self, planet: str, site: str, s: dict) -> bool:
+    async def _launch(self, planet: str, site: str, s: dict) -> str | None:
+        """Lance un forage. Renvoie l'engin envoyé, NO_DRILL si la planète n'a aucun engin permis, None en cas d'échec."""
         page = self.page
         await self._open_mining()
         await self._select_planet(planet)
         await self._settle(planet)
         if not await self._fill_target(site):
             self.bot.log(f"Forages : cible {site} refusée par le jeu ({self._target_debug}).", "warn", event=True)
-            return False
-        for label, value in (("Quantité Foreuse orbitale", "1"), ("Quantité Mineur", str(s["miners"]))):
-            field = page.get_by_label(label, exact=True)
-            if not await field.count():
-                self.bot.log(f"Forages : champ « {label} » absent.", "warn", event=True)
-                return False
-            if await field.first.input_value() != value:
-                await self._guard()
-                await human.click(page, field.first, self.settings)
-                await field.first.fill(value)
+            return None
+        drill = await self._fill_drill(planet, s)
+        if drill in (None, NO_DRILL):
+            return drill
         go = page.get_by_role("button", name=LAUNCH_NAME)
         if not await wait_enabled(go, 8.0):
-            self.bot.log(f"Forages : « Lancer la flotte » reste grisé depuis {planet} (Foreuse, Mineurs, Éther ou places de forage ?).", "warn", event=True)
-            return False
+            self.bot.log(f"Forages : « Lancer la flotte » reste grisé depuis {planet} ({DRILLS[drill]}, Mineurs, Éther ou places de forage ?).", "warn", event=True)
+            return None
         await self._guard()
         await human.think(self.settings)
         await human.click(page, go.first, self.settings)
-        return await self._confirm(planet, site)
+        return drill if await self._confirm(planet, site, drill) else None
 
-    async def _confirm(self, planet: str, site: str) -> bool:
+    async def _fill_drill(self, planet: str, s: dict) -> str | None:
+        """Choisit le premier engin permis présent sur la planète, met 1 dedans (0 dans l'autre) et les Mineurs pour la Foreuse."""
+        fields = {d: self.page.get_by_label(f"Quantité {DRILLS[d]}", exact=True) for d in DRILLS}
+        present = [d for d in s["drills"] if await fields[d].count()]
+        if not present:
+            self.bot.log(f"Forages : aucun engin de forage ({_drill_names(s)}) sur {planet}, planète suivante.", event=True)
+            return NO_DRILL
+        drill = present[0]
+        for other in DRILLS:
+            if other != drill and await fields[other].count() and await fields[other].first.input_value() not in ("", "0"):
+                await self._type(fields[other].first, "0")
+        await self._type(fields[drill].first, "1")
+        if drill != "foreuse":
+            return drill  # la Navette fore sans Mineur : le jeu bloque le champ Mineur
+        miners = self.page.get_by_label("Quantité Mineur", exact=True)
+        if not await miners.count():
+            self.bot.log("Forages : champ « Quantité Mineur » absent.", "warn", event=True)
+            return None
+        await self._type(miners.first, str(s["miners"]))
+        return drill
+
+    async def _type(self, field, value: str) -> None:
+        if await field.input_value() != value:
+            await self._guard()
+            await human.click(self.page, field, self.settings)
+            await field.fill(value)
+
+    async def _confirm(self, planet: str, site: str, drill: str) -> bool:
         end = time.monotonic() + CONFIRM_SECONDS
         while time.monotonic() < end:
             if await self.page.evaluate(SENT_JS) or _forage_card(await self.page.evaluate(CARDS_JS), planet, site):
                 self._unconfirmed = 0
-                self.bot.log(f"Forage lancé : {planet} → planète minière {site}.", event=True, kind="launch")
+                self.bot.log(f"Forage lancé : {planet} → planète minière {site} ({DRILLS[drill]}).", event=True, kind="launch")
                 return True
             await asyncio.sleep(0.5)
         self._unconfirmed += 1

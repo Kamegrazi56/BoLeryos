@@ -10,15 +10,23 @@ SETTINGS = {"planets": [EGIDE], "resources": ["fer"], "miners": 200000, "slots":
 
 
 def test_valid_settings_and_defaults():
-    assert validate(SETTINGS) == SETTINGS
-    assert validate({})["planets"] == [] and validate({})["miners"] == 200000
+    assert validate(SETTINGS) == {**SETTINGS, "drills": ["foreuse"]}  # anciens réglages sans engin : la Foreuse, comme avant
+    assert validate({})["planets"] == [] and validate({})["miners"] == 200000 and validate({})["drills"] == ["foreuse"]
+
+
+def test_drills_choice_navette_foreuse_or_both():
+    assert validate({**SETTINGS, "drills": ["navette"]})["drills"] == ["navette"]
+    assert validate({**SETTINGS, "drills": ["navette", "foreuse"]})["drills"] == ["foreuse", "navette"]  # Foreuse d'abord
+    navette_only = validate({**SETTINGS, "drills": ["navette"], "miners": 0})  # sans Foreuse, les Mineurs ne servent pas
+    assert navette_only["miners"] == 200000
 
 
 @pytest.mark.parametrize(
     "patch,message",
     [({"resources": []}, "ressource"), ({"planets": []}, "planète de départ"), ({"resources": ["or"]}, "Ressources"),
      ({"miners": 0}, "Mineurs"), ({"miners": 200001}, "Mineurs"), ({"slots": 0}, "Places"), ({"delay_min": None}, "Délai"),
-     ({"delay_min": 30, "delay_max": 5}, "dépasse")],
+     ({"delay_min": 30, "delay_max": 5}, "dépasse"), ({"drills": []}, "Engins"), ({"drills": ["station"]}, "Engins"),
+     ({"drills": ["foreuse", "navette"], "miners": 0}, "Mineurs")],
 )
 def test_invalid_settings_are_refused(patch, message):
     with pytest.raises(MiningError, match=message):
@@ -30,7 +38,7 @@ def test_settings_and_tracked_are_saved(tmp_path):
     store.replace(SETTINGS)
     store.set_tracked([{"planet": EGIDE, "site": "M68 18 22", "resource": "fer", "phase": "aller", "end": None, "ready": None, "delay": 0}])
     again = MiningStore(str(tmp_path))
-    assert again.get() == SETTINGS and again.tracked()[0]["site"] == "M68 18 22"
+    assert again.get() == {**SETTINGS, "drills": ["foreuse"]} and again.tracked()[0]["site"] == "M68 18 22"
 
 
 def _card(kind, origin, destination, left=None, extracting=False):
@@ -80,5 +88,8 @@ def test_the_nearest_mining_planet_of_a_chosen_resource_without_forage():
 
 def test_the_api_saves_and_refuses(client):
     assert client.get("/api/minings").json()["resources"] == {"fer": "Fer", "cristal": "Cristal", "ether": "Éther"}
+    assert client.get("/api/minings").json()["drills"] == {"foreuse": "Foreuse orbitale", "navette": "Navette de forage"}
+    saved = client.put("/api/minings", json={**SETTINGS, "drills": ["navette"]})
+    assert saved.status_code == 200 and saved.json()["settings"]["drills"] == ["navette"]
     assert client.put("/api/minings", json={**SETTINGS, "planets": []}).status_code == 422
     assert client.put("/api/minings", json=SETTINGS, headers={"Origin": "https://ailleurs.example"}).status_code == 403

@@ -452,13 +452,14 @@
 
     <section class="tabpanel card" id="panel-minings" role="tabpanel" aria-labelledby="tab-minings" hidden>
       <header class="panel-head">
-        <div><p class="eyebrow">Opérations</p><h2 id="mine-title">Forages <span data-help-text="Envoyer des forages vers les planètes minières de la ressource voulue.&#10;Le bot repère sur la carte les planètes minières de la ressource voulue, autour des planètes de départ, et envoie 1 Foreuse orbitale avec vos Mineurs vers la plus proche qui n&#x27;a pas déjà un forage. La flotte revient seule (soute pleine ou planète épuisée) ; la place est relancée au retour plus le délai choisi, sur la même planète minière si elle existe encore." data-help-wide></span></h2></div>
+        <div><p class="eyebrow">Opérations</p><h2 id="mine-title">Forages <span data-help-text="Envoyer des forages vers les planètes minières de la ressource voulue.&#10;Le bot repère sur la carte les planètes minières de la ressource voulue, autour des planètes de départ, et envoie un engin de forage vers la plus proche qui n&#x27;a pas déjà un forage : 1 Foreuse orbitale avec vos Mineurs, ou 1 Navette de forage (sans Mineur). Le jeu n&#x27;accepte qu&#x27;un engin par forage. Si les deux sont cochés, la Foreuse passe d&#x27;abord (elle extrait bien plus vite avec ses Mineurs) ; la Navette part quand la planète n&#x27;a plus de Foreuse. La flotte revient seule (soute pleine ou planète épuisée) ; la place est relancée au retour plus le délai choisi, sur la même planète minière si elle existe encore." data-help-wide></span></h2></div>
         <div class="fhead-slot" data-feature-head="minings"></div>
       </header>
       <fieldset class="row chip-set"><legend>Planètes de départ</legend><span id="mine-planets"></span></fieldset>
       <fieldset class="row chip-set"><legend>Ressources visées</legend><span id="mine-resources"></span></fieldset>
+      <fieldset class="row chip-set"><legend>Engins de forage <span data-help-text="Foreuse orbitale : fore avec vos Mineurs (nombre réglé ci-dessous).&#10;Navette de forage : fore seule, sans Mineur (36 000 équivalent Fer par heure, d&#x27;après le jeu).&#10;Les deux cochés : Foreuse d&#x27;abord, Navette si la planète de départ n&#x27;a plus de Foreuse."></span></legend><span id="mine-drills"></span></fieldset>
       <div class="row">
-        <label>Mineurs par forage <input id="mine-miners" type="number" min="1" max="200000" step="1" aria-label="Mineurs par forage"></label>
+        <label>Mineurs par forage (avec la Foreuse) <input id="mine-miners" type="number" min="1" max="200000" step="1" aria-label="Mineurs par forage"></label>
         <label>Places (forages en même temps) <input id="mine-slots" type="number" min="1" max="20" step="1" aria-label="Places de forage"></label>
       </div>
       <div class="row">
