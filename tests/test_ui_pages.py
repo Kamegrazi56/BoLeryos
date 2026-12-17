@@ -655,12 +655,12 @@ def test_slots_panel_saves_the_places_kept_free_and_the_priority(ui):
     assert errors == []
 
 
-def test_settings_page_has_twenty_three_tabs_and_only_one_panel_shows_at_a_time(ui):
+def test_settings_page_has_twenty_four_tabs_and_only_one_panel_shows_at_a_time(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages")
-    # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines, Fonderie), Missions (quêtes), Alliance
-    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "devices", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "combat", "ruins", "foundry", "quests", "alliance"]
-    assert page.locator("[role=tab]").count() == 23
+    # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines, Appel des profondeurs, Fonderie), Missions (quêtes), Alliance
+    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "devices", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "combat", "ruins", "digevent", "foundry", "quests", "alliance"]
+    assert page.locator("[role=tab]").count() == 24
     for tab in ids:
         page.click(f"#tab-{tab}")
         assert page.get_attribute(f"#tab-{tab}", "aria-selected") == "true"
@@ -728,6 +728,25 @@ def test_each_feature_page_has_its_switch_and_the_menu_shows_its_state(ui):
     assert errors == []
 
 
+def test_excavation_event_tab_shows_the_event_name_and_a_single_switch(ui):
+    """GRAZI-289 (demande du 17/12) : onglet de l'évènement dans le groupe « Événement », nom de l'évènement, une seule case."""
+    page, errors, app = ui
+    page.goto(page.base + "/reglages#digevent")
+    page.reload()
+    page.click("#tab-digevent")
+    page.wait_for_selector("#dig-enabled", state="visible")
+    assert page.is_checked("#dig-enabled") and "Appel des profondeurs" in page.text_content("#dig-title")
+    assert page.locator("#panel-digevent input").count() == 1  # une seule case
+    page.uncheck("#dig-enabled")
+    page.wait_for_function("document.getElementById('dig-msg').textContent === 'Enregistré.'")
+    assert app.state.bot.excavations.get()["event_auto"] is False
+    app.state.bot.excavations.set_event({"id": "ev2", "title": "Échos abyssaux", "starts_at": time.time() + 3600, "ends_at": time.time() + 86400,
+                                         "fetched_at": None, "goals": []})
+    page.wait_for_function("document.getElementById('tab-digevent').textContent === 'Échos abyssaux'", timeout=8000)
+    assert not page.is_checked("#dig-enabled") and page.locator("#panel-excavations #exc-event-auto").count() == 0
+    assert errors == []
+
+
 def test_excavation_panel_sets_departure_planets_and_the_duration_and_team_of_each_excavation(ui):
     page, errors, app = ui
     egide, concorde = "6-79-Egide", "8-50-Concorde"
@@ -789,22 +808,6 @@ def test_excavation_panel_sets_departure_planets_and_the_duration_and_team_of_ea
     page.reload()
     page.click("#tab-excavations")
     page.wait_for_function("document.getElementById('exc-mira-cut').textContent.includes('3 %')")
-    # Évènement de Fouilles (GRAZI-289) : choix de la durée coché par défaut, enregistré ; objectifs lus affichés
-    assert s["event_auto"] is True and page.is_checked("#exc-event-auto")
-    assert "Aucun évènement de Fouilles en cours" in page.text_content("#exc-event")
-    page.uncheck("#exc-event-auto")
-    page.click("#exc-save")
-    page.wait_for_function("document.getElementById('exc-msg').textContent === 'Enregistré.'")
-    assert app.state.bot.excavations.get()["event_auto"] is False
-    page.check("#exc-event-auto")
-    page.click("#exc-save")
-    page.wait_for_function("document.getElementById('exc-msg').textContent === 'Enregistré.'")
-    app.state.bot.excavations.set_event({"id": "ev1", "title": "Appel des profondeurs", "ends_at": time.time() + 86400, "fetched_at": time.time(),
-                                         "goals": [{"family": "duration_3h", "progress": 4, "goal": 40, "left": 36}]})
-    page.reload()
-    page.click("#tab-excavations")
-    page.wait_for_function("document.getElementById('exc-event').textContent.includes('3 h : 4/40')")
-    assert "Appel des profondeurs en cours" in page.text_content("#exc-event")
     # vérification de secours : 30 min par défaut, délai modifiable, case décochée = désactivée, délai gardé en recochant
     assert s["recheck_min"] == 30 and page.is_checked("#exc-recheck-on") and page.input_value("#exc-recheck-min") == "30"
     page.fill("#exc-recheck-min", "90")

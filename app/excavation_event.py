@@ -18,6 +18,10 @@ Règles de choix (fonctions pures, sans accès au jeu) :
   - la nuit (dernière Fouille avant la pause du planning) : la durée qui finit le plus près du réveil, parmi celles qui ne
     laissent pas la place vide trop longtemps ; un objectif court attend le jour ;
   - tous les objectifs faits : la plus longue durée qui finit avant la fin de l'évènement (le plus d'heures, le moins de relances).
+
+Avant l'ouverture (demande du joueur, 17/12/2026) : une Fouille qui se termine après l'ouverture compte pour l'évènement. Dans
+les 24 h qui précèdent l'ouverture, les Fouilles partent donc en 24 h (elles finissent après l'ouverture et comptent dès le
+début) ; la Fouille avec Mira prend la plus courte durée qui finit après l'ouverture (elle est libre plus tôt pour la suivante).
 """
 
 from __future__ import annotations
@@ -31,6 +35,9 @@ MIRA_HERO_ID = "mira_venn"
 DURATIONS = (3, 6, 12, 24)  # heures, comme excavations.DURATIONS
 END_MARGIN_SECONDS = 60 * 60  # une Fouille peut être retardée (« Retard ») : elle doit finir 1 h avant la fin de l'évènement
 NIGHT_IDLE_SECONDS = 2 * 3600  # la nuit, une place peut rester vide au plus 2 h avant le réveil
+PRE_WINDOW_SECONDS = 24 * 3600  # avant l'ouverture : une Fouille de 24 h lancée dans ce délai finit après l'ouverture
+PRE_MARGIN_SECONDS = 15 * 60  # elle doit finir au moins 15 min après l'ouverture
+DEFAULT_MIRA_CUT = 0.1  # réduction de Mira supposée (par prudence) tant que le bot ne l'a pas mesurée
 STALE_SECONDS = 20 * 60  # au-delà, la progression lue est trop ancienne : le bot ouvre la page Missions pour la rafraîchir
 EMPTY_RECHECK_SECONDS = 6 * 3600  # sans évènement en mémoire, la page Missions est ouverte au plus toutes les 6 h
 
@@ -144,6 +151,34 @@ def active_event(cache: dict, now: float) -> dict | None:
     return None
 
 
+def upcoming_event(cache: dict, now: float) -> dict | None:
+    """L'évènement de Fouilles annoncé qui n'a pas encore commencé (le plus proche). None : aucun."""
+    if not isinstance(cache, dict):
+        return None
+    found = []
+    for entry in cache.get("entries") or []:
+        if not isinstance(entry, dict) or entry.get("archetype") != ARCHETYPE:
+            continue
+        starts, ends = epoch_seconds(entry.get("starts_at")), epoch_seconds(entry.get("ends_at"))
+        if starts is not None and starts > now and (ends is None or ends > starts):
+            found.append({"id": entry.get("id"), "title": entry.get("title") or "", "starts_at": starts, "ends_at": ends})
+    return min(found, key=lambda e: e["starts_at"]) if found else None
+
+
+def pre_event_duration(mira: bool, now: float, starts_at: float, cut: float | None) -> tuple[int, str] | None:
+    """Avant l'ouverture : (durée, raison) d'une Fouille qui finit après l'ouverture et compte donc pour l'évènement.
+    None : l'ouverture est trop loin (même 24 h finirait avant), la Fouille part comme réglée."""
+    if not now < starts_at <= now + PRE_WINDOW_SECONDS:
+        return None
+    share = 1 - ((cut if cut is not None else DEFAULT_MIRA_CUT) if mira else 0.0)  # Mira raccourcit la Fouille
+    late = [d for d in DURATIONS if now + d * 3600 * share >= starts_at + PRE_MARGIN_SECONDS]
+    if not late:
+        return None
+    if mira:
+        return late[0], "avant l'ouverture, Mira finit juste après"
+    return late[-1], "avant l'ouverture, compte dès le début"
+
+
 def refresh_due(cache: dict, event: dict | None, now: float, last_visit: float) -> bool:
     """Faut-il ouvrir la page Missions pour que le jeu relise ses évènements ? Oui si la progression de l'évènement en cours a
     plus de 20 min, ou, sans évènement en mémoire, si elle est vide ou ancienne et que la dernière visite date de plus de 6 h."""
@@ -203,4 +238,11 @@ def summary(event: dict, left: dict[str, int]) -> dict:
         row = event["families"].get(family)
         if row:
             rows.append({"family": family, "progress": int(row["progress"]), "goal": int(row["goal"]), "left": left.get(family, 0)})
-    return {"id": event["id"], "title": event["title"], "ends_at": event["ends_at"], "fetched_at": event["fetched_at"], "goals": rows}
+    return {"id": event["id"], "title": event["title"], "starts_at": event.get("starts_at"), "ends_at": event["ends_at"],
+            "fetched_at": event["fetched_at"], "goals": rows}
+
+
+def pre_summary(event: dict) -> dict:
+    """Ce que le bot retient d'un évènement annoncé, pas encore ouvert (pas encore d'objectifs suivis)."""
+    return {"id": event["id"], "title": event["title"], "starts_at": event["starts_at"], "ends_at": event["ends_at"],
+            "fetched_at": None, "goals": []}

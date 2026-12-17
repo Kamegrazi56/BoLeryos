@@ -63,6 +63,7 @@ MAX_PLANETS = 50
 MAX_DELAY_MINUTES = 24 * 60
 DEFAULT_RECHECK_MINUTES = 30  # vérification de secours : délai maximal entre deux passages (0 = désactivée)
 MAX_RT = 1_000_000_000  # plafond de coût en RT par Fouille accepté dans les réglages
+PRE_EVENT_SECONDS = 24 * 3600  # comme excavation_event.PRE_WINDOW_SECONDS
 SITES_KEPT = 10  # sites libres les plus proches gardés par planète au relevé du jour
 DEFAULT_SETTINGS: dict = {
     "duration": DURATIONS[0], "units": {},  # envoi commun
@@ -307,7 +308,7 @@ class ExcavationStore:
         if isinstance(cut, (int, float)) and not isinstance(cut, bool) and 0 <= cut <= 0.6:
             self._mira_cut = float(cut)
         event = saved.get("event")
-        if isinstance(event, dict) and isinstance(event.get("ends_at"), (int, float)):
+        if isinstance(event, dict) and isinstance(event.get("starts_at") or event.get("ends_at"), (int, float)):
             self._event = event
 
     @property
@@ -367,9 +368,21 @@ class ExcavationStore:
         return copy.deepcopy(self._event)
 
     def event_running(self, now: float | None = None) -> bool:
-        """Un évènement de Fouilles lu par le bot est en cours et le choix automatique de durée est coché."""
+        """Le bot gère un évènement de Fouilles (case cochée) : en cours, ou ouverture dans moins de 24 h (Fouilles qui finissent
+        après l'ouverture). Pendant ce temps, chaque Fouille repart seule (durées différentes)."""
         now = time.time() if now is None else now
-        return bool(self._event and self._settings.get("event_auto", True) and self._event["ends_at"] > now)
+        ev = self._event
+        if not ev or not self._settings.get("event_auto", True):
+            return False
+        starts, ends = ev.get("starts_at"), ev.get("ends_at")
+        opened = starts is None or now >= starts - PRE_EVENT_SECONDS
+        return opened and (ends is None or ends > now)
+
+    def set_event_auto(self, enabled: bool) -> dict:
+        """Case de l'onglet de l'évènement : le bot le prend en compte ou non (le reste des réglages est inchangé)."""
+        self._settings = {**self._settings, "event_auto": bool(enabled)}
+        self._save()
+        return self.get()
 
     def set_event(self, event: dict | None) -> None:
         if event != self._event:

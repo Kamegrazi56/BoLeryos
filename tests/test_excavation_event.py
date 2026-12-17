@@ -4,8 +4,8 @@ import time
 
 import pytest
 
-from app.excavation_event import (END_MARGIN_SECONDS, active_event, choose_duration, family_of, refresh_due, remaining,
-                                  summary)
+from app.excavation_event import (END_MARGIN_SECONDS, active_event, choose_duration, family_of, pre_event_duration, refresh_due,
+                                  remaining, summary, upcoming_event)
 
 from .test_excavator import EGIDE, _bot, _launched, _run, _scan, _set
 
@@ -117,6 +117,25 @@ def test_far_from_the_pause_the_day_rule_applies():
     assert choose_duration(True, LEFT, NOW, NOW + 5 * DAY, sleep, 0) == (3, "objectif Mira")
 
 
+# ------------------------------------------------------------------------------------------ avant l'ouverture (17/12)
+def test_an_announced_event_is_found_with_its_opening_time():
+    cache = _cache([], availability="upcoming")
+    cache["entries"][0]["starts_at"] = (NOW + 3600) * 1000
+    assert upcoming_event(cache, NOW)["starts_at"] == NOW + 3600
+    assert active_event(cache, NOW) is None
+    assert upcoming_event(_cache([]), NOW) is None  # déjà ouvert
+
+
+def test_before_the_opening_excavations_end_just_after_it():
+    opening = NOW + 20 * 3600
+    assert pre_event_duration(False, NOW, opening, None) == (24, "avant l'ouverture, compte dès le début")
+    assert pre_event_duration(True, NOW, opening, 0.03) == (24, "avant l'ouverture, Mira finit juste après")
+    assert pre_event_duration(True, NOW, NOW + 2 * 3600, 0.03)[0] == 3  # Mira : la plus courte qui finit après l'ouverture
+    assert pre_event_duration(True, NOW, NOW + 2.8 * 3600, None)[0] == 6  # 3 h − 10 % (prudence) finirait avant l'ouverture
+    assert pre_event_duration(False, NOW, NOW + 25 * 3600, None) is None  # trop tôt : réglages habituels
+    assert pre_event_duration(False, NOW, NOW - 60, None) is None  # déjà ouvert
+
+
 # ------------------------------------------------------------------------------------------ passage complet (faux jeu)
 def _runtime_entry(missions: list[dict]) -> dict:
     now_ms = time.time() * 1000
@@ -146,3 +165,27 @@ def test_with_the_option_off_the_settings_apply(game_client, game):
     _run(game_client)
     assert [a["hours"] for a in _launched(game)] == [6]
     assert _bot(game_client).excavations.event() is None
+
+
+def test_the_day_before_the_opening_the_bot_launches_24_hour_excavations(game_client, game):
+    _scan(game_client)
+    entry = _runtime_entry([])
+    now_ms = time.time() * 1000
+    entry["event"].update({"starts_at": now_ms + 10 * 3600_000, "ends_at": now_ms + 6 * DAY * 1000})
+    entry["availability"] = "upcoming"
+    game.set_runtime_events([entry])
+    _set(game_client, planets=[{"name": EGIDE, "copies": 2}])
+    summary_text = _run(game_client)
+    assert [(a["hours"], a["mira"]) for a in _launched(game)] == [(12, True), (24, False)], summary_text  # Mira : 12 h > 10 h
+    store = _bot(game_client).excavations
+    assert store.event()["title"] == "Appel des profondeurs" and store.event_running()
+    assert all(t["event"] == "ev1" for t in store.tracked())
+
+
+def test_the_event_tab_has_a_single_switch_that_the_excavations_tab_keeps(game_client):
+    r = game_client.put("/api/excavations/event", json={"enabled": False})
+    assert r.status_code == 200 and r.json()["enabled"] is False
+    _set(game_client)  # enregistrer l'onglet Fouilles ne recoche pas la case
+    assert game_client.get("/api/excavations/event").json()["enabled"] is False
+    game_client.put("/api/excavations/event", json={"enabled": True})
+    assert _bot(game_client).excavations.get()["event_auto"] is True

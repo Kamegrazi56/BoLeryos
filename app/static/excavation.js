@@ -43,7 +43,7 @@
     planets.forEach((p) => { memory[p.name] = clone(p); });
     noneChecked = false;
     return { send: pick(s), copies: s.copies, fouilles: s.fouilles.map(pick), planets, per_slot: s.per_slot, mira: s.mira,
-             delay_min: s.delay_min, delay_max: s.delay_max, max_rt: s.max_rt ?? null, long_sleep: !!s.long_sleep, sync: s.sync !== false, event_auto: s.event_auto !== false, recheck_min: s.recheck_min ?? 30,
+             delay_min: s.delay_min, delay_max: s.delay_max, max_rt: s.max_rt ?? null, long_sleep: !!s.long_sleep, sync: s.sync !== false, recheck_min: s.recheck_min ?? 30,
              recheck_kept: s.recheck_kept_min ?? (s.recheck_min > 0 ? s.recheck_min : 30) };
   }
 
@@ -155,7 +155,6 @@
     $("exc-max-rt").value = form.max_rt ?? "";
     $("exc-long-sleep").checked = form.long_sleep;
     $("exc-sync").checked = form.sync;
-    $("exc-event-auto").checked = form.event_auto;
     renderRecheck();
   }
   // Vérification de secours : case décochée = 0 (désactivée) ; le dernier délai choisi (form.recheck_kept) est enregistré
@@ -191,7 +190,6 @@
 
   $("exc-long-sleep").addEventListener("change", () => { form.long_sleep = $("exc-long-sleep").checked; changed(); });
   $("exc-sync").addEventListener("change", () => { form.sync = $("exc-sync").checked; changed(); });
-  $("exc-event-auto").addEventListener("change", () => { form.event_auto = $("exc-event-auto").checked; changed(); });
   $("exc-max-rt").addEventListener("input", () => { form.max_rt = $("exc-max-rt").value === "" ? null : Number($("exc-max-rt").value); changed(); });
 
   // ------------------------------------------------------------------------------ résumé
@@ -235,23 +233,9 @@
     $("exc-mira-cut").textContent = typeof cut === "number"
       ? `Réduction de durée de Mira Venn mesurée par le bot : ${(cut * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %.`
       : "Réduction de durée de Mira Venn : pas encore mesurée (le bot la mesure sur sa première Fouille avec Mira ; en attendant, Mira part avec les autres).";
-    renderEvent();
     $("exc-scan").disabled = !!data.scanning;
     $("exc-scan").textContent = data.scanning ? "Relevé en cours…" : "Refaire le relevé du jour";
     if (form) renderLimit(); // le maximum du jeu vient du relevé du jour
-  }
-
-  // Évènement de Fouilles lu par le bot : objectifs Solo suivis (fait / objectif) et fin de l'évènement.
-  const GOAL_NAMES = { duration_3h: "3 h", duration_6h: "6 h", duration_12h: "12 h", duration_24h: "24 h", mira: "avec Mira" };
-  function renderEvent() {
-    const ev = data.event;
-    if (!ev || ev.ends_at * 1000 <= Date.now()) {
-      $("exc-event").textContent = "Aucun évènement de Fouilles en cours (lu par le bot dans le jeu).";
-      return;
-    }
-    const goals = ev.goals.map((g) => `${GOAL_NAMES[g.family] || g.family} : ${g.progress}/${g.goal}`).join(" · ") || "objectifs non lus";
-    const end = new Date(ev.ends_at * 1000).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
-    $("exc-event").textContent = `${ev.title || "Évènement de Fouilles"} en cours jusqu'au ${end}. Fouilles réussies — ${goals}.`;
   }
 
   function renderAll() {
@@ -265,7 +249,7 @@
   // ------------------------------------------------------------------------------ enregistrement et relecture
   function formValue() {
     return { ...form.send, copies: form.copies, fouilles: form.fouilles, planets: form.planets, per_slot: form.per_slot, mira: form.mira,
-             delay_min: form.delay_min, delay_max: form.delay_max, max_rt: form.max_rt, long_sleep: form.long_sleep, sync: form.sync, event_auto: form.event_auto, recheck_min: form.recheck_min, recheck_kept_min: form.recheck_kept };
+             delay_min: form.delay_min, delay_max: form.delay_max, max_rt: form.max_rt, long_sleep: form.long_sleep, sync: form.sync, recheck_min: form.recheck_min, recheck_kept_min: form.recheck_kept };
   }
 
   $("exc-save").addEventListener("click", async () => {

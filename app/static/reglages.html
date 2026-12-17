@@ -53,6 +53,7 @@
         <button role="tab" id="tab-combat" data-tab="combat" aria-controls="panel-combat">Recyclage de combat<span class="dot" data-dot="combat_recycle" aria-hidden="true"></span></button>
         <p class="side-group" aria-hidden="true">Événement</p>
         <button role="tab" id="tab-ruins" data-tab="ruins" aria-controls="panel-ruins">Ruines<span class="dot" data-dot="ruins" aria-hidden="true"></span></button>
+        <button role="tab" id="tab-digevent" data-tab="digevent" aria-controls="panel-digevent">Appel des profondeurs</button>
         <button role="tab" id="tab-foundry" data-tab="foundry" aria-controls="panel-foundry">Fonderie<span class="dot" data-dot="foundry" aria-hidden="true"></span></button>
         <p class="side-group" aria-hidden="true">Missions</p>
         <button role="tab" id="tab-quests" data-tab="quests" aria-controls="panel-quests">Quêtes<span class="dot" data-dot="quests" aria-hidden="true"></span></button>
@@ -306,12 +307,6 @@
         <span data-help-text="Les Fouilles de même durée repartent d&#x27;un seul passage, quand la dernière du groupe est relançable : elles arrivent et repartent ensemble. Une Fouille qui finit plus tôt attend les autres. La Fouille avec Mira Venn (qui raccourcit la durée) part un peu plus tard pour arriver en même temps. Des durées différentes forment des groupes séparés, chacun sur son propre horaire. Décochée : chaque Fouille repart seule à sa fin + son délai." data-help-wide></span>
         <span id="exc-mira-cut" class="hint"></span>
       </div>
-      <h3>Évènement Fouilles</h3>
-      <div class="row">
-        <label><input id="exc-event-auto" type="checkbox" aria-label="Évènement Fouilles : durée choisie par le bot"> Pendant un évènement de Fouilles, le bot choisit la durée</label>
-        <span data-help-text="Pendant un évènement de Fouilles (ex. « Appel des profondeurs »), le bot lit les objectifs Solo dans le jeu. Il choisit la durée de chaque Fouille pour finir d&#x27;abord les objectifs de nombre de Fouilles en 3, 6, 12 et 24 h, et ceux avec Mira Venn (la Fouille avec Mira prend la durée la plus courte). Une fois ces objectifs faits, il prend la durée la plus longue qui finit avant la fin de l&#x27;évènement, pour faire le plus d&#x27;heures. Pendant l&#x27;évènement, « Relancer ensemble » et « Longue fouille pendant sommeil » sont suspendues." data-help-wide></span>
-      </div>
-      <p id="exc-event" class="hint" role="status" aria-live="polite"></p>
       <h3>Sommeil du bot</h3>
       <div class="row">
         <label><input id="exc-long-sleep" type="checkbox" aria-label="Longue fouille pendant sommeil"> Longue fouille pendant sommeil</label>
@@ -358,6 +353,15 @@
       <div class="feature-hours" data-feature-hours="hackings"></div>
     </section>
 
+    <section class="tabpanel card" id="panel-digevent" role="tabpanel" aria-labelledby="tab-digevent" hidden>
+      <header class="panel-head">
+        <div><p class="eyebrow">Événement · Fouilles</p><h2 id="dig-title">Appel des profondeurs <span data-help-text="Évènement de Fouilles : des missions récompensent les Fouilles réussies en 3, 6, 12 et 24 h et celles avec Mira Venn ; le classement compte les heures de Fouilles réussies.&#10;Case cochée, le bot lit les objectifs Solo dans le jeu et choisit seul la durée de chaque Fouille (réglages de l&#x27;onglet Fouilles pour le reste : planètes, équipes, Mira) : d&#x27;abord les objectifs de durée et ceux avec Mira (Mira part au plus court), puis le plus d&#x27;heures possible. Dans les 24 h avant l&#x27;ouverture, les Fouilles partent en 24 h pour finir juste après l&#x27;ouverture et compter dès le début (Mira : la plus courte qui finit après l&#x27;ouverture). Pendant ce temps, « Relancer ensemble » et « Longue fouille pendant sommeil » sont suspendues.&#10;Décochée : les Fouilles partent comme réglées dans l&#x27;onglet Fouilles." data-help-wide></span></h2></div>
+      </header>
+      <div class="row">
+        <label><input id="dig-enabled" type="checkbox" aria-label="Prendre en compte l'évènement"> Prendre en compte l'évènement</label>
+        <span id="dig-msg" class="msg" role="status" aria-live="polite"></span>
+      </div>
+    </section>
     <section class="tabpanel card" id="panel-ruins" role="tabpanel" aria-labelledby="tab-ruins" hidden>
       <header class="panel-head">
         <div><p class="eyebrow">Événement</p><h2 id="ruin-title">Recyclage des ruines <span data-help-text="Envoie des recycleurs sur les champs de ruines de l&#x27;événement « Ruée de Ruines ».&#10;Les ruines n&#x27;apparaissent que par vagues, à intervalle variable, et ne durent que 30 à 60 minutes. Quand le jeu affiche le pop-up « Nouvelle vague détectée », le bot le lit avant de le fermer (seulement si cette fonctionnalité est activée), passe devant les autres fonctionnalités, cherche toutes les ruines sur la carte, puis envoie des recycleurs depuis la planète la plus proche de chaque ruine, si la flotte arrive avant l&#x27;expiration. Le nombre est limité par le maximum de la ruine et le plafond de l&#x27;événement. Le bot cherche aussi les ruines tout seul, toutes les N minutes, dans la fenêtre où la prochaine vague est attendue (dernière vague + intervalle) : il n&#x27;est donc pas gêné par un pop-up manqué. Sinon, le bouton « La vague est apparue » (ou la commande Discord /vague) fait la même chose." data-help-wide></span></h2></div>
@@ -690,6 +694,7 @@
   <script src="/static/chantier.js"></script>
   <script src="/static/exploration.js"></script>
   <script src="/static/excavation.js"></script>
+  <script src="/static/excavation-event.js"></script>
   <script src="/static/hacking.js"></script>
   <script src="/static/ruins.js"></script>
   <script src="/static/foundry.js"></script>

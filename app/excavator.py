@@ -23,7 +23,8 @@ from playwright.async_api import Error as PlaywrightError
 
 from . import builder, human, planning
 from .builder import UNCONFIRMED_LIMIT
-from .excavation_event import CACHE_KEY, READ_JS, active_event, choose_duration, refresh_due, remaining, summary
+from .excavation_event import (CACHE_KEY, READ_JS, active_event, choose_duration, pre_event_duration, pre_summary, refresh_due,
+                               remaining, summary, upcoming_event)
 from .excavation_sync import DEFER, GO, decide, late_mira, measure_cut, new_cycle, next_wake, serving_order, site_reserve
 from .excavations import DURATIONS, SITES_KEPT, describe, slots
 from .explorer import CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass, describe_view, formula_distance
@@ -317,6 +318,8 @@ class ExcavationPass(ExplorationPass):
     feature_id = "excavations"
     _over_budget = False  # le dernier lancement a été refusé pour son coût en RT (plafond réglé)
     _event: dict | None = None  # évènement de Fouilles en cours pendant ce passage (GRAZI-289)
+    _pre: dict | None = None  # évènement de Fouilles annoncé, ouverture dans moins de 24 h (Fouilles qui finissent après)
+    seen: list[dict] = []  # évènements lus dans la mémoire du jeu au dernier passage (nom, type, état, début, fin), pour l'interface
     _missions_visit = 0.0  # dernière ouverture de la page Missions pour rafraîchir les évènements
 
     # ------------------------------------------------------------------ relevé du jour
@@ -460,7 +463,7 @@ class ExcavationPass(ExplorationPass):
         """Parcourt les Fouilles réglées : lance les libres, laisse attendre celles d'un groupe pas encore relançable."""
         stuck: set[str] = set()  # planètes sans site libre ou dont un lancement a échoué : leurs autres Fouilles attendent
         cut = self.store.mira_cut()
-        sync = s["sync"] and self._event is None  # pendant l'évènement, les durées diffèrent : chaque Fouille repart seule
+        sync = s["sync"] and self._event is None and self._pre is None  # durées différentes : chaque Fouille repart seule
         reserve = site_reserve(wanted, tracked, cut, sync)  # emplacements gardés pour Mira, qui part après les autres
         late = {(w["planet"], w["index"]) for w in late_mira(wanted, cut, sync)}
         for slot in serving_order(wanted, cut, sync):
@@ -516,7 +519,7 @@ class ExcavationPass(ExplorationPass):
         # `cycle` : début du départ groupé ; `hero` + `launched_at` : de quoi mesurer la réduction de Mira à la lecture suivante.
         tracked.append({"planet": planet, "slot": slot["index"], "duration": slot["duration"], "site": site, "end": end, "ready": end + draw_delay(s),
                         "launched_at": now, "cycle": new_cycle(slot, wanted, tracked, now), "hero": ", avec Mira Venn" in sentence,
-                        "event": self._event["id"] if self._event else None})
+                        "event": (self._event or self._pre or {}).get("id")})
         self.store.set_tracked(tracked)
         busy.add(site)
         return "", sentence
@@ -537,6 +540,8 @@ class ExcavationPass(ExplorationPass):
     def _event_slot(self, slot: dict, s: dict, tracked: list[dict]) -> dict | None:
         """Pendant un évènement de Fouilles : la Fouille avec la durée qui fait avancer les objectifs (voir excavation_event).
         None : pas d'évènement, ou aucune durée ne finit avant sa fin (la Fouille part comme réglée)."""
+        if self._pre is not None:
+            return self._pre_slot(slot)
         if self._event is None:
             return None
         now = time.time()
@@ -549,6 +554,16 @@ class ExcavationPass(ExplorationPass):
         self.bot.log(f"Fouilles : évènement — {slot['planet']}, Fouille {slot['index'] + 1} : {hours} h ({why} ; reste à faire : {rest}).", event=True)
         return {**slot, "duration": hours}
 
+    def _pre_slot(self, slot: dict) -> dict | None:
+        """Avant l'ouverture : la Fouille finit juste après l'ouverture pour compter dès le début (24 h, Mira au plus court)."""
+        choice = pre_event_duration(slot["mira"], time.time(), self._pre["starts_at"], self.store.mira_cut())
+        if choice is None:
+            return None
+        hours, why = choice
+        opens = datetime.fromtimestamp(self._pre["starts_at"], planning.TIMEZONE).strftime("%d/%m à %H:%M")
+        self.bot.log(f"Fouilles : évènement — {slot['planet']}, Fouille {slot['index'] + 1} : {hours} h ({why} ; ouverture le {opens}).", event=True)
+        return {**slot, "duration": hours}
+
     def _sleep(self, now: float) -> tuple[float, float] | None:
         """(début de la pause, réveil) du planning en secondes, None : pas de pause à venir ou Fouilles hors planning."""
         if self.bot.scheduler.store.ignores_planning(self.feature_id):
@@ -559,6 +574,7 @@ class ExcavationPass(ExplorationPass):
     async def _read_event(self, s: dict) -> dict | None:
         """Évènement de Fouilles en cours, lu dans la mémoire du jeu, rafraîchi par la page Missions quand il est trop ancien.
         None : case décochée, aucun évènement ou mémoire illisible (les Fouilles partent alors comme réglées)."""
+        self._pre = None
         if not s.get("event_auto", True):
             return None
         now = time.time()
@@ -576,7 +592,14 @@ class ExcavationPass(ExplorationPass):
         if cache.get("error"):
             self.bot.log("Fouilles : mémoire des évènements du jeu illisible, les Fouilles partent comme réglées.", "warn", event=True)
             return None
-        self.store.set_event(summary(event, remaining(event, self.store.tracked())) if event else None)
+        self.seen = [{k: e.get(k) for k in ("title", "archetype", "availability", "starts_at", "ends_at")} for e in cache.get("entries") or []]
+        coming = None if event else upcoming_event(cache, time.time())
+        if coming is not None and pre_event_duration(False, time.time(), coming["starts_at"], None) is not None:
+            self._pre = coming  # ouverture dans moins de 24 h
+        if event:
+            self.store.set_event(summary(event, remaining(event, self.store.tracked())))
+        else:
+            self.store.set_event(pre_summary(coming) if coming else None)
         return event
 
     async def _newer_cache(self, old: dict) -> dict:
