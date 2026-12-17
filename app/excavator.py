@@ -19,17 +19,13 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from playwright.async_api import Error as PlaywrightError
-
 from . import builder, human, planning
 from .builder import UNCONFIRMED_LIMIT
-from .excavation_event import (CACHE_KEY, READ_JS, active_event, choose_duration, pre_event_duration, pre_summary, refresh_due,
-                               remaining, summary, upcoming_event)
+from .excavation_event_pass import ExcavationEventMixin
 from .excavation_sync import DEFER, GO, decide, late_mira, measure_cut, new_cycle, next_wake, serving_order, site_reserve
 from .excavations import DURATIONS, SITES_KEPT, describe, slots
 from .explorer import CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass, describe_view, formula_distance
-from .long_excavation import longer_duration, sleep_after
-from .missions import MISSIONS_PATH
+from .long_excavation import longer_duration
 from .planets import GameUiError, Interrupted
 
 EXCAVATION_PATH = "operations?method=PILLARS&mission=EXCAVATION"
@@ -106,7 +102,6 @@ MISSIONS_READY_JS = (
 }"""
 )
 
-EVENT_REFRESH_SECONDS = 15.0  # attente de la relecture des évènements par le jeu, après ouverture de la page Missions
 READY_SECONDS = 4.0  # attente d'un bouton ou d'un état qui se met à jour après le chargement des données
 STABLE_SECONDS = 6.0  # attente de deux lectures identiques et cohérentes de « Missions en cours »
 STABLE_POLL_SECONDS = 0.75
@@ -312,15 +307,11 @@ class PassState:
     stop: str = ""
 
 
-class ExcavationPass(ExplorationPass):
+class ExcavationPass(ExcavationEventMixin, ExplorationPass):
     """Relevé du jour puis lancement des Fouilles des lignes réglées, dans la limite des places de chaque ligne et du jeu."""
 
     feature_id = "excavations"
     _over_budget = False  # le dernier lancement a été refusé pour son coût en RT (plafond réglé)
-    _event: dict | None = None  # évènement de Fouilles en cours pendant ce passage (GRAZI-289)
-    _pre: dict | None = None  # évènement de Fouilles annoncé, ouverture dans moins de 24 h (Fouilles qui finissent après)
-    seen: list[dict] = []  # évènements lus dans la mémoire du jeu au dernier passage (nom, type, état, début, fin), pour l'interface
-    _missions_visit = 0.0  # dernière ouverture de la page Missions pour rafraîchir les évènements
 
     # ------------------------------------------------------------------ relevé du jour
     def _planets_of(self, settings: dict) -> list[str]:
@@ -536,82 +527,6 @@ class ExcavationPass(ExplorationPass):
             self.bot.log(f"Fouilles : {slot['planet']}, la Fouille de {long['duration']} h dépasse le plafond de RT, retour à {slot['duration']} h.", event=True)
             return await self._launch(slot, site), slot
         return sentence, long
-
-    def _event_slot(self, slot: dict, s: dict, tracked: list[dict]) -> dict | None:
-        """Pendant un évènement de Fouilles : la Fouille avec la durée qui fait avancer les objectifs (voir excavation_event).
-        None : pas d'évènement, ou aucune durée ne finit avant sa fin (la Fouille part comme réglée)."""
-        if self._pre is not None:
-            return self._pre_slot(slot)
-        if self._event is None:
-            return None
-        now = time.time()
-        left = remaining(self._event, tracked)
-        choice = choose_duration(slot["mira"], left, now, self._event["ends_at"], self._sleep(now), s["delay_min"] * 60)
-        if choice is None:
-            return None
-        hours, why = choice
-        rest = ", ".join(f"{k.removeprefix('duration_').replace('mira', 'Mira')} : {v}" for k, v in left.items() if v) or "aucun"
-        self.bot.log(f"Fouilles : évènement — {slot['planet']}, Fouille {slot['index'] + 1} : {hours} h ({why} ; reste à faire : {rest}).", event=True)
-        return {**slot, "duration": hours}
-
-    def _pre_slot(self, slot: dict) -> dict | None:
-        """Avant l'ouverture : la Fouille finit juste après l'ouverture pour compter dès le début (24 h, Mira au plus court)."""
-        choice = pre_event_duration(slot["mira"], time.time(), self._pre["starts_at"], self.store.mira_cut())
-        if choice is None:
-            return None
-        hours, why = choice
-        opens = datetime.fromtimestamp(self._pre["starts_at"], planning.TIMEZONE).strftime("%d/%m à %H:%M")
-        self.bot.log(f"Fouilles : évènement — {slot['planet']}, Fouille {slot['index'] + 1} : {hours} h ({why} ; ouverture le {opens}).", event=True)
-        return {**slot, "duration": hours}
-
-    def _sleep(self, now: float) -> tuple[float, float] | None:
-        """(début de la pause, réveil) du planning en secondes, None : pas de pause à venir ou Fouilles hors planning."""
-        if self.bot.scheduler.store.ignores_planning(self.feature_id):
-            return None
-        pause = sleep_after(self.bot.planning.get(), datetime.fromtimestamp(now, planning.TIMEZONE))
-        return (pause[0].timestamp(), pause[1].timestamp()) if pause else None
-
-    async def _read_event(self, s: dict) -> dict | None:
-        """Évènement de Fouilles en cours, lu dans la mémoire du jeu, rafraîchi par la page Missions quand il est trop ancien.
-        None : case décochée, aucun évènement ou mémoire illisible (les Fouilles partent alors comme réglées)."""
-        self._pre = None
-        if not s.get("event_auto", True):
-            return None
-        now = time.time()
-        try:
-            cache = await self.page.evaluate(READ_JS, CACHE_KEY)
-            event = active_event(cache, now)
-            if refresh_due(cache, event, now, self._missions_visit):
-                self._missions_visit = now
-                await self._goto(MISSIONS_PATH)
-                cache = await self._newer_cache(cache)
-                event = active_event(cache, time.time())
-        except PlaywrightError as exc:  # page rechargée pendant la lecture : ce passage se fait sans l'évènement
-            self.bot.log(f"Fouilles : évènements du jeu non lus ({str(exc).splitlines()[0][:120]}).", "warn", event=True)
-            return None
-        if cache.get("error"):
-            self.bot.log("Fouilles : mémoire des évènements du jeu illisible, les Fouilles partent comme réglées.", "warn", event=True)
-            return None
-        self.seen = [{k: e.get(k) for k in ("title", "archetype", "availability", "starts_at", "ends_at")} for e in cache.get("entries") or []]
-        coming = None if event else upcoming_event(cache, time.time())
-        if coming is not None and pre_event_duration(False, time.time(), coming["starts_at"], None) is not None:
-            self._pre = coming  # ouverture dans moins de 24 h
-        if event:
-            self.store.set_event(summary(event, remaining(event, self.store.tracked())))
-        else:
-            self.store.set_event(pre_summary(coming) if coming else None)
-        return event
-
-    async def _newer_cache(self, old: dict) -> dict:
-        """Attend que le jeu ait relu ses évènements (date de lecture plus récente) ; au-delà de 15 s, garde la dernière lecture."""
-        end = time.monotonic() + EVENT_REFRESH_SECONDS
-        cache = old
-        while time.monotonic() < end:
-            await asyncio.sleep(1.0)
-            cache = await self.page.evaluate(READ_JS, CACHE_KEY)
-            if (cache.get("fetched_at") or 0) > (old.get("fetched_at") or 0):
-                break
-        return cache
 
     def _long_slot(self, slot: dict, s: dict) -> dict | None:
         """« Longue fouille pendant sommeil » : la Fouille réglée avec la durée qui finit au plus près du réveil du bot, quand c'est

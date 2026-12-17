@@ -28,13 +28,16 @@ Réglages :
     plus près du réveil (voir `long_excavation`) ; sans effet sans planning ou avec « Fonctionner hors planning » ;
   - `event_auto` : « Évènement Fouilles : durée choisie par le bot » (cochée par défaut, GRAZI-289) : pendant un évènement de
     Fouilles, le bot choisit la durée de chaque Fouille pour finir les objectifs (voir `excavation_event`) ; la relance groupée
-    et la longue fouille pendant sommeil sont alors suspendues.
+    et la longue fouille pendant sommeil sont alors suspendues ;
+  - `event_pre` : « Fouilles de 24 h la veille de l'ouverture » (cochée par défaut) ; `event_margin_min` : marge (minutes) entre
+    la fin d'une Fouille et la fin de l'évènement (60 par défaut, une Fouille peut être retardée).
 Le nombre de Fouilles réglées peut dépasser ce que le jeu permet à la fois (« Fouilles actives » : N / 6) ou ce que les sites
 libres d'une planète offrent : le bot traite les planètes dans l'ordre, lance ce qui est possible et laisse le reste attendre.
 L'ancien format (`lines` : planète, équipe, durée, places, Mira) est encore lu et converti.
 
 Fichier `<data_dir>/excavations.json` : {"settings": {...}, "daily": {...}, "tracked": [...], "mira_cut": 0.03 | null, "event": {...} | null}.
-`event` : dernier état lu de l'évènement de Fouilles en cours (objectifs, fin), pour l'interface et le prochain passage.
+`event` : évènement de Fouilles suivi, retenu par le bouton « Rechercher l'évènement » (identifiant, nom, ouverture, fin, objectifs
+lus, résultat de la dernière recherche) ; les passages ne suivent que lui.
 `mira_cut` : réduction de durée de Mira Venn mesurée par le bot sur une de ses Fouilles (fraction, 0,03 = −3 %).
 `tracked` : les Fouilles suivies par le bot (planète, numéro de la Fouille `slot`, durée, site, fin, moment où la place est de
 nouveau libre = fin + délai tiré au hasard entre le minimum et le maximum choisis par le joueur).
@@ -63,6 +66,8 @@ MAX_PLANETS = 50
 MAX_DELAY_MINUTES = 24 * 60
 DEFAULT_RECHECK_MINUTES = 30  # vérification de secours : délai maximal entre deux passages (0 = désactivée)
 MAX_RT = 1_000_000_000  # plafond de coût en RT par Fouille accepté dans les réglages
+DEFAULT_EVENT_MARGIN_MINUTES = 60
+MAX_EVENT_MARGIN_MINUTES = 12 * 60
 PRE_EVENT_SECONDS = 24 * 3600  # comme excavation_event.PRE_WINDOW_SECONDS
 SITES_KEPT = 10  # sites libres les plus proches gardés par planète au relevé du jour
 DEFAULT_SETTINGS: dict = {
@@ -77,6 +82,8 @@ DEFAULT_SETTINGS: dict = {
     "long_sleep": False,  # « Longue fouille pendant sommeil » : dernière Fouille avant la pause du planning allongée
     "sync": True,  # « Relancer ensemble » : les Fouilles de même durée partent et arrivent ensemble (GRAZI-254)
     "event_auto": True,  # pendant un évènement de Fouilles, le bot choisit la durée de chaque Fouille (GRAZI-289)
+    "event_pre": True,  # dans les 24 h avant l'ouverture, Fouilles de 24 h qui finissent après l'ouverture
+    "event_margin_min": DEFAULT_EVENT_MARGIN_MINUTES,  # une Fouille doit finir au moins cette marge avant la fin de l'évènement
     "recheck_min": DEFAULT_RECHECK_MINUTES,  # vérification de secours, en minutes ; 0 = désactivée
     "recheck_kept_min": DEFAULT_RECHECK_MINUTES,  # dernier délai choisi, retrouvé en recochant la case
 }
@@ -229,6 +236,14 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
     if not isinstance(event_auto, bool):
         errors.append("Évènement Fouilles : oui ou non.")
         event_auto = True
+    event_pre = data.get("event_pre", True)
+    if not isinstance(event_pre, bool):
+        errors.append("Fouilles de 24 h la veille de l'ouverture : oui ou non.")
+        event_pre = True
+    margin = data.get("event_margin_min", DEFAULT_EVENT_MARGIN_MINUTES)
+    if not _int_in(margin, 0, MAX_EVENT_MARGIN_MINUTES):
+        errors.append(f"Marge avant la fin de l'évènement : de 0 à {MAX_EVENT_MARGIN_MINUTES} minutes.")
+        margin = DEFAULT_EVENT_MARGIN_MINUTES
     recheck = data.get("recheck_min", DEFAULT_RECHECK_MINUTES)  # absent (anciens réglages) : 30 minutes comme avant
     if not _int_in(recheck, 0, MAX_DELAY_MINUTES):
         errors.append(f"Vérification de secours : de 1 à {MAX_DELAY_MINUTES} minutes, ou 0 pour la désactiver.")
@@ -238,7 +253,7 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
         kept = DEFAULT_RECHECK_MINUTES  # absent ou illisible : 30 minutes, sans refuser l'enregistrement
     out = {**common, "copies": copies, "fouilles": fouilles, "planets": planets, "per_slot": per_slot, "mira": mira,
            "delay_min": delay_min, "delay_max": delay_max, "max_rt": max_rt, "long_sleep": long_sleep, "sync": sync,
-           "event_auto": event_auto, "recheck_min": recheck, "recheck_kept_min": kept}
+           "event_auto": event_auto, "event_pre": event_pre, "event_margin_min": margin, "recheck_min": recheck, "recheck_kept_min": kept}
     if not errors:  # chaque Fouille qui partira doit avoir une équipe complète
         for slot in slots(out, [] if planets else ["toutes les planètes"]):
             problem = _team_problem(slot["units"])
@@ -308,7 +323,7 @@ class ExcavationStore:
         if isinstance(cut, (int, float)) and not isinstance(cut, bool) and 0 <= cut <= 0.6:
             self._mira_cut = float(cut)
         event = saved.get("event")
-        if isinstance(event, dict) and isinstance(event.get("starts_at") or event.get("ends_at"), (int, float)):
+        if isinstance(event, dict) and (event.get("id") or event.get("searched_at")):
             self._event = event
 
     @property
@@ -372,15 +387,26 @@ class ExcavationStore:
         après l'ouverture). Pendant ce temps, chaque Fouille repart seule (durées différentes)."""
         now = time.time() if now is None else now
         ev = self._event
-        if not ev or not self._settings.get("event_auto", True):
+        if not ev or not ev.get("id") or not self._settings.get("event_auto", True):
             return False
         starts, ends = ev.get("starts_at"), ev.get("ends_at")
-        opened = starts is None or now >= starts - PRE_EVENT_SECONDS
+        early = PRE_EVENT_SECONDS if self._settings.get("event_pre", True) else 0
+        opened = starts is None or now >= starts - early
         return opened and (ends is None or ends > now)
 
-    def set_event_auto(self, enabled: bool) -> dict:
-        """Case de l'onglet de l'évènement : le bot le prend en compte ou non (le reste des réglages est inchangé)."""
-        self._settings = {**self._settings, "event_auto": bool(enabled)}
+    def set_event_settings(self, patch: dict) -> dict:
+        """Réglages de l'onglet de l'évènement (`event_auto`, `event_pre`, `event_margin_min`), vérifiés avec les autres ;
+        le reste des réglages est inchangé. Lève ExcavationError si une valeur est refusée."""
+        errors = []
+        for key in ("event_auto", "event_pre"):
+            if key in patch and not isinstance(patch[key], bool):
+                errors.append("Case de l'évènement : oui ou non.")
+        if "event_margin_min" in patch and not _int_in(patch["event_margin_min"], 0, MAX_EVENT_MARGIN_MINUTES):
+            errors.append(f"Marge avant la fin de l'évènement : de 0 à {MAX_EVENT_MARGIN_MINUTES} minutes.")
+        if errors:
+            raise ExcavationError(errors)
+        keys = ("event_auto", "event_pre", "event_margin_min")
+        self._settings = {**self._settings, **{k: patch[k] for k in keys if k in patch}}
         self._save()
         return self.get()
 

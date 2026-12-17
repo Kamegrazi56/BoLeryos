@@ -64,13 +64,16 @@ def test_excavations_finishing_after_the_reading_are_deducted():
     assert summary(event, remaining(event, tracked))["goals"][0] == {"family": "duration_3h", "progress": 2, "goal": 5, "left": 2}
 
 
-def test_the_missions_page_is_opened_only_when_the_reading_is_old():
+def test_the_missions_page_is_opened_only_during_the_event_when_the_reading_is_old():
     event = {"id": "ev1"}
-    assert not refresh_due(_cache([], fetched=NOW - 60), event, NOW, 0)
-    assert refresh_due(_cache([], fetched=NOW - 3600), event, NOW, 0)
-    assert not refresh_due(_cache([], fetched=NOW - 3600), None, NOW, 0)  # sans évènement : 6 h de tolérance
-    assert refresh_due({"fetched_at": None, "entries": []}, None, NOW, 0)
-    assert not refresh_due({"fetched_at": None, "entries": []}, None, NOW, NOW - 60)  # visite récente : pas de nouvelle visite
+    assert not refresh_due(_cache([], fetched=NOW - 60), event, NOW)
+    assert refresh_due(_cache([], fetched=NOW - 3600), event, NOW)
+    assert not refresh_due({"fetched_at": None, "entries": []}, None, NOW)  # hors évènement : seul le bouton ouvre la page
+
+
+def test_the_followed_event_is_found_by_its_id():
+    cache = _cache([_mission("duration_3h")])
+    assert active_event(cache, NOW, "ev1")["id"] == "ev1" and active_event(cache, NOW, "autre") is None
 
 
 # ------------------------------------------------------------------------------------------ choix de la durée
@@ -146,10 +149,35 @@ def _runtime_entry(missions: list[dict]) -> dict:
                           "completed": m["completed"], "claimed": False} for i, m in enumerate(missions)]}
 
 
+def _search(client) -> dict:
+    r = client.post("/api/excavations/event/search")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_without_a_search_the_bot_follows_no_event(game_client, game):
+    _scan(game_client)
+    game.set_runtime_events([_runtime_entry([_mission("duration_3h", 0, 3)])])
+    _set(game_client, planets=[{"name": EGIDE, "copies": 1}])
+    _run(game_client)
+    assert [a["hours"] for a in _launched(game)] == [6]  # durée réglée : la recherche est manuelle
+
+
+def test_the_search_button_finds_the_next_event_or_says_there_is_none(game_client, game):
+    _scan(game_client)
+    found = _search(game_client)
+    assert found["event"]["id"] is None and "Aucun évènement" in found["event"]["search_note"]
+    game.set_runtime_events([_runtime_entry([_mission("duration_3h", 1, 3)])])
+    found = _search(game_client)
+    assert found["event"]["title"] == "Appel des profondeurs" and found["event"]["search_note"].startswith("Trouvé")
+    assert found["event"]["goals"][0]["progress"] == 1 and any(e["archetype"] == "excavation_event" for e in found["seen"])
+
+
 def test_during_the_event_the_bot_picks_each_duration_and_launches_them_alone(game_client, game):
     _scan(game_client)
     game.set_runtime_events([_runtime_entry([_mission("mira", 0, 2), _mission("duration_3h", 0, 3), _mission("duration_24h", 0, 1)])])
     _set(game_client, planets=[{"name": EGIDE, "copies": 2}])  # réglées sur 6 h, Mira avec la Fouille 1 (2 sites libres)
+    _search(game_client)
     summary_text = _run(game_client)
     launched = _launched(game)
     assert [(a["hours"], a["mira"]) for a in launched] == [(3, True), (24, False)], summary_text  # 24 h restant > 2 × 3 h
@@ -161,10 +189,11 @@ def test_during_the_event_the_bot_picks_each_duration_and_launches_them_alone(ga
 def test_with_the_option_off_the_settings_apply(game_client, game):
     _scan(game_client)
     game.set_runtime_events([_runtime_entry([_mission("duration_3h", 0, 3)])])
-    _set(game_client, planets=[{"name": EGIDE, "copies": 1}], event_auto=False)
+    _set(game_client, planets=[{"name": EGIDE, "copies": 1}])
+    _search(game_client)
+    game_client.put("/api/excavations/event", json={"enabled": False})
     _run(game_client)
     assert [a["hours"] for a in _launched(game)] == [6]
-    assert _bot(game_client).excavations.event() is None
 
 
 def test_the_day_before_the_opening_the_bot_launches_24_hour_excavations(game_client, game):
@@ -175,6 +204,7 @@ def test_the_day_before_the_opening_the_bot_launches_24_hour_excavations(game_cl
     entry["availability"] = "upcoming"
     game.set_runtime_events([entry])
     _set(game_client, planets=[{"name": EGIDE, "copies": 2}])
+    _search(game_client)
     summary_text = _run(game_client)
     assert [(a["hours"], a["mira"]) for a in _launched(game)] == [(12, True), (24, False)], summary_text  # Mira : 12 h > 10 h
     store = _bot(game_client).excavations
@@ -189,3 +219,24 @@ def test_the_event_tab_has_a_single_switch_that_the_excavations_tab_keeps(game_c
     assert game_client.get("/api/excavations/event").json()["enabled"] is False
     game_client.put("/api/excavations/event", json={"enabled": True})
     assert _bot(game_client).excavations.get()["event_auto"] is True
+
+
+def test_without_the_day_before_option_the_settings_apply_until_the_opening(game_client, game):
+    _scan(game_client)
+    entry = _runtime_entry([])
+    now_ms = time.time() * 1000
+    entry["event"].update({"starts_at": now_ms + 10 * 3600_000, "ends_at": now_ms + 6 * DAY * 1000})
+    entry["availability"] = "upcoming"
+    game.set_runtime_events([entry])
+    _set(game_client, planets=[{"name": EGIDE, "copies": 1}], mira="")
+    _search(game_client)
+    game_client.put("/api/excavations/event", json={"pre": False})
+    _run(game_client)
+    assert [a["hours"] for a in _launched(game)] == [6] and not _bot(game_client).excavations.event_running()
+
+
+def test_event_settings_are_checked(game_client):
+    assert game_client.put("/api/excavations/event", json={"margin_min": 90}).json()["margin_min"] == 90
+    assert game_client.put("/api/excavations/event", json={"margin_min": 5000}).status_code == 422
+    _set(game_client)  # l'onglet Fouilles ne change pas la marge
+    assert game_client.get("/api/excavations/event").json()["margin_min"] == 90

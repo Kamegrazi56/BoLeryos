@@ -53,7 +53,7 @@
         <button role="tab" id="tab-combat" data-tab="combat" aria-controls="panel-combat">Recyclage de combat<span class="dot" data-dot="combat_recycle" aria-hidden="true"></span></button>
         <p class="side-group" aria-hidden="true">Événement</p>
         <button role="tab" id="tab-ruins" data-tab="ruins" aria-controls="panel-ruins">Ruines<span class="dot" data-dot="ruins" aria-hidden="true"></span></button>
-        <button role="tab" id="tab-digevent" data-tab="digevent" aria-controls="panel-digevent">Appel des profondeurs</button>
+        <button role="tab" id="tab-digevent" data-tab="digevent" aria-controls="panel-digevent">Évènement Fouilles</button>
         <button role="tab" id="tab-foundry" data-tab="foundry" aria-controls="panel-foundry">Fonderie<span class="dot" data-dot="foundry" aria-hidden="true"></span></button>
         <p class="side-group" aria-hidden="true">Missions</p>
         <button role="tab" id="tab-quests" data-tab="quests" aria-controls="panel-quests">Quêtes<span class="dot" data-dot="quests" aria-hidden="true"></span></button>
@@ -355,10 +355,24 @@
 
     <section class="tabpanel card" id="panel-digevent" role="tabpanel" aria-labelledby="tab-digevent" hidden>
       <header class="panel-head">
-        <div><p class="eyebrow">Événement · Fouilles</p><h2 id="dig-title">Appel des profondeurs <span data-help-text="Évènement de Fouilles : des missions récompensent les Fouilles réussies en 3, 6, 12 et 24 h et celles avec Mira Venn ; le classement compte les heures de Fouilles réussies.&#10;Case cochée, le bot lit les objectifs Solo dans le jeu et choisit seul la durée de chaque Fouille (réglages de l&#x27;onglet Fouilles pour le reste : planètes, équipes, Mira) : d&#x27;abord les objectifs de durée et ceux avec Mira (Mira part au plus court), puis le plus d&#x27;heures possible. Dans les 24 h avant l&#x27;ouverture, les Fouilles partent en 24 h pour finir juste après l&#x27;ouverture et compter dès le début (Mira : la plus courte qui finit après l&#x27;ouverture). Pendant ce temps, « Relancer ensemble » et « Longue fouille pendant sommeil » sont suspendues.&#10;Décochée : les Fouilles partent comme réglées dans l&#x27;onglet Fouilles." data-help-wide></span></h2></div>
+        <div><p class="eyebrow">Événement · Fouilles</p><h2 id="dig-title">Évènement Fouilles <span data-help-text="Évènement de Fouilles (ex. « L’Appel des Profondeurs », 23/12/2026) : des missions récompensent les Fouilles réussies en 3, 6, 12 et 24 h et celles avec Mira Venn ; le classement compte les heures de Fouilles réussies.&#10;Case cochée, le bot lit les objectifs Solo dans le jeu et choisit seul la durée de chaque Fouille (réglages de l&#x27;onglet Fouilles pour le reste : planètes, équipes, Mira) : d&#x27;abord les objectifs de durée et ceux avec Mira (Mira part au plus court), puis le plus d&#x27;heures possible. Dans les 24 h avant l&#x27;ouverture, les Fouilles partent en 24 h pour finir juste après l&#x27;ouverture et compter dès le début (Mira : la plus courte qui finit après l&#x27;ouverture). Pendant ce temps, « Relancer ensemble » et « Longue fouille pendant sommeil » sont suspendues.&#10;Décochée : les Fouilles partent comme réglées dans l&#x27;onglet Fouilles." data-help-wide></span></h2></div>
       </header>
       <div class="row">
+        <button id="dig-search" type="button">Rechercher l'évènement</button>
+        <span data-help-text="À faire à chaque nouvel évènement de Fouilles : le bot ouvre la page Missions du jeu, lit les évènements annoncés et retient le prochain évènement de Fouilles (nom, ouverture, fin). Il ne suit que cet évènement ; il ne cherche jamais seul un nouvel évènement." data-help-wide></span>
+        <span id="dig-search-msg" class="hint" role="status" aria-live="polite"></span>
+      </div>
+      <p id="dig-status" class="status-line" role="status" aria-live="polite"></p>
+      <div class="row">
         <label><input id="dig-enabled" type="checkbox" aria-label="Prendre en compte l'évènement"> Prendre en compte l'évènement</label>
+      </div>
+      <div class="row">
+        <label><input id="dig-pre" type="checkbox" aria-label="Fouilles de 24 h la veille de l'ouverture"> Fouilles de 24 h la veille de l'ouverture</label>
+        <span data-help-text="Une Fouille qui se termine après l&#x27;ouverture compte pour l&#x27;évènement. Dans les 24 h avant l&#x27;ouverture, les Fouilles partent en 24 h ; la Fouille avec Mira prend la plus courte durée qui finit après l&#x27;ouverture." data-help-wide></span>
+      </div>
+      <div class="row">
+        <label>Marge avant la fin de l'évènement <input id="dig-margin" type="number" min="0" max="720" step="5" aria-label="Marge avant la fin de l'évènement (minutes)"> minutes</label>
+        <span data-help-text="Une Fouille doit se terminer au moins cette marge avant la fin de l&#x27;évènement, car le jeu peut la retarder (« Retard »). Une Fouille qui finirait trop tard part avec la durée réglée dans l&#x27;onglet Fouilles." data-help-wide></span>
         <span id="dig-msg" class="msg" role="status" aria-live="polite"></span>
       </div>
     </section>

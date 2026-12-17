@@ -19,6 +19,11 @@ Règles de choix (fonctions pures, sans accès au jeu) :
     laissent pas la place vide trop longtemps ; un objectif court attend le jour ;
   - tous les objectifs faits : la plus longue durée qui finit avant la fin de l'évènement (le plus d'heures, le moins de relances).
 
+Évènement suivi (demande du joueur, 17/12/2026, pour réutiliser la fonction aux prochains évènements) : le bot ne suit que
+l'évènement trouvé par le bouton manuel « Rechercher l'évènement » (il ouvre la page Missions et retient le prochain évènement de
+Fouilles : identifiant, nom, ouverture, fin). Ses passages relisent seulement la mémoire du jeu, sans clic, et n'ouvrent la page
+Missions que pendant cet évènement, pour rafraîchir la progression.
+
 Avant l'ouverture (demande du joueur, 17/12/2026) : une Fouille qui se termine après l'ouverture compte pour l'évènement. Dans
 les 24 h qui précèdent l'ouverture, les Fouilles partent donc en 24 h (elles finissent après l'ouverture et comptent dès le
 début) ; la Fouille avec Mira prend la plus courte durée qui finit après l'ouverture (elle est libre plus tôt pour la suivante).
@@ -39,7 +44,6 @@ PRE_WINDOW_SECONDS = 24 * 3600  # avant l'ouverture : une Fouille de 24 h lancé
 PRE_MARGIN_SECONDS = 15 * 60  # elle doit finir au moins 15 min après l'ouverture
 DEFAULT_MIRA_CUT = 0.1  # réduction de Mira supposée (par prudence) tant que le bot ne l'a pas mesurée
 STALE_SECONDS = 20 * 60  # au-delà, la progression lue est trop ancienne : le bot ouvre la page Missions pour la rafraîchir
-EMPTY_RECHECK_SECONDS = 6 * 3600  # sans évènement en mémoire, la page Missions est ouverte au plus toutes les 6 h
 
 # Copie compacte de la mémoire du jeu : seulement ce dont le choix a besoin (aucun jeton, aucune donnée de compte).
 READ_JS = """(key) => {
@@ -138,12 +142,18 @@ def _families(missions: list) -> dict[str, dict]:
     return out
 
 
-def active_event(cache: dict, now: float) -> dict | None:
-    """L'évènement de Fouilles en cours, lu dans la mémoire du jeu. None : aucun en cours (ou mémoire vide)."""
+def _ours(entry, event_id: str | None) -> bool:
+    """Une entrée de la mémoire du jeu est un évènement de Fouilles (et celui suivi, quand `event_id` est donné)."""
+    return isinstance(entry, dict) and entry.get("archetype") == ARCHETYPE and (event_id is None or entry.get("id") == event_id)
+
+
+def active_event(cache: dict, now: float, event_id: str | None = None) -> dict | None:
+    """L'évènement de Fouilles en cours (celui d'identifiant `event_id` s'il est donné), lu dans la mémoire du jeu.
+    None : aucun en cours (ou mémoire vide)."""
     if not isinstance(cache, dict):
         return None
     for entry in cache.get("entries") or []:
-        if not isinstance(entry, dict) or entry.get("archetype") != ARCHETYPE or not _is_running(entry, now):
+        if not _ours(entry, event_id) or not _is_running(entry, now):
             continue
         return {"id": entry.get("id"), "title": entry.get("title") or "", "starts_at": epoch_seconds(entry.get("starts_at")),
                 "ends_at": epoch_seconds(entry.get("ends_at")), "fetched_at": epoch_seconds(cache.get("fetched_at")),
@@ -151,13 +161,13 @@ def active_event(cache: dict, now: float) -> dict | None:
     return None
 
 
-def upcoming_event(cache: dict, now: float) -> dict | None:
-    """L'évènement de Fouilles annoncé qui n'a pas encore commencé (le plus proche). None : aucun."""
+def upcoming_event(cache: dict, now: float, event_id: str | None = None) -> dict | None:
+    """L'évènement de Fouilles annoncé qui n'a pas encore commencé (le plus proche, ou celui d'identifiant `event_id`). None : aucun."""
     if not isinstance(cache, dict):
         return None
     found = []
     for entry in cache.get("entries") or []:
-        if not isinstance(entry, dict) or entry.get("archetype") != ARCHETYPE:
+        if not _ours(entry, event_id):
             continue
         starts, ends = epoch_seconds(entry.get("starts_at")), epoch_seconds(entry.get("ends_at"))
         if starts is not None and starts > now and (ends is None or ends > starts):
@@ -179,14 +189,13 @@ def pre_event_duration(mira: bool, now: float, starts_at: float, cut: float | No
     return late[-1], "avant l'ouverture, compte dès le début"
 
 
-def refresh_due(cache: dict, event: dict | None, now: float, last_visit: float) -> bool:
-    """Faut-il ouvrir la page Missions pour que le jeu relise ses évènements ? Oui si la progression de l'évènement en cours a
-    plus de 20 min, ou, sans évènement en mémoire, si elle est vide ou ancienne et que la dernière visite date de plus de 6 h."""
+def refresh_due(cache: dict, event: dict | None, now: float) -> bool:
+    """Faut-il ouvrir la page Missions pour que le jeu relise ses évènements ? Seulement pendant l'évènement suivi, quand la
+    progression lue a plus de 20 min (hors évènement, seul le bouton « Rechercher l'évènement » ouvre la page)."""
+    if event is None:
+        return False
     fetched = epoch_seconds(cache.get("fetched_at")) if isinstance(cache, dict) else None
-    if event is not None:
-        return fetched is None or now - fetched > STALE_SECONDS
-    old = fetched is None or now - fetched > EMPTY_RECHECK_SECONDS
-    return old and now - last_visit > EMPTY_RECHECK_SECONDS
+    return fetched is None or now - fetched > STALE_SECONDS
 
 
 def remaining(event: dict, tracked: list[dict]) -> dict[str, int]:
@@ -210,10 +219,10 @@ def _nearest(pool: list[int], now: float, wake: float) -> int:
 
 
 def choose_duration(mira: bool, left: dict[str, int], now: float, ends_at: float, sleep: tuple[float, float] | None,
-                    delay_seconds: float) -> tuple[int, str] | None:
+                    delay_seconds: float, margin_seconds: float = END_MARGIN_SECONDS) -> tuple[int, str] | None:
     """(durée en heures, raison) pour une Fouille qui part maintenant. `sleep` : (début de la pause, réveil) du planning ou None.
     None : aucune durée ne finit avant la fin de l'évènement (la Fouille garde ses réglages habituels)."""
-    fits = [d for d in DURATIONS if now + d * 3600 + END_MARGIN_SECONDS <= ends_at]
+    fits = [d for d in DURATIONS if now + d * 3600 + margin_seconds <= ends_at]
     if not fits:
         return None
     night = sleep is not None and now + fits[0] * 3600 + delay_seconds >= sleep[0]
@@ -229,6 +238,11 @@ def choose_duration(mira: bool, left: dict[str, int], now: float, ends_at: float
             return _nearest(useful, now, wake), "objectif de durée, nuit"
         return _nearest(fits, now, wake), "nuit (objectifs courts gardés pour le jour)"
     return fits[-1], "objectifs faits : le plus d'heures"
+
+
+def next_event(cache: dict, now: float) -> dict | None:
+    """Recherche manuelle : l'évènement de Fouilles en cours, sinon le prochain annoncé. None : aucun dans la mémoire du jeu."""
+    return active_event(cache, now) or upcoming_event(cache, now)
 
 
 def summary(event: dict, left: dict[str, int]) -> dict:

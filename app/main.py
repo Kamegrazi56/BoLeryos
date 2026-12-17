@@ -40,6 +40,7 @@ from .preferences import MAX_MENU_ENTRIES, MAX_UNIVERSE_LENGTH, PreferencesError
 from .quantities import LineError
 from .explorations import METHODS, PILLAR_UNITS, ExplorationError
 from .excavations import DURATIONS as EXCAVATION_DURATIONS
+from .excavations import DEFAULT_SETTINGS as EXCAVATION_DEFAULTS
 from .excavations import MAX_TEAM as EXCAVATION_MAX_TEAM
 from .excavations import UNITS as EXCAVATION_UNITS
 from .excavations import ExcavationError
@@ -221,13 +222,17 @@ class ExcavationRequest(ExcavationSend):  # durée + équipe : l'envoi commun
     max_rt: float | None = Field(default=None, ge=0, le=2_000_000_000)  # coût maximum en RT d'une Fouille (None ou vide : aucun plafond)
     long_sleep: bool = False  # « Longue fouille pendant sommeil »
     sync: bool = True  # « Relancer ensemble » : les Fouilles de même durée partent et arrivent ensemble (GRAZI-254)
-    event_auto: bool | None = None  # réglé dans l'onglet de l'évènement (GRAZI-289) ; absent : inchangé
+    event_auto: bool | None = None  # réglés dans l'onglet de l'évènement (GRAZI-289) ; absents : inchangés
+    event_pre: bool | None = None
+    event_margin_min: int | None = Field(default=None, ge=0, le=100_000)
     recheck_min: int = Field(default=30, ge=0, le=100_000)  # vérification de secours en minutes (0 : désactivée)
     recheck_kept_min: int = Field(default=30, ge=0, le=100_000)  # dernier délai choisi, gardé quand elle est désactivée
 
 
 class ExcavationEventRequest(BaseModel):
-    enabled: bool  # le bot prend en compte l'évènement de Fouilles (GRAZI-289)
+    enabled: bool | None = None  # le bot prend en compte l'évènement de Fouilles (GRAZI-289)
+    pre: bool | None = None  # Fouilles de 24 h la veille de l'ouverture
+    margin_min: int | None = Field(default=None, ge=0, le=100_000)  # marge avant la fin de l'évènement
 
 
 class SlotsRequest(BaseModel):
@@ -937,8 +942,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def api_excavations_put(body: ExcavationRequest, request: Request):
         _check_origin(request)
         data = body.model_dump()
-        if data["event_auto"] is None:  # la case est dans l'onglet de l'évènement : l'onglet Fouilles ne la change pas
-            data["event_auto"] = bot.excavations.get().get("event_auto", True)
+        current = bot.excavations.get()
+        for key in ("event_auto", "event_pre", "event_margin_min"):  # réglés dans l'onglet de l'évènement : inchangés ici
+            if data[key] is None:
+                data[key] = current.get(key, EXCAVATION_DEFAULTS[key])
         try:
             bot.excavations.replace(data, _known_planets())
         except ExcavationError as exc:
@@ -947,7 +954,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # --- Évènement de Fouilles « Appel des profondeurs » (GRAZI-289) : une case, le nom lu dans le jeu -----------
     def _excavation_event_payload() -> dict:
-        return {"enabled": bot.excavations.get().get("event_auto", True), "event": bot.excavations.event(), "seen": bot.excavator.seen}
+        s = bot.excavations.get()
+        return {"enabled": s.get("event_auto", True), "pre": s.get("event_pre", True), "margin_min": s.get("event_margin_min", 60),
+                "event": bot.excavations.event(), "seen": bot.excavator.seen, "searching": bot.excavator.searching}
 
     @app.get("/api/excavations/event")
     async def api_excavation_event():
@@ -956,7 +965,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.put("/api/excavations/event")
     async def api_excavation_event_put(body: ExcavationEventRequest, request: Request):
         _check_origin(request)
-        bot.excavations.set_event_auto(body.enabled)
+        patch = {"event_auto": body.enabled, "event_pre": body.pre, "event_margin_min": body.margin_min}
+        try:
+            bot.excavations.set_event_settings({k: v for k, v in patch.items() if v is not None})
+        except ExcavationError as exc:
+            raise HTTPException(422, detail=exc.errors) from exc
+        return JSONResponse(_excavation_event_payload(), headers=NO_STORE)
+
+    @app.post("/api/excavations/event/search")
+    async def api_excavation_event_search(request: Request):
+        """Bouton « Rechercher l'évènement » : le bot ouvre la page Missions et retient le prochain évènement de Fouilles."""
+        _check_origin(request)
+        await bot.excavator.search_event()
         return JSONResponse(_excavation_event_payload(), headers=NO_STORE)
 
     @app.post("/api/excavations/scan")

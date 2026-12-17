@@ -745,22 +745,29 @@ def test_each_feature_page_has_its_switch_and_the_menu_shows_its_state(ui):
     assert errors == []
 
 
-def test_excavation_event_tab_shows_the_event_name_and_a_single_switch(ui):
-    """GRAZI-289 (demande du 17/12) : onglet de l'évènement dans le groupe « Événement », nom de l'évènement, une seule case."""
+def test_excavation_event_tab_has_a_manual_search_and_its_settings(ui):
+    """GRAZI-289 : onglet de l'évènement (groupe « Événement ») : bouton manuel de recherche, nom lu dans le jeu, réglages."""
     page, errors, app = ui
     page.goto(page.base + "/reglages#digevent")
     page.reload()
     page.click("#tab-digevent")
     page.wait_for_selector("#dig-enabled", state="visible")
-    assert page.is_checked("#dig-enabled") and "Appel des profondeurs" in page.text_content("#dig-title")
-    assert page.locator("#panel-digevent input").count() == 1  # une seule case
+    assert page.is_checked("#dig-enabled") and page.is_checked("#dig-pre") and page.input_value("#dig-margin") == "60"
+    assert "Aucun évènement suivi" in page.text_content("#dig-status") and page.is_enabled("#dig-search")
     page.uncheck("#dig-enabled")
     page.wait_for_function("document.getElementById('dig-msg').textContent === 'Enregistré.'")
-    assert app.state.bot.excavations.get()["event_auto"] is False
+    page.uncheck("#dig-pre")
+    page.wait_for_function("document.getElementById('dig-msg').textContent === 'Enregistré.'")
+    page.fill("#dig-margin", "90")
+    page.dispatch_event("#dig-margin", "change")
+    page.wait_for_function("document.getElementById('dig-msg').textContent === 'Enregistré.'")
+    s = app.state.bot.excavations.get()
+    assert (s["event_auto"], s["event_pre"], s["event_margin_min"]) == (False, False, 90)
     app.state.bot.excavations.set_event({"id": "ev2", "title": "Échos abyssaux", "starts_at": time.time() + 3600, "ends_at": time.time() + 86400,
-                                         "fetched_at": None, "goals": []})
+                                         "fetched_at": None, "goals": [], "searched_at": time.time(), "search_note": "Trouvé : « Échos abyssaux »."})
     page.wait_for_function("document.getElementById('tab-digevent').textContent === 'Échos abyssaux'", timeout=8000)
-    assert not page.is_checked("#dig-enabled") and page.locator("#panel-excavations #exc-event-auto").count() == 0
+    assert "Évènement à venir" in page.text_content("#dig-status") and "Trouvé" in page.text_content("#dig-search-msg")
+    assert page.locator("#panel-excavations #exc-event-auto").count() == 0
     assert errors == []
 
 

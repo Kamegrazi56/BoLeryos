@@ -1,0 +1,172 @@
+"""Évènement de Fouilles (GRAZI-289), côté jeu : recherche manuelle de l'évènement, lecture de sa progression à chaque passage
+des Fouilles et durée de chaque Fouille. Les règles de choix, sans accès au jeu, sont dans `excavation_event`.
+
+Réutilisable d'un évènement à l'autre : le joueur clique « Rechercher l'évènement » (onglet de l'évènement) quand un nouvel
+évènement de Fouilles est annoncé ; le bot ouvre la page Missions, lit la mémoire du jeu et retient le prochain évènement de
+Fouilles. Ensuite, les passages des Fouilles ne suivent que cet évènement (identifiant retenu) : avant l'ouverture, Fouilles de
+24 h qui finissent après l'ouverture (si la case est cochée) ; pendant l'évènement, durée choisie pour les objectifs.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import datetime
+
+from playwright.async_api import Error as PlaywrightError
+
+from . import planning
+from .excavation_event import (CACHE_KEY, READ_JS, active_event, choose_duration, next_event, pre_event_duration, pre_summary,
+                               refresh_due, remaining, summary, upcoming_event)
+from .long_excavation import sleep_after
+from .missions import MISSIONS_PATH
+from .planets import GameUiError, Interrupted
+
+EVENT_REFRESH_SECONDS = 15.0  # attente de la relecture des évènements par le jeu, après ouverture de la page Missions
+SEEN_KEYS = ("title", "archetype", "availability", "starts_at", "ends_at")
+
+
+def _opening_text(ts: float | None) -> str:
+    return datetime.fromtimestamp(ts, planning.TIMEZONE).strftime("%d/%m à %H:%M") if ts else "?"
+
+
+class ExcavationEventMixin:
+    """À mélanger avec ExcavationPass (page, bot, store, _goto…). État d'un passage : `_event` (évènement suivi en cours) ou
+    `_pre` (évènement suivi, ouverture dans moins de 24 h)."""
+
+    _event: dict | None = None
+    _pre: dict | None = None
+    seen: list[dict] = []  # évènements lus dans la mémoire du jeu (nom, type, état, début, fin), pour l'interface
+    searching = False  # recherche manuelle en cours
+
+    # ------------------------------------------------------------------ recherche manuelle
+    async def search_event(self) -> dict:
+        """Bouton « Rechercher l'évènement » : ouvre la page Missions, relit la mémoire du jeu et retient l'évènement de Fouilles
+        en cours, sinon le prochain annoncé. Ne lève jamais : le résultat (ou la raison de l'échec) est dans `search_note`."""
+        if self.searching:
+            return self.store.event() or {}
+        busy = "une fonctionnalité est en cours, réessayez dans un instant" if self.bot.work.locked() else None
+        reason = self.bot.supervisor.game_blocker() or busy
+        if reason:
+            return self._remember_search(None, f"Recherche impossible : {reason}.")
+        self.searching = True
+        try:
+            async with self.bot.work:  # jamais en même temps qu'un passage de fonctionnalité
+                before = await self.page.evaluate(READ_JS, CACHE_KEY)
+                await self._goto(MISSIONS_PATH)
+                cache = await self._newer_cache(before)
+            found = next_event(cache, time.time())
+            self.seen = [{k: e.get(k) for k in SEEN_KEYS} for e in cache.get("entries") or []]
+            note = (f"Trouvé : « {found['title']} », ouverture le {_opening_text(found['starts_at'])}, fin le {_opening_text(found['ends_at'])}."
+                    if found else "Aucun évènement de Fouilles en cours ni annoncé dans le jeu.")
+            return self._remember_search(found, note)
+        except (Interrupted, GameUiError, PlaywrightError) as exc:
+            return self._remember_search(None, f"Recherche impossible : {str(exc).splitlines()[0][:160]}.")
+        finally:
+            self.searching = False
+
+    def _remember_search(self, found: dict | None, note: str) -> dict:
+        """Garde le résultat de la recherche. Rien trouvé : l'évènement suivi auparavant est oublié (il n'existe plus dans le jeu),
+        sauf si la recherche n'a pas pu se faire."""
+        stamp = {"searched_at": time.time(), "search_note": note}
+        previous = self.store.event() or {}
+        if found is not None:
+            base = summary(found, remaining(found, self.store.tracked())) if "families" in found else pre_summary(found)
+            event = {**base, **stamp}
+        elif note.startswith("Recherche impossible"):
+            event = {**previous, **stamp}
+        else:
+            event = {"id": None, "title": "", "starts_at": None, "ends_at": None, "fetched_at": None, "goals": [], **stamp}
+        self.store.set_event(event)
+        self.bot.log(f"Fouilles : recherche de l'évènement — {note}", event=True)
+        return self.store.event() or {}
+
+    # ------------------------------------------------------------------ lecture à chaque passage
+    async def _read_event(self, s: dict) -> dict | None:
+        """Évènement suivi en cours, lu dans la mémoire du jeu (page Missions ouverte si sa progression a plus de 20 min).
+        Prépare aussi `_pre` (ouverture dans moins de 24 h). None : case décochée, aucun évènement suivi, pas encore ouvert ou
+        mémoire illisible (les Fouilles partent alors comme réglées, sauf la veille)."""
+        self._pre = None
+        followed = self.store.event() or {}
+        if not s.get("event_auto", True) or not followed.get("id"):
+            return None
+        now = time.time()
+        if followed.get("ends_at") and followed["ends_at"] <= now:
+            return None  # terminé : on attend une nouvelle recherche
+        try:
+            cache = await self.page.evaluate(READ_JS, CACHE_KEY)
+            event = active_event(cache, now, followed["id"])
+            if refresh_due(cache, event, now):
+                await self._goto(MISSIONS_PATH)
+                cache = await self._newer_cache(cache)
+                event = active_event(cache, time.time(), followed["id"])
+        except PlaywrightError as exc:  # page rechargée pendant la lecture : ce passage se fait sans l'évènement
+            self.bot.log(f"Fouilles : évènements du jeu non lus ({str(exc).splitlines()[0][:120]}).", "warn", event=True)
+            return None
+        if cache.get("error"):
+            self.bot.log("Fouilles : mémoire des évènements du jeu illisible, les Fouilles partent comme réglées.", "warn", event=True)
+            return None
+        self.seen = [{k: e.get(k) for k in SEEN_KEYS} for e in cache.get("entries") or []]
+        return self._follow(followed, cache, event, s, now)
+
+    def _follow(self, followed: dict, cache: dict, event: dict | None, s: dict, now: float) -> dict | None:
+        """Met à jour l'évènement suivi (dates, objectifs) et décide du mode du passage : évènement, veille ou rien."""
+        keep = {k: followed[k] for k in ("searched_at", "search_note") if k in followed}
+        if event is not None:
+            self.store.set_event({**summary(event, remaining(event, self.store.tracked())), **keep})
+            return event
+        coming = upcoming_event(cache, now, followed["id"])
+        if coming is not None:  # les dates annoncées peuvent changer : on garde les dernières
+            followed = {**pre_summary(coming), **keep}
+            self.store.set_event(followed)
+        starts = followed.get("starts_at")
+        if s.get("event_pre", True) and starts and pre_event_duration(False, now, starts, None) is not None:
+            self._pre = followed
+        return None
+
+    async def _newer_cache(self, old: dict) -> dict:
+        """Attend que le jeu ait relu ses évènements (date de lecture plus récente) ; au-delà de 15 s, garde la dernière lecture."""
+        end = time.monotonic() + EVENT_REFRESH_SECONDS
+        cache = old
+        while time.monotonic() < end:
+            await asyncio.sleep(1.0)
+            cache = await self.page.evaluate(READ_JS, CACHE_KEY)
+            if (cache.get("fetched_at") or 0) > (old.get("fetched_at") or 0):
+                break
+        return cache
+
+    # ------------------------------------------------------------------ durée d'une Fouille
+    def _event_slot(self, slot: dict, s: dict, tracked: list[dict]) -> dict | None:
+        """Pendant l'évènement suivi : la durée qui fait avancer les objectifs ; la veille : une Fouille qui finit après l'ouverture.
+        None : ni l'un ni l'autre, ou aucune durée ne convient (la Fouille part comme réglée)."""
+        if self._pre is not None:
+            return self._pre_slot(slot)
+        if self._event is None:
+            return None
+        now = time.time()
+        left = remaining(self._event, tracked)
+        margin = s.get("event_margin_min", 60) * 60
+        choice = choose_duration(slot["mira"], left, now, self._event["ends_at"], self._sleep(now), s["delay_min"] * 60, margin)
+        if choice is None:
+            return None
+        hours, why = choice
+        rest = ", ".join(f"{k.removeprefix('duration_').replace('mira', 'Mira')} : {v}" for k, v in left.items() if v) or "aucun"
+        self.bot.log(f"Fouilles : évènement — {slot['planet']}, Fouille {slot['index'] + 1} : {hours} h ({why} ; reste à faire : {rest}).", event=True)
+        return {**slot, "duration": hours}
+
+    def _pre_slot(self, slot: dict) -> dict | None:
+        """Avant l'ouverture : la Fouille finit juste après l'ouverture pour compter dès le début (24 h, Mira au plus court)."""
+        choice = pre_event_duration(slot["mira"], time.time(), self._pre["starts_at"], self.store.mira_cut())
+        if choice is None:
+            return None
+        hours, why = choice
+        self.bot.log(f"Fouilles : évènement — {slot['planet']}, Fouille {slot['index'] + 1} : {hours} h ({why} ; ouverture le "
+                     f"{_opening_text(self._pre['starts_at'])}).", event=True)
+        return {**slot, "duration": hours}
+
+    def _sleep(self, now: float) -> tuple[float, float] | None:
+        """(début de la pause, réveil) du planning en secondes, None : pas de pause à venir ou Fouilles hors planning."""
+        if self.bot.scheduler.store.ignores_planning(self.feature_id):
+            return None
+        pause = sleep_after(self.bot.planning.get(), datetime.fromtimestamp(now, planning.TIMEZONE))
+        return (pause[0].timestamp(), pause[1].timestamp()) if pause else None
