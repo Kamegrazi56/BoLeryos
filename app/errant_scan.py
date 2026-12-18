@@ -117,7 +117,8 @@ class ErrantScan(Calibration):
     def __init__(self, bot, store) -> None:
         super().__init__(bot)
         self.store = store
-        self._status = idle_status()
+        # La ligne « Dernier scan … » survit au redémarrage (GRAZI-296) : sans elle, on croyait le relevé effacé.
+        self._status = {**idle_status(), **store.last_status(), "running": False}
         self._task: asyncio.Task | None = None
         self._timer: asyncio.Task | None = None
         self._cancel = False
@@ -241,6 +242,7 @@ class ErrantScan(Calibration):
     def _finish(self, errants: dict[str, dict], source: str, complete: bool) -> None:
         s = self._status
         s["running"], s["finished"], s["complete"] = False, _now(), complete
+        self.store.save_status(s)
         # Un scan interrompu ne remplace pas un relevé complet : on ne perd pas le classement d'avant.
         if complete or (errants and not self.store.result()["errants"]):
             self.store.save_result(list(errants.values()), source, complete)

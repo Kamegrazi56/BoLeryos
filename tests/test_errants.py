@@ -126,6 +126,22 @@ def test_settings_and_the_last_survey_survive_a_restart(tmp_path):
     assert result["factions"] == {"noctes": 1, "veyrs": 1, "haldens": 0}
 
 
+def test_the_last_scan_line_survives_a_restart_until_the_next_scan(tmp_path):
+    """GRAZI-296 : après un redémarrage, « Dernier scan … » restait vide et faisait croire le relevé effacé."""
+    store = ErrantStore(str(tmp_path))
+    done = {**errant_scan.idle_status(), "source": "manuel", "started": "17:53:40", "finished": "18:16:58", "message": "terminé",
+            "errants": 436, "planets": 2788, "points_read": 436, "complete": True}
+    store.save_status(done)
+    scan = errant_scan.ErrantScan(object(), ErrantStore(str(tmp_path)))
+    assert scan.status() == {**done, "running": False}
+
+
+def test_a_hand_edited_last_scan_line_is_cleaned(tmp_path):
+    store = ErrantStore(str(tmp_path))
+    store.save_status({"running": True, "message": "x" * 1000, "errants": 3, "sector": ["A"], 7: "clé"})
+    assert ErrantStore(str(tmp_path)).last_status() == {"message": "x" * errants.MAX_STATUS_TEXT, "errants": 3}
+
+
 # ------------------------------------------------------------------ API sans jeu
 def test_the_api_starts_empty_and_saves_the_time(client):
     body = client.get("/api/errants").json()

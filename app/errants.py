@@ -5,7 +5,8 @@ Relevé sur le vrai jeu (2026-12-02, Asterion) : Galaxie › onglet « Secteurs 
 « Planète sélectionnée » avec « Points du joueur ». Les points sont ceux du joueur : un Errant a la même valeur sur toutes ses planètes.
 
 Fichier `<data_dir>/errants.json` : {"settings": {"time": "HH:MM" ou ""}, "state": {"last_auto_day": ""}, "result": {...},
-"geometry": {...}} (la place des secteurs sur la carte, voir errant_geo.py ; absente tant que le calibrage n'a pas réussi).
+"geometry": {...}, "last_status": {...}} (la place des secteurs sur la carte, voir errant_geo.py ; absente tant que le calibrage n'a pas réussi ; `last_status` : la ligne
+d'état du dernier scan fini, gardée pour qu'un redémarrage n'efface plus « Dernier scan … », GRAZI-296).
 Le scan ne tourne jamais en boucle : à la demande, ou une fois par jour à l'heure choisie (heure française).
 """
 
@@ -31,6 +32,22 @@ ROW_RE = re.compile(r"^(?P<planet>.*?)\s*·\s*(?P<address>[A-Z]\d{2} \d{2} \d{2}
 DEFAULT_SETTINGS: dict = {"time": ""}
 EMPTY_RESULT: dict = {"scanned_at": None, "source": "", "complete": False, "errants": []}
 EMPTY_STATE: dict = {"last_auto_day": ""}
+MAX_STATUS_TEXT = 300  # une ligne d'état n'a pas à être plus longue ; borne un fichier modifié à la main
+
+
+def clean_status(raw) -> dict:
+    """Ligne d'état relue du fichier : seulement des textes courts, des nombres et des cases à cocher (le reste est ignoré)."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or key == "running":
+            continue
+        if isinstance(value, (bool, int, float)):
+            out[key] = value
+        elif isinstance(value, str):
+            out[key] = value[:MAX_STATUS_TEXT]
+    return out
 
 
 def describe_error(exc: BaseException) -> str:
@@ -113,6 +130,7 @@ class ErrantStore:
         self._state = copy.deepcopy(EMPTY_STATE)
         self._result = copy.deepcopy(EMPTY_RESULT)
         self._geometry: Geometry | None = None
+        self._last_status: dict = {}
         if self._path is not None:
             self._load()
 
@@ -124,6 +142,7 @@ class ErrantStore:
             result = raw.get("result") or {}
             self._result = {**EMPTY_RESULT, **{k: result[k] for k in EMPTY_RESULT if k in result}}
             self._geometry = Geometry.from_dict(raw.get("geometry"))
+            self._last_status = clean_status(raw.get("last_status"))
         except (OSError, ValueError, ErrantError, AttributeError):
             pass  # absent ou illisible : valeurs par défaut
 
@@ -159,6 +178,14 @@ class ErrantStore:
         self._state["last_auto_day"] = local_date() if self._passed_today() else ""
         self._write()
         return self.settings()
+
+    def last_status(self) -> dict:
+        """Ligne d'état du dernier scan fini (vide si aucun) : elle reste affichée après un redémarrage, jusqu'au scan suivant."""
+        return copy.deepcopy(self._last_status)
+
+    def save_status(self, status: dict) -> None:
+        self._last_status = clean_status(status)
+        self._write()
 
     def save_result(self, errants: list[dict], source: str, complete: bool) -> None:
         self._result = {"scanned_at": _now().strftime("%Y-%m-%d %H:%M:%S"), "source": source, "complete": complete,
@@ -204,7 +231,8 @@ class ErrantStore:
             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".errants-")
             with os.fdopen(fd, "w", encoding="utf8") as f:
                 json.dump({"settings": self._settings, "state": self._state, "result": self._result,
-                           "geometry": self._geometry.to_dict() if self._geometry else None}, f, ensure_ascii=False)
+                           "geometry": self._geometry.to_dict() if self._geometry else None,
+                           "last_status": self._last_status}, f, ensure_ascii=False)
             os.replace(tmp, self._path)
         except OSError:
             pass  # l'enregistrement est facultatif : le bot continue en mémoire
