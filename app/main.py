@@ -41,6 +41,8 @@ from .quantities import LineError
 from .explorations import METHODS, PILLAR_UNITS, ExplorationError
 from .excavations import DURATIONS as EXCAVATION_DURATIONS
 from .excavations import DEFAULT_SETTINGS as EXCAVATION_DEFAULTS
+from .excavations import slots as excavation_slots
+from .excavation_plan import simulate as simulate_excavation_plan
 from .excavations import MAX_TEAM as EXCAVATION_MAX_TEAM
 from .excavations import UNITS as EXCAVATION_UNITS
 from .excavations import ExcavationError
@@ -956,7 +958,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def _excavation_event_payload() -> dict:
         s = bot.excavations.get()
         return {"enabled": s.get("event_auto", True), "pre": s.get("event_pre", True), "margin_min": s.get("event_margin_min", 60),
-                "event": bot.excavations.event(), "seen": bot.excavator.seen, "searching": bot.excavator.searching}
+                "event": bot.excavations.event(), "seen": bot.excavator.seen, "searching": bot.excavator.searching,
+                "plan": _excavation_plan(s)}
+
+    def _excavation_plan(s: dict) -> dict | None:
+        """Plan prévu de l'évènement suivi (voir excavation_plan), recalculé à chaque lecture de l'onglet. None : rien à prévoir."""
+        event = bot.excavations.event()
+        if not event or not event.get("id") or not s.get("event_auto", True):
+            return None
+        now = time.time()
+        wanted = len(excavation_slots(s, _known_planets()))
+        cap = bot.excavations.daily().get("max_active") or wanted
+        running = [t for t in bot.excavations.tracked() if t.get("end", 0) > now]
+        plan = None if bot.scheduler.store.ignores_planning("excavations") else bot.planning.get()
+        out = simulate_excavation_plan(event, running, min(wanted, cap), bool(s.get("mira")), bot.excavations.mira_cut(),
+                                       (s.get("delay_min") or 0) * 60, s.get("event_margin_min", 60) * 60, s.get("event_pre", True),
+                                       plan, now, s.get("duration", 3))
+        return {**out, "now": now}
 
     @app.get("/api/excavations/event")
     async def api_excavation_event():

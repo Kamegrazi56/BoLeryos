@@ -768,6 +768,18 @@ def test_excavation_event_tab_has_a_manual_search_and_its_settings(ui):
     page.wait_for_function("document.getElementById('tab-digevent').textContent === 'Échos abyssaux'", timeout=8000)
     assert "Évènement à venir" in page.text_content("#dig-status") and "Trouvé" in page.text_content("#dig-search-msg")
     assert page.locator("#panel-excavations #exc-event-auto").count() == 0
+    # plan prévu (18/12) : une ligne par Fouille, objectifs avec leur date prévue
+    store = app.state.bot.excavations
+    store.replace({"duration": 3, "units": {"Mineur": 1}, "planets": [{"name": "P1", "copies": 3}], "mira": "P1", "delay_min": 1, "delay_max": 5})
+    store.set_event_settings({"event_auto": True})
+    now = time.time()
+    store.set_event({"id": "ev3", "title": "L’Appel des Profondeurs", "starts_at": now + 5 * 3600, "ends_at": now + 4 * 86400, "fetched_at": None,
+                     "goals": [{"family": "duration_3h", "progress": 0, "goal": 5, "left": 5}, {"family": "mira", "progress": 1, "goal": 4, "left": 3}]})
+    page.wait_for_selector("#dig-plan:not([hidden])", timeout=8000)
+    assert page.locator("#dig-plan-lanes .plan-lane").count() == 3 and page.locator(".plan-block.phase-veille").count() == 3
+    assert "Mira" in page.text_content("#dig-plan-lanes .plan-lane >> nth=0") and page.locator("#dig-plan-goals tr").count() == 2
+    assert "Heures de Fouilles réussies prévues" in page.text_content("#dig-plan-hours")
+    page.locator("#panel-digevent").screenshot(path="/tmp/gz289_sim/onglet-evenement.png")
     assert errors == []
 
 

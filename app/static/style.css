@@ -850,3 +850,23 @@ table.quest-table td, table.quest-table th { padding: 3px 6px; vertical-align: m
 .quest-rank .ic-only { width: 24px; height: 24px; min-height: 0; padding: 0; }
 table.quest-table { table-layout: auto; }
 table.quest-table label { margin: 0; }
+
+/* Plan prévu de l'évènement de Fouilles (GRAZI-289) : une ligne par Fouille, un bloc par Fouille prévue. */
+.plan { margin-top: var(--sp-3); }
+.plan-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); font-size: var(--fs-label); color: var(--text-secondary); }
+.plan-key { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-left: var(--sp-2); }
+.plan-axis { position: relative; height: 18px; margin-left: 120px; font-size: var(--fs-small); color: var(--text-muted); }
+.plan-axis span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.plan-axis span.open { color: var(--state-warn); font-weight: 600; }
+.plan-lanes { display: grid; gap: 4px; }
+.plan-lane { display: grid; grid-template-columns: 120px 1fr; align-items: center; font-size: var(--fs-label); }
+.plan-track { position: relative; height: 22px; background: var(--bg-elevated); border-radius: 3px; overflow: hidden; }
+.plan-block { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; font-size: var(--fs-small); line-height: 18px; text-align: center; overflow: hidden; white-space: nowrap; color: var(--on-accent); }
+.plan-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--state-warn); }
+.phase-veille { background: var(--state-warn); }
+.phase-objectifs { background: var(--accent); }
+.phase-heures { background: var(--state-ok); }
+.phase-reglages { background: var(--border-strong); }
+.plan-goals { margin-top: var(--sp-3); border-collapse: collapse; font-size: var(--fs-label); }
+.plan-goals caption { text-align: left; color: var(--text-secondary); padding-bottom: var(--sp-1); }
+.plan-goals th, .plan-goals td { padding: 2px var(--sp-3) 2px 0; text-align: left; }

@@ -375,6 +375,15 @@
         <span data-help-text="Une Fouille doit se terminer au moins cette marge avant la fin de l&#x27;évènement, car le jeu peut la retarder (« Retard »). Une Fouille qui finirait trop tard part avec la durée réglée dans l&#x27;onglet Fouilles." data-help-wide></span>
         <span id="dig-msg" class="msg" role="status" aria-live="polite"></span>
       </div>
+      <h3>Plan prévu <span data-help-text="Le bot rejoue ses propres règles de choix, de maintenant à la fin de l&#x27;évènement, à partir des Fouilles en cours, des objectifs lus dans le jeu, de vos réglages et du planning. Recalculé à chaque passage. Hypothèses : chaque Fouille trouve un site libre, Mira est disponible, pas de retard du jeu ni de présence hostile. Avant l&#x27;ouverture, les objectifs ne sont pas encore connus : le plan montre la veille puis le plus d&#x27;heures." data-help-wide></span></h3>
+      <p id="dig-plan-empty" class="hint"></p>
+      <div id="dig-plan" class="plan" hidden>
+        <p class="plan-legend"><span class="plan-key phase-veille"></span> Veille <span class="plan-key phase-objectifs"></span> Objectifs <span class="plan-key phase-heures"></span> Heures (classement) <span class="plan-key phase-reglages"></span> Durée réglée</p>
+        <div id="dig-plan-axis" class="plan-axis" aria-hidden="true"></div>
+        <div id="dig-plan-lanes" class="plan-lanes" role="list" aria-label="Fouilles prévues"></div>
+        <table class="plan-goals"><caption>Objectifs Solo</caption><thead><tr><th scope="col">Objectif</th><th scope="col">Fouilles</th><th scope="col">Atteint (prévu)</th></tr></thead><tbody id="dig-plan-goals"></tbody></table>
+        <p id="dig-plan-hours" class="status-line"></p>
+      </div>
     </section>
     <section class="tabpanel card" id="panel-ruins" role="tabpanel" aria-labelledby="tab-ruins" hidden>
       <header class="panel-head">

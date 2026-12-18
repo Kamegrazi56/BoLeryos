@@ -29,8 +29,65 @@
     return `Évènement en cours : ${span}.${goals ? ` Fouilles réussies — ${goals}.` : ""}${off}`;
   }
 
+  // ------------------------------------------------------------------ plan prévu (une ligne par Fouille)
+  const DAY = 86400;
+  const PHASE_NAMES = { veille: "veille", objectifs: "objectifs", heures: "heures", "réglages": "durée réglée" };
+  const short = (ts) => new Date(ts * 1000).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" });
+  const el = (tag, props) => Object.assign(document.createElement(tag), props || {});
+
+  // Fenêtre affichée : de maintenant (ou de la veille, si l'ouverture est loin) jusqu'à la fin de l'évènement.
+  function viewOf(plan, ev) {
+    const from = Math.max(plan.now, (ev.starts_at || plan.now) - DAY - 3600);
+    return { from, to: ev.ends_at, pct: (t) => Math.max(0, Math.min(100, ((t - from) / (ev.ends_at - from)) * 100)) };
+  }
+
+  function axis(view, ev) {
+    const ticks = [];
+    const first = new Date(view.from * 1000);
+    first.setHours(24, 0, 0, 0); // minuit suivant (heure du navigateur)
+    for (let t = first.getTime() / 1000; t < view.to; t += DAY) {
+      ticks.push(el("span", { textContent: new Date(t * 1000).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric" }), style: `left:${view.pct(t)}%` }));
+    }
+    if (ev.starts_at > view.from) ticks.push(el("span", { className: "open", textContent: "ouverture", style: `left:${view.pct(ev.starts_at)}%` }));
+    $("dig-plan-axis").replaceChildren(...ticks);
+  }
+
+  function lane(items, k, view, ev) {
+    const track = el("div", { className: "plan-track" });
+    for (const it of items.filter((x) => x.end > view.from)) {
+      const left = view.pct(Math.max(it.start, view.from));
+      const block = el("div", { className: `plan-block phase-${it.phase === "réglages" ? "reglages" : it.phase}`,
+        style: `left:${left}%;width:${Math.max(0.3, view.pct(it.end) - left)}%`,
+        textContent: `${it.hours} h`, title: `${it.hours} h${it.mira ? " avec Mira" : ""} — ${PHASE_NAMES[it.phase] || it.phase} — ${short(it.start)} → ${short(it.end)}` });
+      track.append(block);
+    }
+    if (ev.starts_at > view.from) track.append(el("div", { className: "plan-line", style: `left:${view.pct(ev.starts_at)}%` }));
+    const row = el("div", { className: "plan-lane" });
+    row.setAttribute("role", "listitem");
+    row.append(el("span", { textContent: `Fouille ${k + 1}${k === 0 && items.some((x) => x.mira) ? " · Mira" : ""}` }), track);
+    return row;
+  }
+
+  function renderPlan(plan, ev) {
+    const empty = !plan || !ev || !ev.ends_at || !plan.lanes.length;
+    $("dig-plan").hidden = empty;
+    $("dig-plan-empty").textContent = empty ? "Pas de plan : aucun évènement suivi en cours ou à venir, ou évènement non pris en compte." : "";
+    if (empty) return;
+    const view = viewOf(plan, ev);
+    axis(view, ev);
+    $("dig-plan-lanes").replaceChildren(...plan.lanes.map((items, k) => lane(items, k, view, ev)));
+    $("dig-plan-goals").replaceChildren(...(plan.goals.length ? plan.goals.map((g) => {
+      const tr = el("tr");
+      tr.append(el("td", { textContent: GOAL_NAMES[g.family] || g.family }), el("td", { textContent: String(g.goal) }),
+        el("td", { textContent: g.reached ? short(g.reached) : "pas avant la fin" }));
+      return tr;
+    }) : [(() => { const tr = el("tr"); tr.append(el("td", { colSpan: 3, textContent: "Objectifs pas encore connus : le jeu les montre à l'ouverture." })); return tr; })()]));
+    $("dig-plan-hours").textContent = `Heures de Fouilles réussies prévues pendant l'évènement : environ ${plan.hours} h.`;
+  }
+
   function render(data) {
     const ev = data.event;
+    renderPlan(data.plan, ev);
     showName((ev && ev.title) || DEFAULT_NAME);
     $("dig-status").textContent = statusText(ev, data.enabled);
     $("dig-search-msg").textContent = ev && ev.search_note ? `Dernière recherche (${when(ev.searched_at)}) : ${ev.search_note}` : "";

@@ -240,3 +240,53 @@ def test_event_settings_are_checked(game_client):
     assert game_client.put("/api/excavations/event", json={"margin_min": 5000}).status_code == 422
     _set(game_client)  # l'onglet Fouilles ne change pas la marge
     assert game_client.get("/api/excavations/event").json()["margin_min"] == 90
+
+
+# ------------------------------------------------------------------------------------------ plan prévu (18/12)
+def _plan_event(goals: dict, starts: float, ends: float) -> dict:
+    return {"id": "ev1", "starts_at": starts, "ends_at": ends,
+            "goals": [{"family": f, "progress": 0, "goal": g} for f, g in goals.items()]}
+
+
+def test_the_plan_replays_the_bot_rules_until_every_goal_is_reached():
+    from app.excavation_plan import simulate
+
+    goals = {"duration_3h": 6, "duration_6h": 3, "duration_24h": 2, "mira": 4}
+    plan = simulate(_plan_event(goals, NOW, NOW + 3 * DAY), [], 3, True, 0.035, 60, 3600, True, None, NOW)
+    first = [lane[0] for lane in plan["lanes"]]
+    assert first[0]["mira"] and first[0]["hours"] == 3 and first[0]["phase"] == "objectifs"  # Mira au plus court
+    assert all(g["reached"] for g in plan["goals"])  # tout est atteint avant la fin
+    after = [it for lane in plan["lanes"] for it in lane if it["start"] > max(g["reached"] for g in plan["goals"])]
+    assert after and all(it["phase"] == "heures" for it in after)
+    assert all(it["end"] <= NOW + 3 * DAY - 3600 for lane in plan["lanes"] for it in lane)  # marge respectée
+
+
+def test_the_plan_starts_with_the_day_before_and_counts_running_excavations():
+    from app.excavation_plan import simulate
+
+    opening = NOW + 20 * 3600
+    running = [{"end": NOW + 3600, "duration": 3, "hero": False}]
+    plan = simulate(_plan_event({}, opening, opening + 2 * DAY), running, 2, False, None, 0, 3600, True, None, NOW)
+    assert plan["lanes"][0][0]["start"] == NOW + 3600 and plan["lanes"][0][0]["phase"] == "veille"  # après la Fouille en cours
+    assert plan["lanes"][1][0]["phase"] == "veille" and plan["lanes"][1][0]["hours"] == 24
+    assert plan["goals"] == [] and plan["hours"] > 0
+
+
+def test_the_plan_waits_for_the_bot_to_wake_up():
+    from app.excavation_plan import simulate
+
+    plan_settings = {"enabled": True, "offset_min": 0, "offset_max": 0,
+                     "days": {d: [{"start": "08:00", "end": "20:00"}] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}}
+    plan = simulate(_plan_event({"duration_3h": 30}, NOW, NOW + 3 * DAY), [], 1, False, None, 0, 3600, True, plan_settings, NOW)
+    from datetime import datetime
+    from app import planning
+    hours = {datetime.fromtimestamp(it["start"], planning.TIMEZONE).hour for it in plan["lanes"][0]}
+    assert all(8 <= h < 20 for h in hours)  # aucun départ pendant le sommeil du bot
+
+
+def test_the_event_api_gives_the_plan(game_client, game):
+    _scan(game_client)
+    game.set_runtime_events([_runtime_entry([_mission("duration_3h", 0, 3)])])
+    _set(game_client, planets=[{"name": EGIDE, "copies": 2}])
+    plan = _search(game_client)["plan"]
+    assert len(plan["lanes"]) == 2 and plan["goals"][0]["family"] == "duration_3h" and plan["goals"][0]["reached"]
