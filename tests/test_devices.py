@@ -195,3 +195,49 @@ def test_the_survey_is_refused_with_a_reason_outside_a_game(game_client):
 def test_every_catalog_device_is_accepted_in_a_line(game_client, item):
     _set(game_client, [_line(item, "max")])
     assert _queue(game_client)[0]["item"] == item
+
+
+# ------------------------------------------------------------------------------ file de production et explorations (GRAZI-294)
+def _journal(client) -> str:
+    return " | ".join(e["msg"] for e in _bot(client).events(200))
+
+
+def test_the_production_queue_of_the_page_is_counted_even_after_a_restart(game_client, game):
+    game.reset(slow_build=True)  # comme le vrai jeu : le stock n'augmente qu'à la fin de la production
+    _scan(game_client)
+    _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE])])
+    _run(game_client)  # 13 lancées : elles restent dans la file du jeu
+    producer = _bot(game_client).device_producer
+    producer._cooldown.clear()
+    producer._pending.clear()  # redémarrage du bot : sa mémoire des lancements est perdue, la file du jeu reste
+    game_client.portal.call(producer.page.reload)  # la page du faux jeu ne se met à jour qu'au rechargement
+    _run(game_client)
+    assert _made(game) == [(CONCORDE, "Sonde Spatiale", 13)]
+
+
+def test_the_devices_gone_exploring_count_for_their_planet(game_client, game):
+    _scan(game_client)
+    _bot(game_client).explorations.set_daily({CONCORDE: {"address": "Z26 10 20"}}, {}, "test")
+    game.set_exp(active=1, away_cards=[{"target": "Z26 10 20", "units": 10, "composition": {"Sonde Spatiale": 10}}])
+    _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE])])  # 3 987 sur place + 10 en exploration
+    _run(game_client)
+    assert _made(game) == [(CONCORDE, "Sonde Spatiale", 3)]
+    assert "partis en exploration, comptés dans les minimums : 10 Sonde Spatiale (8-50-Concorde)" in _journal(game_client)
+
+
+def test_an_exploration_towards_an_unknown_breach_is_not_counted_and_is_reported(game_client, game):
+    _scan(game_client)
+    game.set_exp(active=1, away_cards=[{"target": "A01 01 01", "units": 10, "composition": {"Sonde Spatiale": 10}}])
+    _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE])])
+    _run(game_client)
+    assert _made(game) == [(CONCORDE, "Sonde Spatiale", 13)]
+    assert "1 exploration(s) en cours vers une brèche qui ne désigne pas une seule de vos planètes" in _journal(game_client)
+
+
+def test_unreadable_explorations_hold_the_minimums_but_not_the_other_lines(game_client, game):
+    _scan(game_client)
+    game.set_exp(active=3, away_cards=[])  # le compteur annonce 3 explorations, la page n'en montre aucune
+    _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE]), _line("drone-terrestre", "fixed", 2, [CONCORDE])])
+    _run(game_client)
+    assert _made(game) == [(CONCORDE, "Drone Terrestre", 2)]
+    assert "les quantités minimum attendent le prochain passage" in _journal(game_client)

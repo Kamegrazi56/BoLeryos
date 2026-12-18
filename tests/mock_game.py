@@ -123,7 +123,9 @@ def initial_state():
         # Exploration (relevé du vrai jeu, 2026-11-07) : compteurs communs au compte, modèles par moyen, unités par planète
         # `cap` et `weights` ([poids, fret] d'UNE unité) : « Plafond de gains par exploration » et « Gain potentiel » (relevé Kael du 10/12 :
         # Soldat, Petit et Grand Transporteur ; les autres unités Piliers sont des valeurs d'essai) ; gain = min(2 × poids, plafond).
+        # Les 2 explorations actives au départ sont des cartes du panneau sans origine connue (vers une brèche d'aucune planète)
         "exp": {"daily": 3, "daily_max": 46, "active": 2, "active_max": 10, "no_effect": False, "cap": 919262,
+                "away_cards": [{"target": "A01 01 01", "units": 10, "composition": {"Soldat": 10}}] * 2,
                 "weights": {"Soldat": [7, 0], "Rempart de Fer": [20, 0], "Spectre du Rift": [30, 0], "Surchargeur Plasmique": [40, 0],
                             "Faucheur Cinétique": [50, 0], "Grand Transporteur": [13000, 123000], "Petit Transporteur": [4500, 24600]},
                 "models": {
@@ -309,7 +311,9 @@ function prodMain(p, s) {
     const fret = (n) => CAPACITY[n] && /Transporteur/.test(n) ? `<div><span class="sr-only">Fret</span><span>FRET</span><span>${int(CAPACITY[n])}</span></div>` : '';
     const lines = items('specialized');
     const petit = lines.some((i) => i.name === 'Petit Transporteur') ? '' : `<div class="card"><h3>Petit Transporteur</h3>${fret('Petit Transporteur')}</div>`;
-    return '<h2>Appareils spécialisés</h2><div data-testid="special-unit-grid"><div class="card"><h3>Résonateur de Trame (RT)</h3><span>Flux</span><span>3 987</span></div>'
+    // File de production (vrai jeu, Kael 06/12 et code public 18/12) : liste « Appareils spécialisés », un lot par ligne.
+    const queue = lines.filter((i) => i.queue > 0).map((i) => `<div role="listitem"><div data-testid="queue-operation-construction">Construction</div><div><span>${i.name}</span><span>x${i.queue}</span></div><span>1 min</span></div>`).join('');
+    return '<h2>Appareils spécialisés</h2><div role="list" aria-label="Appareils spécialisés">' + queue + '</div><div data-testid="special-unit-grid"><div class="card"><h3>Résonateur de Trame (RT)</h3><span>Flux</span><span>3 987</span></div>'
       + lines.map((i) => prodCard(i, 'Lancer').replace('</h3>', '</h3>' + fret(i.name))).join('') + petit + '</div>';
   }
   if (s === 'defense') {
@@ -376,6 +380,17 @@ function expCards() {
       + `<div><span>Destination</span><span>Brèche</span><span>${m.target}</span></div></div>`;
   }).join('');
 }
+// Panneau des explorations en cours (code public du jeu, 18/12) : « Vers <brèche> », heure de fin, « N Unités » et une bulle
+// cachée « Composition de la flotte » (nom, quantité) ; pas d'origine. Le libellé « Exploration » de la carte est omis ici pour ne
+// pas fausser la lecture des cartes avec Origine/Destination ci-dessus. `state.exp.away_cards` : cartes en plus (manuelles).
+function expAwayCards() {
+  const all = (state.exp.missions || []).filter((m) => !state.exp.hide_missions).concat(state.exp.away_cards || []);
+  return all.map((m) => {
+    const comp = Object.entries(m.composition || {}).map(([n, q]) => `<div><span>${n}</span><span>${int(q)}</span></div>`).join('');
+    return `<div class="acard"><div><span>Vers ${m.target}</span><span>12:00:00</span></div>`
+      + `<div><span>${m.units} Unités<div class="tip" style="visibility:hidden"><div>Composition de la flotte</div><div>${comp}</div></div></span></div></div>`;
+  }).join('');
+}
 // Plafond de gains et panneau « Gain potentiel » (vrai jeu : libellé puis valeur, nombres séparés par des espaces).
 function gainPanel(units, f, ex) {
   let weight = 0, cargo = 0;
@@ -408,7 +423,8 @@ function expForm(p) {
     + gainPanel(units, f, ex)
     + `<button type="button">Mobilisation générale</button><button type="button" id="launch" ${ok ? '' : 'disabled'}>${ok ? (copies > 1 ? `Lancer ${copies} explorations` : 'Lancer l’exploration') : 'Aucune unité sélectionnée.'}</button>`
     + `<button type="button" id="recall" aria-label="Préparer le retour de la flotte">r</button>` + dialog
-    + `<section><h3>Missions en cours</h3>${expCards() || '<p>Aucune mission disponible</p>'}</section>`;
+    + `<section><h3>Missions en cours</h3>${expCards() || '<p>Aucune mission disponible</p>'}</section>`
+    + `<section><h4>Explorations en cours</h4>${expAwayCards() || '<p>Aucune exploration en cours.</p>'}</section>`;
 }
 // Opérations › Fouille : cible, héros, équipe (1 à 5 000), durée en boutons, compteurs, « Missions en cours » (vrai jeu, 07/11).
 const two = (n) => String(n).padStart(2, '0');
@@ -1433,7 +1449,7 @@ def create_mock_game() -> FastAPI:
         body = await request.json()
         g = app.state.game
         exp = g["exp"]
-        for key in ("daily", "daily_max", "active", "active_max", "no_effect", "models", "seconds", "hide_missions", "cap", "weights"):
+        for key in ("daily", "daily_max", "active", "active_max", "no_effect", "models", "seconds", "hide_missions", "cap", "weights", "away_cards"):
             if key in body:
                 exp[key] = body[key]
         if "shift_missions" in body:  # explorations en retard : leur fin affichée recule
@@ -1564,7 +1580,7 @@ def create_mock_game() -> FastAPI:
         exp["active"] += copies
         for _ in range(copies):  # une carte « Missions en cours » par exploration ; fin = durée choisie (ou `seconds` imposé par le test)
             exp.setdefault("missions", []).append({"origin": planet["name"], "origin_coords": planet["coords"], "target": body["target"],
-                                                   "units": sum(units.values()), "end": time.time() + (exp.get("seconds") or int(body["duration"]) * 3600)})
+                                                   "units": sum(units.values()), "composition": units, "end": time.time() + (exp.get("seconds") or int(body["duration"]) * 3600)})
         for n, q in units.items():
             avail[n] -= q * copies
         g["actions"].append({"kind": "exploration", "planet": planet["name"], "method": body["method"], "target": body["target"],

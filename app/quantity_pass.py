@@ -54,10 +54,11 @@ class QuantityPass(ConstructionPass):
     # ------------------------------------------------------------------ lecture
     async def _read_pop_cards(self) -> dict[str, PopCard]:
         raw = await self._eval(self.read_js)
-        return {norm(c["name"]): parse_card(c, 0) for c in raw["cards"]}
+        queue = {norm(name): count for name, count in (raw.get("queue") or {}).items()}  # file lue (Appareils spé), sinon vide
+        return {norm(c["name"]): parse_card(c, queue.get(norm(c["name"]), 0)) for c in raw["cards"]}
 
     async def _cards_signature(self) -> tuple:
-        return tuple(sorted((name, card.owned) for name, card in (await self._read_pop_cards()).items()))
+        return tuple(sorted((name, card.owned, card.queued) for name, card in (await self._read_pop_cards()).items()))
 
     async def _open_yard(self) -> None:
         page = self.page
@@ -164,11 +165,16 @@ class QuantityPass(ConstructionPass):
             return None
         if line["mode"] == "fixed":
             return int(line["amount"])
-        owned = card.owned or 0
+        owned = self._have(planet, line["item"], card)
         pending = self._pending.get((planet, line["item"]))
         if pending and pending[1] > time.monotonic():
             owned = max(owned, pending[0])  # une production lancée n'apparaît pas encore dans l'effectif : on la compte
         return max(0, int(line["amount"]) - owned)
+
+    def _have(self, planet: str, item: str, card: PopCard) -> int:
+        """Effectif qui compte pour un minimum : le stock, plus la file de production lue sur la page (GRAZI-294).
+        Les Appareils spé y ajoutent les unités parties en exploration (`DevicePass._have`)."""
+        return (card.owned or 0) + card.queued
 
     async def _line(self, planet: str, line: dict) -> str | None:
         """Retourne « 12 × Mineur sur Concorde » si une production est lancée, sinon None."""
@@ -229,7 +235,7 @@ class QuantityPass(ConstructionPass):
             await page.evaluate(CLEAR_MARK_JS, TARGET_ATTRIBUTE)
         wait = (card.unit_seconds or 1.0) * qty * COOLDOWN_MARGIN + COOLDOWN_EXTRA_SECONDS
         self._cooldown[(planet, line["item"])] = time.monotonic() + wait
-        self._pending[(planet, line["item"])] = ((card.owned or 0) + qty, time.monotonic() + wait * PENDING_FACTOR)
+        self._pending[(planet, line["item"])] = (self._have(planet, line["item"], card) + qty, time.monotonic() + wait * PENDING_FACTOR)
         self._last_qty = qty
         sentence = f"{qty} × {label} sur {planet}"
         await self._confirm(label, card, qty, before, sentence)
