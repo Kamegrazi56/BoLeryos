@@ -15,7 +15,8 @@ from datetime import datetime, timedelta
 
 from . import planning
 from .excavation_event import GOAL_FAMILIES, MIRA, choose_duration, duration_family, pre_event_duration, rotation_duration
-from .long_excavation import sleep_after
+from .excavations import DURATIONS
+from .long_excavation import longer_duration, sleep_after
 
 MAX_LAUNCHES = 400  # garde-fou : un évènement de 5 jours avec 10 Fouilles de 3 h en compte bien moins
 
@@ -75,7 +76,7 @@ class _Counter:
 
 
 def simulate(event: dict, running: list[dict], slots: int, mira: bool, cut: float | None, delay_s: float, margin_s: float,
-             pre: bool, plan: dict | None, now: float, base_hours: int = 3) -> dict:
+             pre: bool, plan: dict | None, now: float, base_hours: int = 3, long_sleep: bool = False) -> dict:
     """Plan prévu jusqu'à la fin de l'évènement.
 
     `event` : évènement suivi (starts_at, ends_at, goals [{family, progress, goal}]) ; `running` : Fouilles en cours
@@ -105,8 +106,8 @@ def simulate(event: dict, running: list[dict], slots: int, mira: bool, cut: floa
         if t >= starts and not counter.goal:  # objectifs illisibles pendant l'évènement : rotation des durées, comme le bot
             choice, phase = _rotation(k, t, ends, margin_s)
         else:
-            choice, phase = _choose(hero, counter.left(pending), t, starts, ends, plan, delay_s, margin_s, pre, cut, base_hours,
-                                    counter.targets)
+            choice, phase = _choose(hero, counter.left(pending), t, starts, ends, plan, delay_s, margin_s, pre, cut,
+                                    _base(base_hours, t, plan, delay_s, long_sleep), counter.targets)
         if choice is None:
             free[k] = ends  # plus rien d'utile pour cette Fouille avant la fin
             continue
@@ -138,3 +139,11 @@ def _choose(hero: bool, left: dict[str, int], t: float, starts: float, ends: flo
 def _rotation(k: int, t: float, ends: float, margin_s: float) -> tuple[int | None, str]:
     hours = rotation_duration(k)
     return (hours, "objectifs") if t + hours * 3600 + margin_s <= ends else (None, "")
+
+
+def _base(hours: int, t: float, plan: dict | None, delay_s: float, long_sleep: bool) -> int:
+    """Durée réglée, allongée comme le fait le bot avec « Longue fouille pendant sommeil » (dernière Fouille avant la pause)."""
+    if not long_sleep or not plan:
+        return hours
+    longer = longer_duration(hours, DURATIONS, datetime.fromtimestamp(t, planning.TIMEZONE), int(delay_s // 60), plan)
+    return longer[0] if longer else hours

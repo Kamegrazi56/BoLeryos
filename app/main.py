@@ -973,7 +973,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         plan = None if bot.scheduler.store.ignores_planning("excavations") else bot.planning.get()
         out = simulate_excavation_plan(event, running, min(wanted, cap), bool(s.get("mira")), bot.excavations.mira_cut(),
                                        (s.get("delay_min") or 0) * 60, s.get("event_margin_min", 60) * 60, s.get("event_pre", True),
-                                       plan, now, s.get("duration", 3))
+                                       plan, now, s.get("duration", 3), bool(s.get("long_sleep")))
         return {**out, "now": now}
 
     @app.get("/api/excavations/event")

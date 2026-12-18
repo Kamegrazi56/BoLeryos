@@ -112,12 +112,22 @@ def test_a_needed_duration_that_would_end_after_the_event_is_skipped():
 
 def test_at_night_the_duration_ends_near_the_wake_up():
     sleep = (NOW + 1800, NOW + 11 * 3600)  # pause dans 30 min, réveil dans 11 h
-    assert choose_duration(False, LEFT, NOW, NOW + 5 * DAY, sleep, 0) == (24, "objectif de durée, nuit")
+    assert choose_duration(False, LEFT, NOW, NOW + 5 * DAY, sleep, 0) == (24, "palier le plus proche")  # 3 h et 6 h : vides la nuit
     left = {"duration_3h": 5, "duration_12h": 2}
-    assert choose_duration(False, left, NOW, NOW + 5 * DAY, sleep, 0) == (12, "objectif de durée, nuit")
+    assert choose_duration(False, left, NOW, NOW + 5 * DAY, sleep, 0) == (12, "palier le plus proche")
     only_short = {"duration_3h": 5}  # 3 h laisserait la place vide 8 h : la nuit prend 12 h, les 3 h attendent le jour
     assert choose_duration(False, only_short, NOW, NOW + 5 * DAY, sleep, 0) == (12, "nuit (objectifs courts gardés pour le jour)")
     assert choose_duration(True, LEFT, NOW, NOW + 5 * DAY, sleep, 0) == (12, "Mira, nuit")
+
+
+def test_in_the_evening_a_duration_ending_while_the_bot_sleeps_is_avoided():
+    """Plan prévu de Kael (18/12) : des Fouilles de 6 h lancées à 18 h finissaient à minuit, places vides jusqu'à 8 h."""
+    sleep = (NOW + 4.5 * 3600, NOW + 12.5 * 3600)  # 18 h → coucher à 22 h 30, réveil à 6 h 30
+    left = {"duration_3h": 5, "duration_6h": 1, "duration_12h": 2}
+    # 6 h (palier le moins cher) finirait à minuit : évitée ; 3 h finit avant le coucher (relance possible) : choisie
+    assert choose_duration(False, left, NOW, NOW + 5 * DAY, sleep, 0) == (3, "palier le plus proche")
+    late = (NOW + 2 * 3600, NOW + 10 * 3600)  # 20 h 30 : même 3 h finirait pendant le sommeil
+    assert choose_duration(False, left, NOW, NOW + 5 * DAY, late, 0) == (12, "palier le plus proche")  # finit près du réveil
 
 
 def test_far_from_the_pause_the_day_rule_applies():
@@ -334,3 +344,14 @@ def test_the_plan_rotates_durations_when_no_goal_is_known_during_the_event():
 
     plan = simulate({"id": "ev1", "starts_at": NOW, "ends_at": NOW + 2 * DAY, "goals": []}, [], 4, False, None, 0, 3600, True, None, NOW)
     assert [lane[0]["hours"] for lane in plan["lanes"]] == [3, 6, 12, 24]
+
+
+def test_before_the_day_before_the_plan_follows_the_long_excavation_while_asleep():
+    from app.excavation_plan import simulate
+
+    plan_settings = {"enabled": True, "offset_min": 0, "offset_max": 0,
+                     "days": {d: [{"start": "08:00", "end": "20:00"}] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}}
+    event = {"id": "ev1", "starts_at": NOW + 4 * DAY, "ends_at": NOW + 6 * DAY, "goals": []}
+    plan = simulate(event, [], 1, False, None, 60, 3600, True, plan_settings, NOW, 3, long_sleep=True)
+    before = [it for it in plan["lanes"][0] if it["phase"] == "réglages"]
+    assert {it["hours"] for it in before} > {3}  # la dernière Fouille avant la pause est allongée, comme le fait le bot

@@ -17,8 +17,9 @@ Règles de choix (fonctions pures, sans accès au jeu) :
   - les autres : « le palier le plus proche d'abord » (demande du 18/12/2026 : réussir le plus de missions) : la durée dont le
     prochain palier coûte le moins d'heures (Fouilles manquantes jusqu'au palier × durée) ; chaque palier est une mission ;
   - aucun objectif de durée lisible pendant l'évènement : les durées tournent d'une Fouille à l'autre (3, 6, 12, 24 h) ;
-  - la nuit (dernière Fouille avant la pause du planning) : la durée qui finit le plus près du réveil, parmi celles qui ne
-    laissent pas la place vide trop longtemps ; un objectif court attend le jour ;
+  - jamais une durée qui finirait pendant le sommeil du bot en laissant la place vide plus de 2 h avant le réveil : parmi les
+    autres (finir avant le coucher, ou près du réveil), le palier le plus proche ; sinon la durée qui finit le plus près du
+    réveil (un objectif court attend le jour) ;
   - tous les objectifs faits : la plus longue durée qui finit avant la fin de l'évènement (le plus d'heures, le moins de relances).
 
 Évènement suivi (demande du joueur, 17/12/2026, pour réutiliser la fonction aux prochains évènements) : le bot ne suit que
@@ -242,17 +243,21 @@ def choose_duration(mira: bool, left: dict[str, int], now: float, ends_at: float
     fits = [d for d in DURATIONS if now + d * 3600 + margin_seconds <= ends_at]
     if not fits:
         return None
-    night = sleep is not None and now + fits[0] * 3600 + delay_seconds >= sleep[0]
     wake = sleep[1] if sleep is not None else now
+
+    def idle(d: int) -> bool:
+        """La Fouille finirait pendant le sommeil du bot et sa place resterait vide plus de 2 h avant le réveil (vu dans le plan
+        prévu de Kael le 18/12/2026 : Fouilles de 6 h lancées le soir, places vides de minuit à 8 h)."""
+        end = now + d * 3600
+        return sleep is not None and end + delay_seconds >= sleep[0] and end < wake - NIGHT_IDLE_SECONDS
+
     if mira and left.get(MIRA, 0) > 0:
-        return (_nearest(fits, now, wake), "Mira, nuit") if night else (fits[0], "objectif Mira")
+        return (_nearest(fits, now, wake), "Mira, nuit") if idle(fits[0]) else (fits[0], "objectif Mira")
     needed = [d for d in fits if left.get(duration_family(d), 0) > 0]
-    if needed and not night:
-        return min(needed, key=lambda d: (next_tier_cost(duration_family(d), d, left, targets), d)), "palier le plus proche"
+    day = [d for d in needed if not idle(d)]  # finissent avant le coucher (relance possible) ou près du réveil
+    if day:
+        return min(day, key=lambda d: (next_tier_cost(duration_family(d), d, left, targets), d)), "palier le plus proche"
     if needed:
-        useful = [d for d in needed if now + d * 3600 >= wake - NIGHT_IDLE_SECONDS]
-        if useful:
-            return _nearest(useful, now, wake), "objectif de durée, nuit"
         return _nearest(fits, now, wake), "nuit (objectifs courts gardés pour le jour)"
     return fits[-1], "objectifs faits : le plus d'heures"
 
