@@ -375,6 +375,23 @@
         <span data-help-text="Une Fouille doit se terminer au moins cette marge avant la fin de l&#x27;évènement, car le jeu peut la retarder (« Retard »). Une Fouille qui finirait trop tard part avec la durée réglée dans l&#x27;onglet Fouilles." data-help-wide></span>
         <span id="dig-msg" class="msg" role="status" aria-live="polite"></span>
       </div>
+      <h3>Planning de l'évènement <span data-help-text="Périodes où les Fouilles peuvent travailler pendant l&#x27;évènement (veille comprise), à la place du planning général du bot. Seules les Fouilles suivent ce planning : les autres fonctionnalités gardent le planning général, et le jeu reste ouvert pendant les plages des Fouilles. Cliquez-glissez sur la grille pour allumer ou éteindre des heures, ou tapez les plages à droite (ex. 0-2, 6-23). Décoché : le planning général s&#x27;applique aussi aux Fouilles." data-help-wide></span></h3>
+      <div class="row">
+        <label><input id="dig-sched-on" type="checkbox" aria-label="Planning spécifique aux Fouilles pendant l'évènement"> Planning spécifique aux Fouilles pendant l'évènement</label>
+      </div>
+      <div id="dig-sched-details" hidden>
+        <p class="hint wg-legend"><span class="wg-key on"></span> Fouilles actives</p>
+        <div id="dig-sched-grid"></div>
+        <div class="row">
+          <label>Décalage aléatoire des débuts et fins : de <input id="dig-sched-offmin" type="number" min="0" max="120" step="1" aria-label="Décalage aléatoire minimum du planning de l'évènement (minutes)"></label>
+          <label>à <input id="dig-sched-offmax" type="number" min="0" max="120" step="1" aria-label="Décalage aléatoire maximum du planning de l'évènement (minutes)"> minutes</label>
+        </div>
+      </div>
+      <div class="row actions">
+        <button id="dig-compute" type="button">Calculer la stratégie</button>
+        <span data-help-text="Enregistre le planning de l&#x27;évènement, puis recalcule le plan prévu : le bot adapte ses choix de durée à ce planning (Fouilles qui finissent à son réveil, aucune place vide pendant son sommeil)." data-help-wide></span>
+        <span id="dig-compute-msg" class="msg" role="status" aria-live="polite"></span>
+      </div>
       <h3>Plan prévu <span data-help-text="Le bot rejoue ses propres règles de choix, de maintenant à la fin de l&#x27;évènement, à partir des Fouilles en cours, des objectifs lus dans le jeu, de vos réglages et du planning. Recalculé à chaque passage. Hypothèses : chaque Fouille trouve un site libre, Mira est disponible, pas de retard du jeu ni de présence hostile. Avant l&#x27;ouverture, les objectifs ne sont pas encore connus : le plan montre la veille puis le plus d&#x27;heures." data-help-wide></span></h3>
       <p id="dig-plan-empty" class="hint"></p>
       <div id="dig-plan" class="plan" hidden>
@@ -718,7 +735,6 @@
   <script src="/static/chantier.js"></script>
   <script src="/static/exploration.js"></script>
   <script src="/static/excavation.js"></script>
-  <script src="/static/excavation-event.js"></script>
   <script src="/static/hacking.js"></script>
   <script src="/static/ruins.js"></script>
   <script src="/static/foundry.js"></script>
@@ -726,6 +742,7 @@
   <script src="/static/errants.js"></script>
   <script src="/static/errant-probe.js"></script>
   <script src="/static/week-grid.js"></script>
+  <script src="/static/excavation-event.js"></script>
   <script src="/static/planning.js"></script>
   <script src="/static/alliance.js"></script>
   <script src="/static/quests.js"></script>

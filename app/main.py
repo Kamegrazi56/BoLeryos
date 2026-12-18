@@ -235,6 +235,7 @@ class ExcavationEventRequest(BaseModel):
     enabled: bool | None = None  # le bot prend en compte l'évènement de Fouilles (GRAZI-289)
     pre: bool | None = None  # Fouilles de 24 h la veille de l'ouverture
     margin_min: int | None = Field(default=None, ge=0, le=100_000)  # marge avant la fin de l'évènement
+    schedule: dict | None = None  # planning propre aux Fouilles pendant l'évènement (format du planning général)
 
 
 class SlotsRequest(BaseModel):
@@ -948,6 +949,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for key in ("event_auto", "event_pre", "event_margin_min"):  # réglés dans l'onglet de l'évènement : inchangés ici
             if data[key] is None:
                 data[key] = current.get(key, EXCAVATION_DEFAULTS[key])
+        data["event_schedule"] = current.get("event_schedule", EXCAVATION_DEFAULTS["event_schedule"])
         try:
             bot.excavations.replace(data, _known_planets())
         except ExcavationError as exc:
@@ -958,6 +960,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def _excavation_event_payload() -> dict:
         s = bot.excavations.get()
         return {"enabled": s.get("event_auto", True), "pre": s.get("event_pre", True), "margin_min": s.get("event_margin_min", 60),
+                "schedule": s.get("event_schedule"), "global_planning": bot.planning.get(),
                 "event": bot.excavations.event(), "seen": bot.excavator.seen, "searching": bot.excavator.searching,
                 "plan": _excavation_plan(s)}
 
@@ -971,9 +974,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cap = bot.excavations.daily().get("max_active") or wanted
         running = [t for t in bot.excavations.tracked() if t.get("end", 0) > now]
         plan = None if bot.scheduler.store.ignores_planning("excavations") else bot.planning.get()
+        own = s.get("event_schedule") or {}
         out = simulate_excavation_plan(event, running, min(wanted, cap), bool(s.get("mira")), bot.excavations.mira_cut(),
                                        (s.get("delay_min") or 0) * 60, s.get("event_margin_min", 60) * 60, s.get("event_pre", True),
-                                       plan, now, s.get("duration", 3), bool(s.get("long_sleep")))
+                                       plan, now, s.get("duration", 3), bool(s.get("long_sleep")),
+                                       own if own.get("enabled") else None)
         return {**out, "now": now}
 
     @app.get("/api/excavations/event")
@@ -983,7 +988,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.put("/api/excavations/event")
     async def api_excavation_event_put(body: ExcavationEventRequest, request: Request):
         _check_origin(request)
-        patch = {"event_auto": body.enabled, "event_pre": body.pre, "event_margin_min": body.margin_min}
+        patch = {"event_auto": body.enabled, "event_pre": body.pre, "event_margin_min": body.margin_min, "event_schedule": body.schedule}
         try:
             bot.excavations.set_event_settings({k: v for k, v in patch.items() if v is not None})
         except ExcavationError as exc:

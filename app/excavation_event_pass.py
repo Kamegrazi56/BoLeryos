@@ -174,8 +174,10 @@ class ExcavationEventMixin:
         return {**slot, "duration": hours}
 
     def _sleep(self, now: float) -> tuple[float, float] | None:
-        """(début de la pause, réveil) du planning en secondes, None : pas de pause à venir ou Fouilles hors planning."""
-        if self.bot.scheduler.store.ignores_planning(self.feature_id):
+        """(début de la pause, réveil) en secondes, du planning de l'évènement s'il s'applique, sinon du planning général.
+        None : pas de pause à venir ou Fouilles hors planning."""
+        own = self.store.event_schedule(now)  # planning propre aux Fouilles pendant l'évènement, s'il est coché
+        if own is None and self.bot.scheduler.store.ignores_planning(self.feature_id):
             return None
-        pause = sleep_after(self.bot.planning.get(), datetime.fromtimestamp(now, planning.TIMEZONE))
+        pause = sleep_after(own or self.bot.planning.get(), datetime.fromtimestamp(now, planning.TIMEZONE))
         return (pause[0].timestamp(), pause[1].timestamp()) if pause else None

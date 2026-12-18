@@ -355,3 +355,58 @@ def test_before_the_day_before_the_plan_follows_the_long_excavation_while_asleep
     plan = simulate(event, [], 1, False, None, 60, 3600, True, plan_settings, NOW, 3, long_sleep=True)
     before = [it for it in plan["lanes"][0] if it["phase"] == "réglages"]
     assert {it["hours"] for it in before} > {3}  # la dernière Fouille avant la pause est allongée, comme le fait le bot
+
+
+# ------------------------------------------------------------------------------------------ planning de l'évènement (18/12)
+ALL_DAY = {d: [{"start": "00:00", "end": "23:45"}] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}
+
+
+def _follow(store, starts: float, ends: float) -> None:
+    store.set_event({"id": "ev1", "title": "Appel des profondeurs", "starts_at": starts, "ends_at": ends, "fetched_at": None, "goals": []})
+
+
+def test_the_event_schedule_applies_to_excavations_only_and_only_around_the_event(game_client):
+    bot = _bot(game_client)
+    store = bot.excavations
+    bot.planning.replace({"enabled": True, "days": {}, "offset_min": 0, "offset_max": 0})  # planning général : jamais actif
+    game_client.put("/api/excavations/event", json={"schedule": {"enabled": True, "days": ALL_DAY, "offset_min": 0, "offset_max": 0}})
+    bot.scheduler._on = True
+    try:
+        _follow(store, time.time() + 3 * DAY, time.time() + 5 * DAY)  # ouverture dans 3 jours : hors veille
+        assert store.event_schedule() is None and "hors planning" in bot.feature_pause("excavations")
+        _follow(store, time.time() + 3600, time.time() + 5 * DAY)  # veille : le planning de l'évènement s'applique
+        assert store.event_schedule() is not None
+        assert bot.feature_pause("excavations") is None and "hors planning" in bot.feature_pause("constructions")
+        bot.scheduler.update("excavations", {"enabled": True})
+        assert bot.planning_pause() is None  # le jeu reste ouvert pour les Fouilles
+        game_client.put("/api/excavations/event", json={"schedule": {"enabled": True, "days": {}, "offset_min": 0, "offset_max": 0}})
+        assert "planning de l'évènement" in bot.feature_pause("excavations")  # aucune plage : les Fouilles attendent
+        assert bot.planning_pause() is not None
+    finally:
+        bot.scheduler._on = False
+
+
+def test_the_event_schedule_is_checked_and_kept_by_the_excavations_tab(game_client):
+    bad = game_client.put("/api/excavations/event", json={"schedule": {"enabled": True, "days": {"mon": [{"start": "25:00", "end": "26:00"}]}}})
+    assert bad.status_code == 422 and "Planning de l'évènement" in bad.text
+    ok = game_client.put("/api/excavations/event", json={"schedule": {"enabled": True, "days": ALL_DAY, "offset_min": 0, "offset_max": 10}})
+    assert ok.json()["schedule"]["offset_max"] == 10
+    _set(game_client)  # l'onglet Fouilles ne touche pas au planning de l'évènement
+    assert game_client.get("/api/excavations/event").json()["schedule"]["enabled"] is True
+
+
+def test_the_plan_follows_the_event_schedule_from_the_day_before():
+    from app.excavation_plan import simulate
+
+    general = {"enabled": True, "offset_min": 0, "offset_max": 0,
+               "days": {d: [{"start": "08:00", "end": "20:00"}] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}}
+    own = {"enabled": True, "offset_min": 0, "offset_max": 0, "days": ALL_DAY}
+    event = {"id": "ev1", "starts_at": NOW + 2 * DAY, "ends_at": NOW + 4 * DAY,
+             "goals": [{"family": "duration_3h", "progress": 0, "goal": 40, "targets": [40]}]}
+    base = simulate(event, [], 2, False, None, 0, 3600, True, general, NOW)
+    night = simulate(event, [], 2, False, None, 0, 3600, True, general, NOW, event_plan=own)
+    assert night["hours"] > base["hours"]  # le bot peut aussi relancer la nuit pendant l'évènement
+    from datetime import datetime
+    from app import planning
+    before = [it for it in night["lanes"][0] if it["end"] <= NOW + DAY - 3600]  # avant la veille : planning général
+    assert all(8 <= datetime.fromtimestamp(it["start"], planning.TIMEZONE).hour < 20 for it in before)

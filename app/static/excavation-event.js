@@ -97,9 +97,55 @@
     $("dig-plan-hours").textContent = `Heures de Fouilles réussies prévues pendant l'évènement : environ ${plan.hours} h.`;
   }
 
+  // ------------------------------------------------------------------ planning de l'évènement (Fouilles seulement)
+  const grid = window.weekGrid.create({ name: "Planning de l'évènement", onChange: () => { schedDirty = true; } });
+  $("dig-sched-grid").append(grid.element);
+  let schedDirty = false; // grille modifiée pas encore enregistrée : la relecture périodique ne l'écrase pas
+  ["dig-sched-offmin", "dig-sched-offmax"].forEach((id) => $(id).addEventListener("input", () => { schedDirty = true; }));
+  $("dig-sched-on").addEventListener("change", () => { schedDirty = true; $("dig-sched-details").hidden = !$("dig-sched-on").checked; });
+
+  function renderSchedule(data) {
+    if (schedDirty || !data.schedule) return;
+    $("dig-sched-on").checked = !!data.schedule.enabled;
+    $("dig-sched-details").hidden = !data.schedule.enabled;
+    $("dig-sched-offmin").value = data.schedule.offset_min;
+    $("dig-sched-offmax").value = data.schedule.offset_max;
+    grid.set(data.schedule.days, null);
+  }
+
+  function planSentence(plan) {
+    if (!plan || !plan.lanes.length) return "Stratégie recalculée : aucun plan (pas d'évènement suivi ou évènement non pris en compte).";
+    const tiers = plan.goals.reduce((n, g) => n + (g.tiers || []).filter((at) => at !== null).length, 0);
+    const total = plan.goals.reduce((n, g) => n + (g.tiers || []).length, 0);
+    return `Stratégie recalculée : environ ${plan.hours} h de Fouilles réussies` + (total ? `, ${tiers} paliers sur ${total}.` : ".");
+  }
+
+  $("dig-compute").addEventListener("click", async () => {
+    const problems = grid.errors();
+    const msg = $("dig-compute-msg");
+    if (problems.length) { msg.textContent = `À corriger : ${problems.join(" · ")}`; msg.className = "msg error"; return; }
+    const schedule = { enabled: $("dig-sched-on").checked, days: grid.get(),
+      offset_min: Number($("dig-sched-offmin").value) || 0, offset_max: Number($("dig-sched-offmax").value) || 0 };
+    $("dig-compute").disabled = true;
+    msg.textContent = "Calcul…"; msg.className = "msg";
+    try {
+      const res = await fetch(api, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ schedule }) });
+      const body = await res.json();
+      if (!res.ok) throw new Error(Array.isArray(body.detail) ? body.detail.join(" · ") : "Refusé.");
+      schedDirty = false;
+      render(body);
+      msg.textContent = planSentence(body.plan); msg.className = "msg ok";
+    } catch (err) {
+      msg.textContent = err.message && err.message !== "Failed to fetch" ? err.message : "Le bot ne répond pas : rien n'est enregistré.";
+      msg.className = "msg error";
+    }
+    $("dig-compute").disabled = false;
+  });
+
   function render(data) {
     const ev = data.event;
     renderPlan(data.plan, ev);
+    renderSchedule(data);
     showName((ev && ev.title) || DEFAULT_NAME);
     $("dig-status").textContent = statusText(ev, data.enabled);
     $("dig-search-msg").textContent = ev && ev.search_note ? `Dernière recherche (${when(ev.searched_at)}) : ${ev.search_note}` : "";

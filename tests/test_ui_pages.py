@@ -785,6 +785,34 @@ def test_excavation_event_tab_has_a_manual_search_and_its_settings(ui):
     assert errors == []
 
 
+def test_excavation_event_schedule_and_strategy_button(ui):
+    """GRAZI-289 (18/12) : planning propre aux Fouilles pendant l'évènement, puis « Calculer la stratégie »."""
+    page, errors, app = ui
+    store = app.state.bot.excavations
+    store.replace({"duration": 3, "units": {"Mineur": 1}, "planets": [{"name": "P1", "copies": 2}], "mira": "", "delay_min": 1, "delay_max": 5})
+    now = time.time()
+    store.set_event({"id": "ev4", "title": "L’Appel des Profondeurs", "starts_at": now + 2 * 86400, "ends_at": now + 5 * 86400, "fetched_at": None,
+                     "goals": [{"family": "duration_6h", "progress": 0, "goal": 6, "left": 6, "targets": [3, 6]}]})
+    page.goto(page.base + "/reglages#digevent")
+    page.reload()
+    page.click("#tab-digevent")
+    page.wait_for_selector("#dig-sched-on", state="visible")
+    assert not page.is_checked("#dig-sched-on") and page.is_hidden("#dig-sched-details")
+    page.check("#dig-sched-on")
+    assert page.is_visible("#dig-sched-details")
+    for day in ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"):
+        field = page.locator(f"#dig-sched-grid input[aria-label*='{day}']")
+        field.fill("0-23:45")
+        field.dispatch_event("change")
+    page.click("#dig-compute")
+    page.wait_for_function("document.getElementById('dig-compute-msg').textContent.startsWith('Stratégie recalculée')", timeout=8000)
+    saved = store.get()["event_schedule"]
+    assert saved["enabled"] is True and saved["days"]["wed"], saved
+    assert "paliers sur 2" in page.text_content("#dig-compute-msg")
+    page.locator("#panel-digevent").screenshot(path="/tmp/gz289_sim/planning-evenement.png")
+    assert errors == []
+
+
 def test_excavation_panel_sets_departure_planets_and_the_duration_and_team_of_each_excavation(ui):
     page, errors, app = ui
     egide, concorde = "6-79-Egide", "8-50-Concorde"

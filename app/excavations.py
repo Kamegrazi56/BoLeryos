@@ -30,7 +30,9 @@ Réglages :
     Fouilles, le bot choisit la durée de chaque Fouille pour finir les objectifs (voir `excavation_event`) ; la relance groupée
     et la longue fouille pendant sommeil sont alors suspendues ;
   - `event_pre` : « Fouilles de 24 h la veille de l'ouverture » (cochée par défaut) ; `event_margin_min` : marge (minutes) entre
-    la fin d'une Fouille et la fin de l'évènement (60 par défaut, une Fouille peut être retardée).
+    la fin d'une Fouille et la fin de l'évènement (60 par défaut, une Fouille peut être retardée) ;
+  - `event_schedule` : planning propre aux Fouilles pendant l'évènement, veille comprise (même format que le planning général ;
+    `enabled` faux : le planning général s'applique). Il remplace le planning général pour les Fouilles seulement.
 Le nombre de Fouilles réglées peut dépasser ce que le jeu permet à la fois (« Fouilles actives » : N / 6) ou ce que les sites
 libres d'une planète offrent : le bot traite les planètes dans l'ordre, lance ce qui est possible et laisse le reste attendre.
 L'ancien format (`lines` : planète, équipe, durée, places, Mira) est encore lu et converti.
@@ -53,6 +55,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import planning
 from .planning import local_date
 
 FILE_NAME = "excavations.json"
@@ -84,6 +87,8 @@ DEFAULT_SETTINGS: dict = {
     "event_auto": True,  # pendant un évènement de Fouilles, le bot choisit la durée de chaque Fouille (GRAZI-289)
     "event_pre": True,  # dans les 24 h avant l'ouverture, Fouilles de 24 h qui finissent après l'ouverture
     "event_margin_min": DEFAULT_EVENT_MARGIN_MINUTES,  # une Fouille doit finir au moins cette marge avant la fin de l'évènement
+    # Planning propre aux Fouilles pendant l'évènement (veille comprise), à la place du planning général (demande du 18/12/2026)
+    "event_schedule": copy.deepcopy(planning.DEFAULT_SETTINGS),
     "recheck_min": DEFAULT_RECHECK_MINUTES,  # vérification de secours, en minutes ; 0 = désactivée
     "recheck_kept_min": DEFAULT_RECHECK_MINUTES,  # dernier délai choisi, retrouvé en recochant la case
 }
@@ -244,6 +249,11 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
     if not _int_in(margin, 0, MAX_EVENT_MARGIN_MINUTES):
         errors.append(f"Marge avant la fin de l'évènement : de 0 à {MAX_EVENT_MARGIN_MINUTES} minutes.")
         margin = DEFAULT_EVENT_MARGIN_MINUTES
+    try:
+        schedule = planning.validate(data.get("event_schedule") or planning.DEFAULT_SETTINGS)
+    except planning.PlanningError as exc:
+        errors.extend(f"Planning de l'évènement : {e}" for e in exc.errors)
+        schedule = copy.deepcopy(planning.DEFAULT_SETTINGS)
     recheck = data.get("recheck_min", DEFAULT_RECHECK_MINUTES)  # absent (anciens réglages) : 30 minutes comme avant
     if not _int_in(recheck, 0, MAX_DELAY_MINUTES):
         errors.append(f"Vérification de secours : de 1 à {MAX_DELAY_MINUTES} minutes, ou 0 pour la désactiver.")
@@ -253,7 +263,8 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
         kept = DEFAULT_RECHECK_MINUTES  # absent ou illisible : 30 minutes, sans refuser l'enregistrement
     out = {**common, "copies": copies, "fouilles": fouilles, "planets": planets, "per_slot": per_slot, "mira": mira,
            "delay_min": delay_min, "delay_max": delay_max, "max_rt": max_rt, "long_sleep": long_sleep, "sync": sync,
-           "event_auto": event_auto, "event_pre": event_pre, "event_margin_min": margin, "recheck_min": recheck, "recheck_kept_min": kept}
+           "event_auto": event_auto, "event_pre": event_pre, "event_margin_min": margin,
+           "event_schedule": schedule, "recheck_min": recheck, "recheck_kept_min": kept}
     if not errors:  # chaque Fouille qui partira doit avoir une équipe complète
         for slot in slots(out, [] if planets else ["toutes les planètes"]):
             problem = _team_problem(slot["units"])
@@ -403,12 +414,23 @@ class ExcavationStore:
                 errors.append("Case de l'évènement : oui ou non.")
         if "event_margin_min" in patch and not _int_in(patch["event_margin_min"], 0, MAX_EVENT_MARGIN_MINUTES):
             errors.append(f"Marge avant la fin de l'évènement : de 0 à {MAX_EVENT_MARGIN_MINUTES} minutes.")
+        if "event_schedule" in patch:
+            try:
+                patch = {**patch, "event_schedule": planning.validate(patch["event_schedule"])}
+            except planning.PlanningError as exc:
+                errors.extend(f"Planning de l'évènement : {e}" for e in exc.errors)
         if errors:
             raise ExcavationError(errors)
-        keys = ("event_auto", "event_pre", "event_margin_min")
+        keys = ("event_auto", "event_pre", "event_margin_min", "event_schedule")
         self._settings = {**self._settings, **{k: patch[k] for k in keys if k in patch}}
         self._save()
         return self.get()
+
+    def event_schedule(self, now: float | None = None) -> dict | None:
+        """Planning propre aux Fouilles s'il s'applique maintenant (évènement suivi en cours ou veille, planning coché), sinon None
+        (le planning général s'applique)."""
+        schedule = self._settings.get("event_schedule") or {}
+        return copy.deepcopy(schedule) if schedule.get("enabled") and self.event_running(now) else None
 
     def set_event(self, event: dict | None) -> None:
         if event != self._event:

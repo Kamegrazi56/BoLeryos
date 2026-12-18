@@ -298,7 +298,12 @@ class BotSession:
     def feature_pause(self, feature_id: str) -> str | None:
         """Pourquoi une fonctionnalité ne doit rien lancer maintenant : hors du planning général (sauf si sa case
         « Fonctionner hors planning » est cochée), ou hors de ses horaires propres (Piratage, Exploration)."""
-        if not self.scheduler.store.ignores_planning(feature_id):
+        own = self._event_schedule(feature_id)
+        if own is not None:  # évènement de Fouilles : son planning propre remplace le planning général (GRAZI-289)
+            reason = self._own_planning_off(own)
+            if reason:
+                return reason
+        elif not self.scheduler.store.ignores_planning(feature_id):
             reason = self._planning_off()
             if reason:
                 return reason
@@ -308,7 +313,11 @@ class BotSession:
         """Secondes avant que la fonctionnalité puisse de nouveau lancer (0 : tout de suite ; None : aucune plage prévue).
         Estimation : on attend la plus tardive des deux reprises (planning général, horaires propres)."""
         waits = [self.feature_hours.resume_in(feature_id)]
-        if not self.scheduler.store.ignores_planning(feature_id) and self._planning_off():
+        own = self._event_schedule(feature_id)
+        if own is not None:
+            if self._own_planning_off(own):
+                waits.append(planning.resume_in(own))
+        elif not self.scheduler.store.ignores_planning(feature_id) and self._planning_off():
             waits.append(planning.resume_in(self.planning.get()))
         return None if None in waits else max(waits)
 
@@ -319,11 +328,28 @@ class BotSession:
             return None
         return planning.pause_reason(self.planning.get())
 
+    def _event_schedule(self, feature_id: str) -> dict | None:
+        """Planning propre aux Fouilles pendant l'évènement suivi (veille comprise), s'il est coché ; None sinon."""
+        return self.excavations.event_schedule() if feature_id == "excavations" else None
+
+    def _own_planning_off(self, schedule: dict) -> str | None:
+        """Comme `_planning_off`, avec un planning propre à une fonctionnalité."""
+        if not self.scheduler.on or self._manual or self.errant_probe.running:
+            return None
+        reason = planning.pause_reason(schedule)
+        return f"planning de l'évènement : {reason}" if reason else None
+
+    def _event_keeps_game_open(self) -> bool:
+        """Les Fouilles sont activées et leur planning d'évènement est dans une plage : le jeu reste ouvert pour elles."""
+        own = self._event_schedule("excavations")
+        return own is not None and self.scheduler.store.get("excavations")["enabled"] and self._own_planning_off(own) is None
+
     def planning_pause(self) -> str | None:
         """Hors planning : rien ne tourne et la page du jeu est fermée (None : le jeu reste ouvert). Le jeu reste aussi
         ouvert tant qu'une fonctionnalité activée a la case « Fonctionner hors planning » : elle seule travaille alors."""
         reason = self._planning_off()
-        if reason and (self.scheduler.store.any_ignores_planning() or self.errant_scan.running or self.quest_pass.scanning):
+        if reason and (self.scheduler.store.any_ignores_planning() or self.errant_scan.running or self.quest_pass.scanning
+                       or self._event_keeps_game_open()):
             return None  # un scan des Errants ou un relevé des quêtes en cours garde le jeu ouvert (il le rouvre s'il était fermé) puis le rend
         return reason
 
