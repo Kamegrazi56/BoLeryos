@@ -45,8 +45,11 @@
     const ticks = [];
     const first = new Date(view.from * 1000);
     first.setHours(24, 0, 0, 0); // minuit suivant (heure du navigateur)
+    const opening = ev.starts_at > view.from ? view.pct(ev.starts_at) : null;
     for (let t = first.getTime() / 1000; t < view.to; t += DAY) {
-      ticks.push(el("span", { textContent: new Date(t * 1000).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric" }), style: `left:${view.pct(t)}%` }));
+      if (opening !== null && Math.abs(view.pct(t) - opening) < 6) continue; // « ouverture » prend la place du jour voisin
+      const edge = view.pct(t) > 94 ? ";transform:translateX(-100%)" : ""; // au bord droit : le texte reste dans la frise
+      ticks.push(el("span", { textContent: new Date(t * 1000).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric" }), style: `left:${view.pct(t)}%${edge}` }));
     }
     if (ev.starts_at > view.from) ticks.push(el("span", { className: "open", textContent: "ouverture", style: `left:${view.pct(ev.starts_at)}%` }));
     $("dig-plan-axis").replaceChildren(...ticks);
