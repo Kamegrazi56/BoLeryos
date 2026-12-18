@@ -78,13 +78,14 @@ class _Counter:
 
 def simulate(event: dict, running: list[dict], slots: int, mira: bool, cut: float | None, delay_s: float, margin_s: float,
              pre: bool, plan: dict | None, now: float, base_hours: int = 3, long_sleep: bool = False,
-             event_plan: dict | None = None) -> dict:
+             event_plan: dict | None = None, arrival: float | None = None) -> dict:
     """Plan prévu jusqu'à la fin de l'évènement.
 
     `event` : évènement suivi (starts_at, ends_at, goals [{family, progress, goal}]) ; `running` : Fouilles en cours
     [{"end", "duration", "hero"}] ; `slots` : Fouilles en même temps ; `mira` : la Fouille 1 part avec Mira ; `base_hours` :
     durée réglée dans l'onglet Fouilles (utilisée avant la veille) ; `event_plan` : planning propre aux Fouilles pendant
-    l'évènement (veille comprise), à la place de `plan` à partir du départ de la veille ; None : jour et nuit (comme le bot).
+    l'évènement (veille comprise), à la place de `plan` à partir du départ de la veille ; None : jour et nuit (comme le bot) ;
+    `arrival` : arrivée de la première vague (défaut : 15 min après l'ouverture).
     Renvoie {"lanes": [[{start, end, hours, phase}]], "goals": [{family, goal, reached}], "hours": total prévu}."""
     starts, ends = event.get("starts_at") or now, event.get("ends_at")
     if not ends or ends <= now or slots < 1:
@@ -94,7 +95,8 @@ def simulate(event: dict, running: list[dict], slots: int, mira: bool, cut: floa
     lanes: list[list[dict]] = [[] for _ in range(slots)]
     pending: list[dict] = []  # Fouilles prévues pas encore finies : {"end", "hours", "mira"}
     free = [now] * slots
-    window = starts - (24 * 3600 - 15 * 60 if pre else 0)  # départ de la veille : planning de l'évènement (ou jour et nuit)
+    arrival = arrival or starts + 15 * 60
+    window = arrival - 24 * 3600 if pre else starts  # départ de la veille : planning de l'évènement (ou jour et nuit)
     for k, r in enumerate(sorted(running, key=lambda r: r["end"])[:slots]):
         pending.append({"end": r["end"], "hours": r["duration"], "mira": bool(r.get("hero"))})
         free[k] = r["end"] + delay_s
@@ -111,13 +113,19 @@ def simulate(event: dict, running: list[dict], slots: int, mira: bool, cut: floa
             counter.finish(p["hours"], p["end"], p["mira"])
         hero = mira and k == 0
         base = _base(base_hours, t, here, delay_s, long_sleep)
-        departure = veille_departure(starts, hero, cut) if pre else 0.0
+        departure = veille_departure(arrival, hero, cut) if pre else 0.0
         if t < departure:  # la place doit être libre au départ de la veille : Fouille raccourcie, ou attente
             shorter = approach_duration(t, base, departure, delay_s)
             if shorter == 0:
                 free[k] = departure
                 continue
             base = shorter or base
+        if t < departure:  # pas encore l'heure de la veille : durée réglée (raccourcie), jamais la Fouille de la veille
+            end = t + base * 3600 * (share if hero else 1.0)
+            lanes[k].append({"start": t, "end": end, "hours": base, "phase": "réglages", "mira": hero})
+            pending.append({"end": end, "hours": base, "mira": hero})
+            free[k] = end + delay_s
+            continue
         if t >= starts and not counter.goal:  # objectifs illisibles pendant l'évènement : rotation des durées, comme le bot
             choice, phase = _rotation(k, t, ends, margin_s)
         else:

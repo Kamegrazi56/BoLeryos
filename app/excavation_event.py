@@ -34,8 +34,11 @@ début) ; la Fouille avec Mira prend la plus courte durée qui finit après l'ou
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
+TIMEZONE = ZoneInfo("Europe/Paris")  # comme planning.TIMEZONE (évite une importation circulaire)
 ARCHETYPE = "excavation_event"
 CACHE_KEY = "aleryos:runtime-events-cache:v1"
 MIRA = "mira"  # famille « Fouilles avec Mira »
@@ -194,11 +197,26 @@ def pre_event_duration(mira: bool, now: float, starts_at: float, cut: float | No
     return late[-1], "avant l'ouverture, compte dès le début"
 
 
-def veille_departure(starts_at: float, mira: bool, cut: float | None) -> float:
-    """Heure de départ de la Fouille de 24 h de la veille pour qu'elle arrive 15 min après l'ouverture (demande du joueur,
-    18/12/2026 : la première Fouille doit arriver tôt dans la nuit). Mira raccourcit la Fouille : elle part un peu plus tard."""
+HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def arrival_at(starts_at: float, hhmm: str | None) -> float:
+    """Heure d'arrivée de la première vague (Fouilles de 24 h de la veille), choisie par le joueur : « HH:MM » le jour de
+    l'ouverture (heure de Paris). Vide, illisible ou moins de 15 min après l'ouverture : 15 min après l'ouverture."""
+    default = starts_at + PRE_MARGIN_SECONDS
+    if not isinstance(hhmm, str) or not HHMM.match(hhmm):
+        return default
+    day = datetime.fromtimestamp(starts_at, TIMEZONE).date()
+    hour, minute = (int(x) for x in hhmm.split(":"))
+    at = datetime(day.year, day.month, day.day, hour, minute, tzinfo=TIMEZONE).timestamp()
+    return at if at >= default else default  # avant ouverture + 15 min, la Fouille de 24 h ne compterait pas sûrement
+
+
+def veille_departure(arrival: float, mira: bool, cut: float | None) -> float:
+    """Heure de départ de la Fouille de 24 h de la veille pour qu'elle arrive à l'heure choisie (demande du joueur, 18/12/2026).
+    Mira raccourcit la Fouille : elle part un peu plus tard."""
     share = 1 - ((cut if cut is not None else DEFAULT_MIRA_CUT) if mira else 0.0)
-    return starts_at + PRE_MARGIN_SECONDS - 24 * 3600 * share
+    return arrival - 24 * 3600 * share
 
 
 def approach_duration(now: float, hours: int, departure: float, delay_seconds: float) -> int | None:

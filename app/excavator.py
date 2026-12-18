@@ -516,6 +516,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
                         "launched_at": now, "cycle": new_cycle(slot, wanted, tracked, now), "hero": ", avec Mira Venn" in sentence,
                         "event": (self._event or self._pre or {}).get("id")})
         self.store.set_tracked(tracked)
+        self.after_launch(slot)  # stratégie de l'évènement : cette Fouille prévue est partie
         busy.add(site)
         return "", sentence
 

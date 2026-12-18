@@ -114,37 +114,126 @@
   }
 
   function planSentence(plan) {
-    if (!plan || !plan.lanes.length) return "Stratégie recalculée : aucun plan (pas d'évènement suivi ou évènement non pris en compte).";
+    if (!plan || !plan.lanes.length) return "aucun plan (pas d'évènement suivi ou évènement non pris en compte).";
     const tiers = plan.goals.reduce((n, g) => n + (g.tiers || []).filter((at) => at !== null).length, 0);
     const total = plan.goals.reduce((n, g) => n + (g.tiers || []).length, 0);
-    return `Stratégie recalculée : environ ${plan.hours} h de Fouilles réussies` + (total ? `, ${tiers} paliers sur ${total}.` : ".");
+    return `environ ${plan.hours} h de Fouilles réussies` + (total ? `, ${tiers} paliers sur ${total}.` : ".");
   }
 
-  $("dig-compute").addEventListener("click", async () => {
-    const problems = grid.errors();
-    const msg = $("dig-compute-msg");
-    if (problems.length) { msg.textContent = `À corriger : ${problems.join(" · ")}`; msg.className = "msg error"; return; }
-    const schedule = { enabled: $("dig-sched-on").checked, days: grid.get(),
-      offset_min: Number($("dig-sched-offmin").value) || 0, offset_max: Number($("dig-sched-offmax").value) || 0 };
-    $("dig-compute").disabled = true;
-    msg.textContent = "Calcul…"; msg.className = "msg";
+  // Appel au bot avec un message sous le bouton : renvoie la réponse (et redessine l'onglet), ou null en cas de refus.
+  async function call(method, path, payload, msgId, busyText) {
+    const msg = $(msgId);
+    msg.textContent = busyText; msg.className = "msg";
     try {
-      const res = await fetch(api, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ schedule }) });
+      const res = await fetch(api + path, { method, headers: { "Content-Type": "application/json" }, body: payload ? JSON.stringify(payload) : undefined });
       const body = await res.json();
       if (!res.ok) throw new Error(Array.isArray(body.detail) ? body.detail.join(" · ") : "Refusé.");
-      schedDirty = false;
       render(body);
-      msg.textContent = planSentence(body.plan); msg.className = "msg ok";
+      return body;
     } catch (err) {
       msg.textContent = err.message && err.message !== "Failed to fetch" ? err.message : "Le bot ne répond pas : rien n'est enregistré.";
       msg.className = "msg error";
+      return null;
     }
-    $("dig-compute").disabled = false;
+  }
+  const done = (msgId, text) => { $(msgId).textContent = text; $(msgId).className = "msg ok"; };
+
+  // ------------------------------------------------------------------ 1. arrivée de la première vague
+  let arrivalDirty = false;
+  $("dig-arrival").addEventListener("input", () => { arrivalDirty = true; });
+  $("dig-arrival").addEventListener("change", async () => {
+    const body = await call("PUT", "", { arrival: $("dig-arrival").value || "" }, "dig-arrival-msg", "Enregistrement…");
+    arrivalDirty = false;
+    if (body) done("dig-arrival-msg", `Enregistré : arrivée ${body.arrival_at ? when(body.arrival_at) : "15 min après l'ouverture"}. Recalculez la stratégie pour en tenir compte.`);
+  });
+  function renderArrival(data) {
+    if (arrivalDirty || document.activeElement === $("dig-arrival")) return;
+    $("dig-arrival").value = data.arrival || "";
+    if (!$("dig-arrival-msg").classList.contains("ok") && !$("dig-arrival-msg").classList.contains("error")) {
+      $("dig-arrival-msg").textContent = data.arrival_at ? `Arrivée prévue : ${when(data.arrival_at)}.` : "";
+    }
+  }
+
+  // ------------------------------------------------------------------ 2. stratégie : calcul, état, modification
+  let editLanes = null; // copie modifiable de la stratégie (null : rien en cours de modification)
+  $("dig-strategy").addEventListener("click", async () => {
+    $("dig-strategy").disabled = true;
+    const body = await call("POST", "/strategy", null, "dig-strategy-msg", "Calcul…");
+    if (body) { editLanes = null; done("dig-strategy-msg", `Stratégie calculée et enregistrée : ${planSentence(body.plan)}`); }
+    $("dig-strategy").disabled = false;
+  });
+  $("dig-strategy-clear").addEventListener("click", async () => {
+    const body = await call("DELETE", "/strategy", null, "dig-strategy-msg", "Effacement…");
+    if (body) { editLanes = null; done("dig-strategy-msg", body.message); }
+  });
+
+  function renderStrategyState(plan) {
+    const state = $("dig-strategy-state");
+    if (!plan) { state.textContent = ""; return; }
+    state.textContent = plan.source === "strategy"
+      ? `Stratégie enregistrée (calculée le ${when(plan.computed_at)}${plan.edited ? ", modifiée par vous" : ""}) : le bot la suit — ${planSentence(plan)}`
+      : `Aperçu (pas encore de stratégie enregistrée) : cliquez « Calculer la stratégie » pour que le bot la suive — ${planSentence(plan)}`;
+  }
+
+  // Une ligne par place : chaque Fouille prévue avec sa durée (modifiable) et un bouton ✕ (sauf si elle est déjà partie).
+  function renderEdit(plan) {
+    const box = $("dig-edit");
+    box.hidden = !plan || plan.source !== "strategy";
+    if (box.hidden || editLanes) return; // modification en cours : la relecture périodique ne l'écrase pas
+    editLanes = null;
+    drawEdit(plan.keys.map((key, k) => ({ ...key, items: plan.lanes[k].map((it) => ({ start: it.start, hours: it.hours, launched: it.launched })) })), false);
+  }
+  function drawEdit(lanes, dirty) {
+    if (dirty) editLanes = lanes;
+    $("dig-edit-lanes").replaceChildren(...lanes.map((lane, k) => {
+      const row = el("div", { className: "plan-edit-lane" });
+      row.append(el("span", { className: "plan-edit-name", textContent: `${lane.planet}, Fouille ${lane.index + 1}${lane.mira ? " · Mira" : ""}` }));
+      lane.items.forEach((it, i) => row.append(editChip(lanes, k, i, it)));
+      return row;
+    }));
+  }
+  function editChip(lanes, k, i, it) {
+    const chip = el("span", { className: "plan-edit-item" + (it.launched ? " launched" : "") });
+    chip.append(el("span", { textContent: short(it.start) }));
+    if (it.launched) { chip.append(el("span", { textContent: ` ${it.hours} h (partie)` })); return chip; }
+    const select = el("select", { ariaLabel: `Durée de la Fouille prévue le ${short(it.start)}, ${lanes[k].planet} Fouille ${lanes[k].index + 1}` });
+    select.replaceChildren(...[3, 6, 12, 24].map((h) => el("option", { value: String(h), textContent: `${h} h` })));
+    select.value = String(it.hours);
+    select.addEventListener("change", () => { const copy = clone(lanes); copy[k].items[i].hours = Number(select.value); drawEdit(copy, true); });
+    const drop = el("button", { type: "button", className: "secondary", textContent: "✕", ariaLabel: `Retirer la Fouille prévue le ${short(it.start)}` });
+    drop.addEventListener("click", () => { const copy = clone(lanes); copy[k].items.splice(i, 1); drawEdit(copy, true); });
+    chip.append(select, drop);
+    return chip;
+  }
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  $("dig-edit-save").addEventListener("click", async () => {
+    if (!editLanes) { done("dig-edit-msg", "Aucune modification."); return; }
+    const lanes = editLanes;
+    const body = await call("PUT", "/strategy", { lanes }, "dig-edit-msg", "Enregistrement…");
+    if (body) { editLanes = null; renderEdit(body.plan); done("dig-edit-msg", `Modifications enregistrées : ${planSentence(body.plan)}`); }
+  });
+
+  // ------------------------------------------------------------------ 3. planning de l'évènement : calcul ou retouche
+  $("dig-sched-compute").addEventListener("click", async () => {
+    schedDirty = false;
+    const body = await call("POST", "/schedule", null, "dig-sched-msg", "Calcul…");
+    if (body) done("dig-sched-msg", "Planning calculé à partir des départs de la stratégie et enregistré (coché).");
+  });
+  $("dig-sched-save").addEventListener("click", async () => {
+    const problems = grid.errors();
+    if (problems.length) { $("dig-sched-save-msg").textContent = `À corriger : ${problems.join(" · ")}`; $("dig-sched-save-msg").className = "msg error"; return; }
+    const schedule = { enabled: $("dig-sched-on").checked, days: grid.get(),
+      offset_min: Number($("dig-sched-offmin").value) || 0, offset_max: Number($("dig-sched-offmax").value) || 0 };
+    const body = await call("PUT", "", { schedule }, "dig-sched-save-msg", "Enregistrement…");
+    if (body) { schedDirty = false; renderSchedule(body); done("dig-sched-save-msg", "Planning enregistré."); }
   });
 
   function render(data) {
     const ev = data.event;
     renderPlan(data.plan, ev);
+    renderStrategyState(data.plan);
+    renderEdit(data.plan);
+    renderArrival(data);
     renderSchedule(data);
     showName((ev && ev.title) || DEFAULT_NAME);
     $("dig-status").textContent = statusText(ev, data.enabled);

@@ -41,8 +41,6 @@ from .quantities import LineError
 from .explorations import METHODS, PILLAR_UNITS, ExplorationError
 from .excavations import DURATIONS as EXCAVATION_DURATIONS
 from .excavations import DEFAULT_SETTINGS as EXCAVATION_DEFAULTS
-from .excavations import slots as excavation_slots
-from .excavation_plan import simulate as simulate_excavation_plan
 from .excavations import MAX_TEAM as EXCAVATION_MAX_TEAM
 from .excavations import UNITS as EXCAVATION_UNITS
 from .excavations import ExcavationError
@@ -68,6 +66,7 @@ from .combat_recycle_routes import install_combat_recycle
 from .device_routes import install_devices
 from .points_routes import install_points
 from .foundry_routes import install_foundry
+from .excavation_event_routes import install_excavation_event
 from .ruin_routes import install_ruins
 from .feature_hours import FEATURES as FEATURE_HOURS
 from .feature_hours import FeatureHoursError
@@ -229,13 +228,6 @@ class ExcavationRequest(ExcavationSend):  # durée + équipe : l'envoi commun
     event_margin_min: int | None = Field(default=None, ge=0, le=100_000)
     recheck_min: int = Field(default=30, ge=0, le=100_000)  # vérification de secours en minutes (0 : désactivée)
     recheck_kept_min: int = Field(default=30, ge=0, le=100_000)  # dernier délai choisi, gardé quand elle est désactivée
-
-
-class ExcavationEventRequest(BaseModel):
-    enabled: bool | None = None  # le bot prend en compte l'évènement de Fouilles (GRAZI-289)
-    pre: bool | None = None  # Fouilles de 24 h la veille de l'ouverture
-    margin_min: int | None = Field(default=None, ge=0, le=100_000)  # marge avant la fin de l'évènement
-    schedule: dict | None = None  # planning propre aux Fouilles pendant l'évènement (format du planning général)
 
 
 class SlotsRequest(BaseModel):
@@ -950,57 +942,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if data[key] is None:
                 data[key] = current.get(key, EXCAVATION_DEFAULTS[key])
         data["event_schedule"] = current.get("event_schedule", EXCAVATION_DEFAULTS["event_schedule"])
+        data["event_arrival"] = current.get("event_arrival", "")
         try:
             bot.excavations.replace(data, _known_planets())
         except ExcavationError as exc:
             raise HTTPException(422, detail=exc.errors) from exc
         return JSONResponse(_excavations_payload(), headers=NO_STORE)
 
-    # --- Évènement de Fouilles « Appel des profondeurs » (GRAZI-289) : une case, le nom lu dans le jeu -----------
-    def _excavation_event_payload() -> dict:
-        s = bot.excavations.get()
-        return {"enabled": s.get("event_auto", True), "pre": s.get("event_pre", True), "margin_min": s.get("event_margin_min", 60),
-                "schedule": s.get("event_schedule"), "global_planning": bot.planning.get(),
-                "event": bot.excavations.event(), "seen": bot.excavator.seen, "searching": bot.excavator.searching,
-                "plan": _excavation_plan(s)}
-
-    def _excavation_plan(s: dict) -> dict | None:
-        """Plan prévu de l'évènement suivi (voir excavation_plan), recalculé à chaque lecture de l'onglet. None : rien à prévoir."""
-        event = bot.excavations.event()
-        if not event or not event.get("id") or not s.get("event_auto", True):
-            return None
-        now = time.time()
-        wanted = len(excavation_slots(s, _known_planets()))
-        cap = bot.excavations.daily().get("max_active") or wanted
-        running = [t for t in bot.excavations.tracked() if t.get("end", 0) > now]
-        plan = None if bot.scheduler.store.ignores_planning("excavations") else bot.planning.get()
-        own = s.get("event_schedule") or {}
-        out = simulate_excavation_plan(event, running, min(wanted, cap), bool(s.get("mira")), bot.excavations.mira_cut(),
-                                       (s.get("delay_min") or 0) * 60, s.get("event_margin_min", 60) * 60, s.get("event_pre", True),
-                                       plan, now, s.get("duration", 3), bool(s.get("long_sleep")),
-                                       own if own.get("enabled") else None)
-        return {**out, "now": now}
-
-    @app.get("/api/excavations/event")
-    async def api_excavation_event():
-        return JSONResponse(_excavation_event_payload(), headers=NO_STORE)
-
-    @app.put("/api/excavations/event")
-    async def api_excavation_event_put(body: ExcavationEventRequest, request: Request):
-        _check_origin(request)
-        patch = {"event_auto": body.enabled, "event_pre": body.pre, "event_margin_min": body.margin_min, "event_schedule": body.schedule}
-        try:
-            bot.excavations.set_event_settings({k: v for k, v in patch.items() if v is not None})
-        except ExcavationError as exc:
-            raise HTTPException(422, detail=exc.errors) from exc
-        return JSONResponse(_excavation_event_payload(), headers=NO_STORE)
-
-    @app.post("/api/excavations/event/search")
-    async def api_excavation_event_search(request: Request):
-        """Bouton « Rechercher l'évènement » : le bot ouvre la page Missions et retient le prochain évènement de Fouilles."""
-        _check_origin(request)
-        await bot.excavator.search_event()
-        return JSONResponse(_excavation_event_payload(), headers=NO_STORE)
+    # --- Évènement de Fouilles (GRAZI-289) : voir excavation_event_routes -----------
+    install_excavation_event(app, bot, _check_origin, _known_planets)
 
     @app.post("/api/excavations/scan")
     async def api_excavations_scan(request: Request):

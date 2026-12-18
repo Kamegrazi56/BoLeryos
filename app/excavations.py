@@ -31,6 +31,7 @@ Réglages :
     et la longue fouille pendant sommeil sont alors suspendues ;
   - `event_pre` : « Fouilles de 24 h la veille de l'ouverture » (cochée par défaut) ; `event_margin_min` : marge (minutes) entre
     la fin d'une Fouille et la fin de l'évènement (60 par défaut, une Fouille peut être retardée) ;
+  - `event_arrival` : heure d'arrivée de la première vague (Fouilles de 24 h de la veille) le jour de l'ouverture ;
   - `event_schedule` : planning propre aux Fouilles pendant l'évènement, veille comprise (même format que le planning général ;
     `enabled` faux : le planning général s'applique). Il remplace le planning général pour les Fouilles seulement.
 Le nombre de Fouilles réglées peut dépasser ce que le jeu permet à la fois (« Fouilles actives » : N / 6) ou ce que les sites
@@ -56,6 +57,7 @@ import time
 from pathlib import Path
 
 from . import planning
+from .excavation_event import HHMM, arrival_at
 from .planning import local_date
 
 FILE_NAME = "excavations.json"
@@ -71,7 +73,6 @@ DEFAULT_RECHECK_MINUTES = 30  # vérification de secours : délai maximal entre 
 MAX_RT = 1_000_000_000  # plafond de coût en RT par Fouille accepté dans les réglages
 DEFAULT_EVENT_MARGIN_MINUTES = 60
 MAX_EVENT_MARGIN_MINUTES = 12 * 60
-PRE_EVENT_SECONDS = 24 * 3600 - 15 * 60  # départ de la Fouille de 24 h de la veille (elle arrive 15 min après l'ouverture)
 SITES_KEPT = 10  # sites libres les plus proches gardés par planète au relevé du jour
 DEFAULT_SETTINGS: dict = {
     "duration": DURATIONS[0], "units": {},  # envoi commun
@@ -89,6 +90,7 @@ DEFAULT_SETTINGS: dict = {
     "event_margin_min": DEFAULT_EVENT_MARGIN_MINUTES,  # une Fouille doit finir au moins cette marge avant la fin de l'évènement
     # Planning propre aux Fouilles pendant l'évènement (veille comprise), à la place du planning général (demande du 18/12/2026)
     "event_schedule": copy.deepcopy(planning.DEFAULT_SETTINGS),
+    "event_arrival": "",  # « HH:MM » : arrivée de la première vague le jour de l'ouverture ("" : 15 min après l'ouverture)
     "recheck_min": DEFAULT_RECHECK_MINUTES,  # vérification de secours, en minutes ; 0 = désactivée
     "recheck_kept_min": DEFAULT_RECHECK_MINUTES,  # dernier délai choisi, retrouvé en recochant la case
 }
@@ -254,6 +256,10 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
     except planning.PlanningError as exc:
         errors.extend(f"Planning de l'évènement : {e}" for e in exc.errors)
         schedule = copy.deepcopy(planning.DEFAULT_SETTINGS)
+    arrival = data.get("event_arrival", "") or ""
+    if not isinstance(arrival, str) or (arrival and not HHMM.match(arrival)):
+        errors.append("Heure d'arrivée de la première vague : au format HH:MM.")
+        arrival = ""
     recheck = data.get("recheck_min", DEFAULT_RECHECK_MINUTES)  # absent (anciens réglages) : 30 minutes comme avant
     if not _int_in(recheck, 0, MAX_DELAY_MINUTES):
         errors.append(f"Vérification de secours : de 1 à {MAX_DELAY_MINUTES} minutes, ou 0 pour la désactiver.")
@@ -264,7 +270,7 @@ def validate(data, known_planets: list[str] | None = None) -> dict:
     out = {**common, "copies": copies, "fouilles": fouilles, "planets": planets, "per_slot": per_slot, "mira": mira,
            "delay_min": delay_min, "delay_max": delay_max, "max_rt": max_rt, "long_sleep": long_sleep, "sync": sync,
            "event_auto": event_auto, "event_pre": event_pre, "event_margin_min": margin,
-           "event_schedule": schedule, "recheck_min": recheck, "recheck_kept_min": kept}
+           "event_schedule": schedule, "event_arrival": arrival, "recheck_min": recheck, "recheck_kept_min": kept}
     if not errors:  # chaque Fouille qui partira doit avoir une équipe complète
         for slot in slots(out, [] if planets else ["toutes les planètes"]):
             problem = _team_problem(slot["units"])
@@ -307,6 +313,7 @@ class ExcavationStore:
         self._tracked: list[dict] = []
         self._mira_cut: float | None = None
         self._event: dict | None = None
+        self._strategy: dict | None = None  # stratégie de l'évènement calculée puis éventuellement modifiée par le joueur
         if self._path is not None:
             self._load()
 
@@ -333,6 +340,9 @@ class ExcavationStore:
         cut = saved.get("mira_cut")
         if isinstance(cut, (int, float)) and not isinstance(cut, bool) and 0 <= cut <= 0.6:
             self._mira_cut = float(cut)
+        strategy = saved.get("strategy")
+        if isinstance(strategy, dict) and isinstance(strategy.get("lanes"), list):
+            self._strategy = strategy
         event = saved.get("event")
         if isinstance(event, dict) and (event.get("id") or event.get("searched_at")):
             self._event = event
@@ -399,7 +409,16 @@ class ExcavationStore:
         ev = self._event
         if not ev or not ev.get("id") or not self._settings.get("event_auto", True) or not ev.get("starts_at"):
             return None
-        return ev["starts_at"] - (PRE_EVENT_SECONDS if self._settings.get("event_pre", True) else 0)
+        if not self._settings.get("event_pre", True):
+            return ev["starts_at"]
+        return self.event_arrival() - 24 * 3600
+
+    def event_arrival(self) -> float | None:
+        """Heure d'arrivée de la première vague (réglage « HH:MM » le jour de l'ouverture). None : aucun évènement suivi."""
+        ev = self._event
+        if not ev or not ev.get("starts_at"):
+            return None
+        return arrival_at(ev["starts_at"], self._settings.get("event_arrival"))
 
     def event_running(self, now: float | None = None) -> bool:
         """Le bot gère un évènement de Fouilles (case cochée) : en cours, ou depuis le départ de la veille. Pendant ce temps,
@@ -420,6 +439,8 @@ class ExcavationStore:
                 errors.append("Case de l'évènement : oui ou non.")
         if "event_margin_min" in patch and not _int_in(patch["event_margin_min"], 0, MAX_EVENT_MARGIN_MINUTES):
             errors.append(f"Marge avant la fin de l'évènement : de 0 à {MAX_EVENT_MARGIN_MINUTES} minutes.")
+        if "event_arrival" in patch and not (patch["event_arrival"] == "" or (isinstance(patch["event_arrival"], str) and HHMM.match(patch["event_arrival"]))):
+            errors.append("Heure d'arrivée de la première vague : au format HH:MM.")
         if "event_schedule" in patch:
             try:
                 patch = {**patch, "event_schedule": planning.validate(patch["event_schedule"])}
@@ -427,7 +448,7 @@ class ExcavationStore:
                 errors.extend(f"Planning de l'évènement : {e}" for e in exc.errors)
         if errors:
             raise ExcavationError(errors)
-        keys = ("event_auto", "event_pre", "event_margin_min", "event_schedule")
+        keys = ("event_auto", "event_pre", "event_margin_min", "event_schedule", "event_arrival")
         self._settings = {**self._settings, **{k: patch[k] for k in keys if k in patch}}
         self._save()
         return self.get()
@@ -441,6 +462,24 @@ class ExcavationStore:
         schedule = self._settings.get("event_schedule") or {}
         return copy.deepcopy(schedule if schedule.get("enabled") else planning.DEFAULT_SETTINGS)
 
+    def strategy(self) -> dict | None:
+        """Stratégie de l'évènement : {"event_id", "computed_at", "lanes": [{"planet", "index", "mira", "items":
+        [{"start", "hours", "launched"}]}]}. None : pas encore calculée."""
+        return copy.deepcopy(self._strategy)
+
+    def set_strategy(self, strategy: dict | None) -> None:
+        self._strategy = copy.deepcopy(strategy)
+        self._save()
+
+    def mark_launched(self, planet: str, index: int, start: float) -> None:
+        """La Fouille prévue de cette place (départ `start`) est partie : la suivante sera celle d'après."""
+        for lane in (self._strategy or {}).get("lanes", []):
+            if lane["planet"] == planet and lane["index"] == index:
+                for item in lane["items"]:
+                    if item["start"] == start:
+                        item["launched"] = True
+        self._save()
+
     def set_event(self, event: dict | None) -> None:
         if event != self._event:
             self._event = copy.deepcopy(event)
@@ -453,7 +492,7 @@ class ExcavationStore:
             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".excavations-")
             with os.fdopen(fd, "w", encoding="utf8") as f:
                 json.dump({"settings": self._settings, "daily": self._daily, "tracked": self._tracked, "mira_cut": self._mira_cut,
-                       "event": self._event}, f, ensure_ascii=False, indent=2)
+                       "event": self._event, "strategy": self._strategy}, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self._path)
         except OSError:
             pass  # l'enregistrement est facultatif : le bot continue en mémoire

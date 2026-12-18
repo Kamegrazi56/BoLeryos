@@ -1,0 +1,162 @@
+"""Stratégie de l'évènement de Fouilles (GRAZI-289, demande du 18/12/2026) : calculée par le bot, modifiable par le joueur,
+puis suivie par le bot.
+
+1. Le joueur choisit l'heure d'arrivée de la première vague le jour de l'ouverture (Fouilles de 24 h de la veille).
+2. « Calculer la stratégie » : le bot rejoue ses règles (voir `excavation_plan.simulate`) depuis le départ de la veille,
+   jour et nuit, et garde la liste des Fouilles prévues place par place (départ, durée). Le joueur peut changer la durée
+   d'une Fouille ou la retirer : les départs suivants de la même place se recalent (fin + délai minimal).
+3. « Calculer le planning de l'évènement » : les plages d'activité des Fouilles sont tirées des départs prévus (le bot ne
+   se réveille que pour lancer).
+
+Pendant l'évènement, une place libre lance la prochaine Fouille prévue de sa place, à l'heure prévue (ou dès qu'elle est
+libre si elle est en retard) ; quand la liste est épuisée, les règles habituelles reprennent. Fonctions pures.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from .excavation_event import DURATIONS, GOAL_FAMILIES, DEFAULT_MIRA_CUT
+from .excavation_plan import _Counter, simulate
+from .planning import DAYS, TIMEZONE
+
+WAKE_BEFORE_SECONDS = 10 * 60  # plage d'activité : 10 min avant un départ prévu…
+WAKE_AFTER_SECONDS = 20 * 60  # … et 20 min après (le temps de lancer toutes les Fouilles du passage)
+EARLY_SECONDS = 2 * 60  # une Fouille prévue peut partir jusqu'à 2 min avant son heure
+
+
+def lane_keys(slots: list[dict], cap: int) -> list[dict]:
+    """Places suivies par la stratégie : la Fouille avec Mira d'abord (comme dans la simulation), puis l'ordre réglé ;
+    au plus `cap` (Fouilles actives permises par le jeu)."""
+    ordered = sorted(slots, key=lambda w: not w["mira"])
+    return [{"planet": w["planet"], "index": w["index"], "mira": bool(w["mira"])} for w in ordered[:cap]]
+
+
+def compute(event: dict, keys: list[dict], running: list[dict], cut: float | None, delay_s: float, margin_s: float,
+            pre: bool, arrival: float, now: float) -> dict:
+    """Stratégie calculée : simulation jour et nuit depuis maintenant, Fouilles gardées à partir du départ de la veille."""
+    mira = bool(keys and keys[0]["mira"])
+    sim = simulate(event, running, len(keys), mira, cut, delay_s, margin_s, pre, None, now, arrival=arrival)
+    window = arrival - 24 * 3600 if pre else event["starts_at"]
+    lanes = []
+    for key, items in zip(keys, sim["lanes"]):
+        kept = [{"start": round(it["start"]), "hours": it["hours"], "launched": False} for it in items if it["start"] >= window - 60]
+        lanes.append({**key, "items": kept})
+    return {"event_id": event["id"], "computed_at": now, "arrival": arrival, "delay_s": delay_s, "cut": cut, "lanes": lanes}
+
+
+def _share(mira: bool, cut: float | None) -> float:
+    return 1 - ((cut if cut is not None else DEFAULT_MIRA_CUT) if mira else 0.0)
+
+
+def rechain(lane: dict, delay_s: float, cut: float | None) -> dict:
+    """Après une modification : la première Fouille garde son heure, chaque Fouille suivante non lancée part à la fin de la
+    précédente + délai (les Fouilles déjà lancées ne bougent pas)."""
+    share = _share(lane["mira"], cut)
+    items, out, free = sorted(lane["items"], key=lambda it: it["start"]), [], None
+    for it in items:
+        start = it["start"] if it.get("launched") or free is None else free
+        out.append({**it, "start": round(start)})
+        free = start + it["hours"] * 3600 * share + delay_s
+    return {**lane, "items": out}
+
+
+def edit(strategy: dict, lanes: list[dict]) -> dict:
+    """Stratégie modifiée par le joueur : durées (3, 6, 12, 24 h) et Fouilles retirées, place par place ; les Fouilles déjà
+    lancées ne changent pas. Lève ValueError si une valeur est refusée."""
+    known = {(ln["planet"], ln["index"]): ln for ln in strategy["lanes"]}
+    out = []
+    for lane in lanes:
+        base = known.get((lane.get("planet"), lane.get("index")))
+        if base is None:
+            raise ValueError("place inconnue dans la stratégie")
+        items = []
+        for it in lane.get("items") or []:
+            if it.get("hours") not in DURATIONS:
+                raise ValueError("durée de 3, 6, 12 ou 24 heures")
+            old = next((b for b in base["items"] if b["start"] == it.get("start")), None)
+            items.append(old if old and old.get("launched") else {"start": it.get("start") or 0, "hours": it["hours"], "launched": False})
+        out.append(rechain({**base, "items": items}, strategy.get("delay_s", 0), strategy.get("cut")))
+    return {**strategy, "lanes": out, "edited": True}
+
+
+def next_item(strategy: dict | None, planet: str, index: int) -> dict | None:
+    """Prochaine Fouille prévue (pas encore lancée) de cette place. None : aucune (règles habituelles)."""
+    for lane in (strategy or {}).get("lanes", []):
+        if lane["planet"] == planet and lane["index"] == index:
+            return next((it for it in lane["items"] if not it.get("launched")), None)
+    return None
+
+
+def evaluate(event: dict, strategy: dict, now: float) -> dict:
+    """Plan prévu de la stratégie (même forme que `simulate`) : frise, paliers atteints et heures."""
+    starts, ends, cut = event.get("starts_at") or now, event["ends_at"], strategy.get("cut")
+    counter = _Counter([g for g in event.get("goals") or [] if g["family"] in GOAL_FAMILIES], starts, ends)
+    lanes = [[{"start": it["start"], "end": it["start"] + it["hours"] * 3600 * _share(ln["mira"], cut), "hours": it["hours"],
+               "mira": ln["mira"], "launched": bool(it.get("launched"))} for it in ln["items"]] for ln in strategy["lanes"]]
+    for it in sorted((it for lane in lanes for it in lane), key=lambda it: it["end"]):
+        counter.finish(it["hours"], it["end"], it["mira"])
+    done = max((r for r in counter.reached.values() if r), default=None) if all(counter.reached.values()) and counter.reached else None
+    for lane in lanes:
+        for it in lane:
+            it["phase"] = "veille" if it["start"] < starts else ("heures" if done and it["start"] >= done else "objectifs")
+    goals = [{"family": f, "goal": counter.goal[f], "reached": counter.reached[f], "targets": counter.targets[f],
+              "tiers": counter.tiers[f]} for f in GOAL_FAMILIES if f in counter.goal]
+    return {"lanes": lanes, "goals": goals, "hours": round(counter.hours), "keys": [
+        {"planet": ln["planet"], "index": ln["index"], "mira": ln["mira"]} for ln in strategy["lanes"]]}
+
+
+def schedule_from(strategy: dict, now: float) -> dict:
+    """Planning de l'évènement tiré des départs prévus pas encore lancés : une plage de 10 min avant à 20 min après chaque
+    départ (plages qui se touchent fusionnées), jour par jour. Format du planning général, coché, sans décalage aléatoire."""
+    spans = sorted((it["start"] - WAKE_BEFORE_SECONDS, it["start"] + WAKE_AFTER_SECONDS)
+                   for ln in strategy["lanes"] for it in ln["items"] if not it.get("launched") and it["start"] + WAKE_AFTER_SECONDS > now)
+    merged: list[list[float]] = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    days: dict[str, list] = {d: [] for d in DAYS}
+    for a, b in merged:
+        start, end = datetime.fromtimestamp(a, TIMEZONE), datetime.fromtimestamp(min(b, a + 23 * 3600), TIMEZONE)
+        start = start.replace(minute=start.minute - start.minute % 15, second=0, microsecond=0)  # au quart d'heure (grille)
+        end = _ceil_quarter(end)
+        days[DAYS[start.weekday()]].append({"start": start.strftime("%H:%M"), "end": end.strftime("%H:%M")})
+    return {"enabled": True, "days": _merge_days(days), "offset_min": 0, "offset_max": 0}
+
+
+def _ceil_quarter(moment: datetime) -> datetime:
+    extra = (-moment.minute) % 15
+    up = moment.replace(second=0, microsecond=0) + timedelta(minutes=extra)
+    return up if extra or moment.second == 0 else up + timedelta(minutes=15)
+
+
+def _merge_days(days: dict[str, list]) -> dict[str, list]:
+    """Plages d'un même jour fusionnées ; au plus 10 par jour (limite du planning) : les plus proches sont réunies."""
+    out = {}
+    for day, spans in days.items():
+        spans = _coalesce(sorted({(s["start"], s["end"]) for s in spans}))
+        while len(spans) > 10:
+            gaps = [(_minutes(spans[i + 1][0]) - _minutes(spans[i][1]), i) for i in range(len(spans) - 1)]
+            _, i = min(gaps)
+            spans[i:i + 2] = [(spans[i][0], spans[i + 1][1])]
+        out[day] = [{"start": a, "end": b} for a, b in spans if a != b]
+    return out
+
+
+def _coalesce(spans: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Plages qui se touchent ou se chevauchent réunies (une plage qui passe minuit reste telle quelle, en dernier)."""
+    out: list[tuple[str, str]] = []
+    for a, b in spans:
+        if out and _minutes(out[-1][1]) > _minutes(out[-1][0]) and _minutes(a) <= _minutes(out[-1][1]):
+            end = b if _minutes(b) < _minutes(a) or _minutes(b) > _minutes(out[-1][1]) else out[-1][1]
+            out[-1] = (out[-1][0], end)
+        else:
+            out.append((a, b))
+    return out
+
+
+def _minutes(hhmm: str) -> int:
+    h, m = hhmm.split(":")
+    return int(h) * 60 + int(m)

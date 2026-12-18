@@ -418,11 +418,12 @@ def test_the_plan_follows_the_event_schedule_from_the_day_before():
 
 # ------------------------------------------------------------------------------------------ départ de la veille (18/12 : arrivée tôt dans la nuit)
 def test_the_first_24_hour_excavation_arrives_15_minutes_after_the_opening():
-    from app.excavation_event import approach_duration, veille_departure
+    from app.excavation_event import approach_duration, arrival_at, veille_departure
 
     opening = NOW + 2 * DAY
-    assert veille_departure(opening, False, None) == opening - DAY + 15 * 60  # part 23 h 45 avant l'ouverture
-    assert veille_departure(opening, True, 0.035) == opening + 15 * 60 - 24 * 3600 * 0.965  # Mira, plus courte, part plus tard
+    arrival = arrival_at(opening, "")  # par défaut : 15 min après l'ouverture
+    assert veille_departure(arrival, False, None) == opening - DAY + 15 * 60  # part 23 h 45 avant l'ouverture
+    assert veille_departure(arrival, True, 0.035) == opening + 15 * 60 - 24 * 3600 * 0.965  # Mira, plus courte, part plus tard
     departure = NOW + 5 * 3600
     assert approach_duration(NOW, 3, departure, 60) is None  # finit avant le départ : rien à changer
     assert approach_duration(NOW, 12, departure, 60) == 3  # longue fouille de nuit raccourcie : la place est libre à temps
@@ -463,3 +464,111 @@ def test_the_bot_wakes_up_for_the_day_before_departure_even_when_asleep(game_cli
         assert bot.feature_pause("excavations") is None and "hors planning" in bot.feature_pause("constructions")
     finally:
         bot.scheduler._on = False
+
+
+
+# ------------------------------------------------------------------------------------------ stratégie modifiable (18/12 soir)
+def test_the_arrival_hour_is_chosen_on_the_opening_day():
+    from datetime import datetime
+    from app.excavation_event import arrival_at
+    from app.planning import TIMEZONE
+
+    opening = datetime(2026, 12, 23, 1, 0, tzinfo=TIMEZONE).timestamp()
+    assert arrival_at(opening, "06:30") == datetime(2026, 12, 23, 6, 30, tzinfo=TIMEZONE).timestamp()
+    assert arrival_at(opening, "01:05") == opening + 15 * 60  # trop tôt : la Fouille risquerait de ne pas compter
+    assert arrival_at(opening, "") == arrival_at(opening, "25:00") == opening + 15 * 60
+
+
+def _keys():
+    return [{"planet": "P", "index": 0, "mira": True}, {"planet": "P", "index": 1, "mira": False}]
+
+
+def test_the_strategy_starts_with_the_first_wave_arriving_at_the_chosen_hour():
+    from app import excavation_strategy as st
+
+    opening = NOW + 2 * DAY
+    event = {"id": "ev1", "starts_at": opening, "ends_at": opening + 3 * DAY,
+             "goals": [{"family": "duration_3h", "progress": 0, "goal": 10, "targets": [4, 10]}]}
+    arrival = opening + 5 * 3600
+    strategy = st.compute(event, _keys(), [], 0.035, 60, 3600, True, arrival, NOW)
+    first = [lane["items"][0] for lane in strategy["lanes"]]
+    assert first[1]["hours"] == 24 and abs(first[1]["start"] + DAY - arrival) < 2
+    assert first[0]["hours"] == 24 and abs(first[0]["start"] + DAY * 0.965 - arrival) < 2  # Mira arrive aussi à l'heure choisie
+    assert all(it["start"] >= arrival - DAY - 60 for lane in strategy["lanes"] for it in lane["items"])
+    plan = st.evaluate(event, strategy, NOW)
+    assert plan["lanes"][1][0]["phase"] == "veille" and plan["goals"][0]["reached"]
+
+
+def test_editing_a_duration_shifts_the_next_departures_of_the_place():
+    from app import excavation_strategy as st
+
+    strategy = {"event_id": "ev1", "delay_s": 60, "cut": None, "lanes": [{"planet": "P", "index": 1, "mira": False, "items": [
+        {"start": 1000, "hours": 24, "launched": True}, {"start": 1000 + DAY + 60, "hours": 3, "launched": False},
+        {"start": 1000 + DAY + 3 * 3600 + 120, "hours": 3, "launched": False}]}]}
+    edited = st.edit(strategy, [{"planet": "P", "index": 1, "items": [
+        {"start": 1000, "hours": 3}, {"start": 1000 + DAY + 60, "hours": 6}, {"start": 1000 + DAY + 3 * 3600 + 120, "hours": 3}]}])
+    items = edited["lanes"][0]["items"]
+    assert items[0] == {"start": 1000, "hours": 24, "launched": True}  # déjà partie : inchangée
+    assert items[1]["hours"] == 6 and items[2]["start"] == items[1]["start"] + 6 * 3600 + 60  # recalée
+    removed = st.edit(strategy, [{"planet": "P", "index": 1, "items": [{"start": 1000, "hours": 24}, {"start": 1000 + DAY + 60, "hours": 3}]}])
+    assert len(removed["lanes"][0]["items"]) == 2 and removed["edited"]
+    with pytest.raises(ValueError):
+        st.edit(strategy, [{"planet": "P", "index": 1, "items": [{"start": 1000, "hours": 5}]}])
+    assert st.next_item(edited, "P", 1)["hours"] == 6 and st.next_item(edited, "Q", 0) is None
+
+
+def test_the_event_schedule_is_taken_from_the_planned_departures():
+    from datetime import datetime
+    from app import excavation_strategy as st
+    from app.planning import TIMEZONE
+
+    t = datetime(2026, 12, 22, 1, 15, tzinfo=TIMEZONE).timestamp()
+    strategy = {"lanes": [{"planet": "P", "index": 0, "mira": False, "items": [
+        {"start": t, "hours": 24}, {"start": t + DAY + 60, "hours": 3}, {"start": t + DAY + 3 * 3600 + 120, "hours": 3}]}]}
+    sched = st.schedule_from(strategy, t - 3600)
+    assert sched["enabled"] and sched["days"]["tue"] == [{"start": "01:00", "end": "01:45"}]
+    assert sched["days"]["wed"] == [{"start": "01:00", "end": "01:45"}, {"start": "04:00", "end": "04:45"}]
+
+
+def test_the_bot_follows_the_saved_strategy(game_client, game):
+    _scan(game_client)
+    game.set_runtime_events([_runtime_entry([_mission("duration_3h", 0, 10), _mission("duration_6h", 0, 3)])])
+    _set(game_client, planets=[{"name": EGIDE, "copies": 2}])
+    _search(game_client)
+    computed = game_client.post("/api/excavations/event/strategy").json()
+    assert computed["plan"]["source"] == "strategy" and "Stratégie calculée" in computed["message"]
+    store = _bot(game_client).excavations
+    strategy = store.strategy()
+    lanes = [{"planet": ln["planet"], "index": ln["index"], "items": [{"start": it["start"], "hours": it["hours"]} for it in ln["items"]]}
+             for ln in strategy["lanes"]]
+    lanes[1]["items"][0]["hours"] = 12  # le joueur change la première Fouille de la 2e place
+    edited = game_client.put("/api/excavations/event/strategy", json={"lanes": lanes}).json()
+    assert edited["plan"]["edited"] and "Modifications enregistrées" in edited["message"]
+    _run(game_client)
+    hours = [(a["hours"], a["mira"]) for a in _launched(game)]
+    assert hours == [(strategy["lanes"][0]["items"][0]["hours"], True), (12, False)]  # durées de la stratégie
+    assert all(ln["items"][0]["launched"] for ln in store.strategy()["lanes"])
+    sched = game_client.post("/api/excavations/event/schedule").json()["schedule"]
+    assert sched["enabled"] and any(sched["days"].values())
+    assert game_client.delete("/api/excavations/event/strategy").json()["plan"]["source"] == "preview"
+
+
+def test_a_planned_excavation_waits_for_its_hour(game_client, game):
+    _scan(game_client)
+    game.set_runtime_events([_runtime_entry([_mission("duration_3h", 0, 10)])])
+    _set(game_client, planets=[{"name": EGIDE, "copies": 1}], mira="")
+    _search(game_client)
+    store = _bot(game_client).excavations
+    later = time.time() + 2 * 3600
+    store.set_strategy({"event_id": "ev1", "delay_s": 0, "cut": None, "computed_at": time.time(),
+                        "lanes": [{"planet": EGIDE, "index": 0, "mira": False, "items": [{"start": later, "hours": 24, "launched": False}]}]})
+    summary_text = _run(game_client)
+    assert _launched(game) == [] and "attend le départ" in summary_text  # aucune Fouille courte ne finirait avant
+    assert any(abs(t - later) < 2 for t in _bot(game_client).excavator.event_wakes())
+
+
+def test_touching_schedule_spans_are_merged():
+    from app.excavation_strategy import _coalesce
+
+    assert _coalesce([("01:00", "01:45"), ("01:45", "02:30"), ("04:00", "04:45")]) == [("01:00", "02:30"), ("04:00", "04:45")]
+    assert _coalesce([("22:00", "23:00"), ("22:45", "00:15")]) == [("22:00", "00:15")]  # passe minuit : une seule plage

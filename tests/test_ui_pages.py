@@ -785,31 +785,40 @@ def test_excavation_event_tab_has_a_manual_search_and_its_settings(ui):
     assert errors == []
 
 
-def test_excavation_event_schedule_and_strategy_button(ui):
-    """GRAZI-289 (18/12) : planning propre aux Fouilles pendant l'évènement, puis « Calculer la stratégie »."""
+def test_excavation_event_strategy_flow(ui):
+    """GRAZI-289 (18/12 soir) : heure d'arrivée de la première vague → « Calculer la stratégie » → modification → planning."""
     page, errors, app = ui
     store = app.state.bot.excavations
-    store.replace({"duration": 3, "units": {"Mineur": 1}, "planets": [{"name": "P1", "copies": 2}], "mira": "", "delay_min": 1, "delay_max": 5})
+    store.replace({"duration": 3, "units": {"Mineur": 1}, "planets": [{"name": "P1", "copies": 2}], "mira": "P1", "delay_min": 1, "delay_max": 5})
     now = time.time()
     store.set_event({"id": "ev4", "title": "L’Appel des Profondeurs", "starts_at": now + 2 * 86400, "ends_at": now + 5 * 86400, "fetched_at": None,
                      "goals": [{"family": "duration_6h", "progress": 0, "goal": 6, "left": 6, "targets": [3, 6]}]})
     page.goto(page.base + "/reglages#digevent")
     page.reload()
     page.click("#tab-digevent")
-    page.wait_for_selector("#dig-sched-on", state="visible")
-    assert not page.is_checked("#dig-sched-on") and page.is_hidden("#dig-sched-details")
-    page.check("#dig-sched-on")
-    assert page.is_visible("#dig-sched-details")
-    for day in ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"):
-        field = page.locator(f"#dig-sched-grid input[aria-label*='{day}']")
-        field.fill("0-23:45")
-        field.dispatch_event("change")
-    page.click("#dig-compute")
-    page.wait_for_function("document.getElementById('dig-compute-msg').textContent.startsWith('Stratégie recalculée')", timeout=8000)
-    saved = store.get()["event_schedule"]
-    assert saved["enabled"] is True and saved["days"]["wed"], saved
-    assert "paliers sur 2" in page.text_content("#dig-compute-msg")
-    page.locator("#panel-digevent").screenshot(path="/tmp/gz289_sim/planning-evenement.png")
+    page.wait_for_selector("#dig-arrival", state="visible")
+    page.wait_for_function("document.getElementById('dig-strategy-state').textContent.startsWith('Aperçu')", timeout=8000)
+    assert page.is_hidden("#dig-edit")  # rien à modifier tant que la stratégie n'est pas calculée
+    page.fill("#dig-arrival", "06:30")
+    page.dispatch_event("#dig-arrival", "change")
+    page.wait_for_function("document.getElementById('dig-arrival-msg').textContent.startsWith('Enregistré')", timeout=8000)
+    assert store.get()["event_arrival"] == "06:30"
+    page.click("#dig-strategy")
+    page.wait_for_function("document.getElementById('dig-strategy-msg').textContent.startsWith('Stratégie calculée')", timeout=8000)
+    assert store.strategy() and page.is_visible("#dig-edit")
+    assert "Stratégie enregistrée" in page.text_content("#dig-strategy-state")
+    first = page.locator("#dig-edit-lanes .plan-edit-lane >> nth=1").locator("select").first
+    first.select_option("12")
+    page.click("#dig-edit-save")
+    page.wait_for_function("document.getElementById('dig-edit-msg').textContent.startsWith('Modifications enregistrées')", timeout=8000)
+    assert store.strategy()["edited"] and store.strategy()["lanes"][1]["items"][0]["hours"] == 12
+    page.click("#dig-sched-compute")
+    page.wait_for_function("document.getElementById('dig-sched-msg').textContent.startsWith('Planning calculé')", timeout=8000)
+    assert store.get()["event_schedule"]["enabled"] and page.is_checked("#dig-sched-on")
+    page.locator("#panel-digevent").screenshot(path="/tmp/gz289_sim/strategie.png")
+    page.click("#dig-strategy-clear")
+    page.wait_for_function("document.getElementById('dig-strategy-msg').textContent.startsWith('Stratégie effacée')", timeout=8000)
+    assert store.strategy() is None
     assert errors == []
 
 

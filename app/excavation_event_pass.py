@@ -16,6 +16,7 @@ from datetime import datetime
 from playwright.async_api import Error as PlaywrightError
 
 from . import planning
+from .excavation_strategy import EARLY_SECONDS, next_item
 from .excavation_event import (CACHE_KEY, READ_JS, active_event, approach_duration, choose_duration, has_duration_goals, next_event,
                                pre_event_duration, pre_summary, refresh_due, remaining, rotation_duration, summary, targets_of,
                                upcoming_event, veille_departure)
@@ -129,17 +130,28 @@ class ExcavationEventMixin:
         return None
 
     # ------------------------------------------------------------------ départ de la veille (18/12/2026)
+    def _planned(self, slot: dict) -> dict | None:
+        """Prochaine Fouille prévue par la stratégie de l'évènement suivi pour cette place (None : pas de stratégie, ou épuisée)."""
+        strategy, followed = self.store.strategy(), self.store.event() or {}
+        if not strategy or strategy.get("event_id") != followed.get("id") or not self.store.get().get("event_auto", True):
+            return None
+        return next_item(strategy, slot["planet"], slot["index"])
+
     def _departure(self, slot: dict) -> float | None:
-        """Heure de départ de la Fouille de 24 h de la veille pour cette Fouille (Mira : un peu plus tard). None : pas de veille."""
+        """Heure où la place doit être libre : prochain départ prévu par la stratégie, sinon départ de la Fouille de 24 h de la
+        veille (Mira : un peu plus tard, pour arriver à la même heure). None : rien à attendre."""
+        planned = self._planned(slot)
+        if planned is not None:
+            return planned["start"]
         if self._coming is None:
             return None
-        return veille_departure(self._coming["starts_at"], slot["mira"], self.store.mira_cut())
+        return veille_departure(self.store.event_arrival(), slot["mira"], self.store.mira_cut())
 
     def _hold_until(self, slot: dict, s: dict) -> float | None:
         """La Fouille libre attend le départ de la veille : toute durée possible finirait après lui (sa place doit être libre),
         ou c'est Mira, pas encore à son heure. None : elle peut partir."""
         departure, now = self._departure(slot), time.time()
-        if departure is None or now >= departure:
+        if departure is None or now >= departure - EARLY_SECONDS:
             return None
         hours = (self._long_slot(slot, s) or slot)["duration"]
         return departure if approach_duration(now, hours, departure, s["delay_min"] * 60) == 0 else None
@@ -157,13 +169,18 @@ class ExcavationEventMixin:
         return {**slot, "duration": hours}
 
     def event_wakes(self) -> list[float]:
-        """Heures où le bot doit repasser pour les départs de la veille (Fouilles et Mira), à venir."""
-        coming, now = self.store.event() or {}, time.time()
-        s = self.store.get()
-        if not coming.get("id") or not coming.get("starts_at") or not s.get("event_auto", True) or not s.get("event_pre", True):
+        """Heures où le bot doit repasser : départs prévus par la stratégie, départs de la veille (Fouilles et Mira), à venir."""
+        coming, now, s = self.store.event() or {}, time.time(), self.store.get()
+        if not coming.get("id") or not coming.get("starts_at") or not s.get("event_auto", True):
             return []
-        cut = self.store.mira_cut()
-        return [t for t in (veille_departure(coming["starts_at"], m, cut) for m in (False, True)) if t > now]
+        wakes = []
+        if s.get("event_pre", True):
+            arrival, cut = self.store.event_arrival(), self.store.mira_cut()
+            wakes += [veille_departure(arrival, m, cut) for m in (False, True)]
+        strategy = self.store.strategy() or {}
+        if strategy.get("event_id") == coming["id"]:
+            wakes += [it["start"] for ln in strategy["lanes"] for it in ln["items"] if not it.get("launched")]
+        return [t for t in wakes if t > now]
 
     async def _newer_cache(self, old: dict) -> dict:
         """Attend que le jeu ait relu ses évènements (date de lecture plus récente) ; au-delà de 15 s, garde la dernière lecture."""
@@ -180,6 +197,9 @@ class ExcavationEventMixin:
     def _event_slot(self, slot: dict, s: dict, tracked: list[dict]) -> dict | None:
         """Pendant l'évènement suivi : la durée qui fait avancer les objectifs ; la veille : une Fouille qui finit après l'ouverture.
         None : ni l'un ni l'autre, ou aucune durée ne convient (la Fouille part comme réglée)."""
+        planned = self._planned(slot)
+        if planned is not None:  # la stratégie (calculée puis modifiée par le joueur) décide
+            return self._strategy_slot(slot, planned)
         if self._pre is not None:
             return self._pre_slot(slot)
         if self._event is None:
@@ -203,8 +223,29 @@ class ExcavationEventMixin:
         self.bot.log(f"Fouilles : évènement — {slot['planet']}, Fouille {slot['index'] + 1} : {hours} h ({why} ; reste à faire : {rest}).", event=True)
         return {**slot, "duration": hours}
 
+    def _strategy_slot(self, slot: dict, planned: dict) -> dict | None:
+        """Fouille prévue par la stratégie : elle part avec sa durée, à son heure ou en retard si la place se libère tard.
+        Avant son heure : None (la place attend, ou une Fouille plus courte qui finit avant part en attendant)."""
+        if time.time() < planned["start"] - EARLY_SECONDS:
+            return None
+        late = time.time() - planned["start"]
+        when = f", en retard de {int(late // 60)} min" if late > 5 * 60 else ""
+        self.bot.log(f"Fouilles : stratégie — {slot['planet']}, Fouille {slot['index'] + 1} : {planned['hours']} h (prévue à "
+                     f"{_opening_text(planned['start'])}{when}).", event=True)
+        self._chosen = {**getattr(self, "_chosen", {}), (slot["planet"], slot["index"]): planned["start"]}
+        return {**slot, "duration": planned["hours"]}
+
+    def after_launch(self, slot: dict) -> None:
+        """La Fouille prévue par la stratégie est partie : elle est marquée lancée (la suivante de la place sera la prochaine)."""
+        start = getattr(self, "_chosen", {}).pop((slot["planet"], slot["index"]), None)
+        if start is not None:
+            self.store.mark_launched(slot["planet"], slot["index"], start)
+
     def _pre_slot(self, slot: dict) -> dict | None:
         """Avant l'ouverture : la Fouille finit juste après l'ouverture pour compter dès le début (24 h, Mira au plus court)."""
+        departure = self._departure(slot)
+        if departure is not None and time.time() < departure - EARLY_SECONDS:
+            return None  # pas encore son heure (Mira part plus tard pour arriver à l'heure choisie) : durée réglée, raccourcie
         choice = pre_event_duration(slot["mira"], time.time(), self._pre["starts_at"], self.store.mira_cut())
         if choice is None:
             return None
