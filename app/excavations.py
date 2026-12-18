@@ -71,7 +71,7 @@ DEFAULT_RECHECK_MINUTES = 30  # vérification de secours : délai maximal entre 
 MAX_RT = 1_000_000_000  # plafond de coût en RT par Fouille accepté dans les réglages
 DEFAULT_EVENT_MARGIN_MINUTES = 60
 MAX_EVENT_MARGIN_MINUTES = 12 * 60
-PRE_EVENT_SECONDS = 24 * 3600  # comme excavation_event.PRE_WINDOW_SECONDS
+PRE_EVENT_SECONDS = 24 * 3600 - 15 * 60  # départ de la Fouille de 24 h de la veille (elle arrive 15 min après l'ouverture)
 SITES_KEPT = 10  # sites libres les plus proches gardés par planète au relevé du jour
 DEFAULT_SETTINGS: dict = {
     "duration": DURATIONS[0], "units": {},  # envoi commun
@@ -393,17 +393,23 @@ class ExcavationStore:
         """Dernier état lu de l'évènement de Fouilles (voir excavation_event.summary), None : aucun."""
         return copy.deepcopy(self._event)
 
+    def event_window_start(self) -> float | None:
+        """Début de la période de l'évènement pour les Fouilles : départ de la Fouille de 24 h de la veille (ouverture − 23 h 45)
+        si la veille est cochée, sinon l'ouverture. None : aucun évènement suivi (ou case décochée)."""
+        ev = self._event
+        if not ev or not ev.get("id") or not self._settings.get("event_auto", True) or not ev.get("starts_at"):
+            return None
+        return ev["starts_at"] - (PRE_EVENT_SECONDS if self._settings.get("event_pre", True) else 0)
+
     def event_running(self, now: float | None = None) -> bool:
-        """Le bot gère un évènement de Fouilles (case cochée) : en cours, ou ouverture dans moins de 24 h (Fouilles qui finissent
-        après l'ouverture). Pendant ce temps, chaque Fouille repart seule (durées différentes)."""
+        """Le bot gère un évènement de Fouilles (case cochée) : en cours, ou depuis le départ de la veille. Pendant ce temps,
+        chaque Fouille repart seule (durées différentes) et les Fouilles travaillent jour et nuit (sauf planning de l'évènement)."""
         now = time.time() if now is None else now
         ev = self._event
         if not ev or not ev.get("id") or not self._settings.get("event_auto", True):
             return False
-        starts, ends = ev.get("starts_at"), ev.get("ends_at")
-        early = PRE_EVENT_SECONDS if self._settings.get("event_pre", True) else 0
-        opened = starts is None or now >= starts - early
-        return opened and (ends is None or ends > now)
+        start, ends = self.event_window_start(), ev.get("ends_at")
+        return (start is None or now >= start) and (ends is None or ends > now)
 
     def set_event_settings(self, patch: dict) -> dict:
         """Réglages de l'onglet de l'évènement (`event_auto`, `event_pre`, `event_margin_min`), vérifiés avec les autres ;
@@ -427,10 +433,13 @@ class ExcavationStore:
         return self.get()
 
     def event_schedule(self, now: float | None = None) -> dict | None:
-        """Planning propre aux Fouilles s'il s'applique maintenant (évènement suivi en cours ou veille, planning coché), sinon None
-        (le planning général s'applique)."""
+        """Planning des Fouilles pendant l'évènement (veille comprise) : le planning de l'évènement s'il est coché, sinon aucun
+        (elles travaillent jour et nuit : chaque Fouille repart dès sa fin, demande du 18/12/2026). None hors évènement : le
+        planning général s'applique."""
+        if not self.event_running(now):
+            return None
         schedule = self._settings.get("event_schedule") or {}
-        return copy.deepcopy(schedule) if schedule.get("enabled") and self.event_running(now) else None
+        return copy.deepcopy(schedule if schedule.get("enabled") else planning.DEFAULT_SETTINGS)
 
     def set_event(self, event: dict | None) -> None:
         if event != self._event:

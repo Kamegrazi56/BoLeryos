@@ -14,7 +14,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from . import planning
-from .excavation_event import GOAL_FAMILIES, MIRA, choose_duration, duration_family, pre_event_duration, rotation_duration
+from .excavation_event import (GOAL_FAMILIES, MIRA, approach_duration, choose_duration, duration_family, pre_event_duration,
+                               rotation_duration, veille_departure)
 from .excavations import DURATIONS
 from .long_excavation import longer_duration, sleep_after
 
@@ -83,7 +84,7 @@ def simulate(event: dict, running: list[dict], slots: int, mira: bool, cut: floa
     `event` : évènement suivi (starts_at, ends_at, goals [{family, progress, goal}]) ; `running` : Fouilles en cours
     [{"end", "duration", "hero"}] ; `slots` : Fouilles en même temps ; `mira` : la Fouille 1 part avec Mira ; `base_hours` :
     durée réglée dans l'onglet Fouilles (utilisée avant la veille) ; `event_plan` : planning propre aux Fouilles pendant
-    l'évènement (veille comprise), à la place de `plan` à partir de la veille.
+    l'évènement (veille comprise), à la place de `plan` à partir du départ de la veille ; None : jour et nuit (comme le bot).
     Renvoie {"lanes": [[{start, end, hours, phase}]], "goals": [{family, goal, reached}], "hours": total prévu}."""
     starts, ends = event.get("starts_at") or now, event.get("ends_at")
     if not ends or ends <= now or slots < 1:
@@ -93,25 +94,35 @@ def simulate(event: dict, running: list[dict], slots: int, mira: bool, cut: floa
     lanes: list[list[dict]] = [[] for _ in range(slots)]
     pending: list[dict] = []  # Fouilles prévues pas encore finies : {"end", "hours", "mira"}
     free = [now] * slots
-    window = starts - (24 * 3600 if pre else 0)  # début de la veille : le planning de l'évènement s'applique dès là
+    window = starts - (24 * 3600 - 15 * 60 if pre else 0)  # départ de la veille : planning de l'évènement (ou jour et nuit)
     for k, r in enumerate(sorted(running, key=lambda r: r["end"])[:slots]):
         pending.append({"end": r["end"], "hours": r["duration"], "mira": bool(r.get("hero"))})
         free[k] = r["end"] + delay_s
     for _ in range(MAX_LAUNCHES):
         k = min(range(slots), key=lambda i: free[i])
-        here = event_plan if event_plan and free[k] >= window else plan
-        t = _awake(free[k], here)
+        t = _awake(free[k], plan) if free[k] < window else _awake(free[k], event_plan)
+        if free[k] < window and t >= window:  # le bot se réveille pour le départ de la veille
+            t = _awake(window, event_plan)
+        here = event_plan if t >= window else plan
         if t >= ends:
             break
         for p in [p for p in pending if p["end"] <= t]:
             pending.remove(p)
             counter.finish(p["hours"], p["end"], p["mira"])
         hero = mira and k == 0
+        base = _base(base_hours, t, here, delay_s, long_sleep)
+        departure = veille_departure(starts, hero, cut) if pre else 0.0
+        if t < departure:  # la place doit être libre au départ de la veille : Fouille raccourcie, ou attente
+            shorter = approach_duration(t, base, departure, delay_s)
+            if shorter == 0:
+                free[k] = departure
+                continue
+            base = shorter or base
         if t >= starts and not counter.goal:  # objectifs illisibles pendant l'évènement : rotation des durées, comme le bot
             choice, phase = _rotation(k, t, ends, margin_s)
         else:
-            choice, phase = _choose(hero, counter.left(pending), t, starts, ends, here, delay_s, margin_s, pre, cut,
-                                    _base(base_hours, t, here, delay_s, long_sleep), counter.targets)
+            choice, phase = _choose(hero, counter.left(pending), t, starts, ends, here, delay_s, margin_s, pre, cut, base,
+                                    counter.targets)
         if choice is None:
             free[k] = ends  # plus rien d'utile pour cette Fouille avant la fin
             continue

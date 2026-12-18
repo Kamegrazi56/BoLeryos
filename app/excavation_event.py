@@ -194,6 +194,22 @@ def pre_event_duration(mira: bool, now: float, starts_at: float, cut: float | No
     return late[-1], "avant l'ouverture, compte dès le début"
 
 
+def veille_departure(starts_at: float, mira: bool, cut: float | None) -> float:
+    """Heure de départ de la Fouille de 24 h de la veille pour qu'elle arrive 15 min après l'ouverture (demande du joueur,
+    18/12/2026 : la première Fouille doit arriver tôt dans la nuit). Mira raccourcit la Fouille : elle part un peu plus tard."""
+    share = 1 - ((cut if cut is not None else DEFAULT_MIRA_CUT) if mira else 0.0)
+    return starts_at + PRE_MARGIN_SECONDS - 24 * 3600 * share
+
+
+def approach_duration(now: float, hours: int, departure: float, delay_seconds: float) -> int | None:
+    """Avant le départ de la veille, la Fouille doit avoir libéré sa place. Renvoie la durée la plus longue qui finit avant
+    (0 : aucune, la place attend le départ), ou None quand la durée prévue convient déjà."""
+    if now >= departure or now + hours * 3600 + delay_seconds <= departure:
+        return None
+    fit = [d for d in DURATIONS if now + d * 3600 + delay_seconds <= departure]
+    return fit[-1] if fit else 0
+
+
 def refresh_due(cache: dict, event: dict | None, now: float) -> bool:
     """Faut-il ouvrir la page Missions pour que le jeu relise ses évènements ? Seulement pendant l'évènement suivi, quand la
     progression lue a plus de 20 min (hors évènement, seul le bouton « Rechercher l'évènement » ouvre la page)."""

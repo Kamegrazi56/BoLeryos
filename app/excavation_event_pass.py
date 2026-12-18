@@ -16,9 +16,9 @@ from datetime import datetime
 from playwright.async_api import Error as PlaywrightError
 
 from . import planning
-from .excavation_event import (CACHE_KEY, READ_JS, active_event, choose_duration, has_duration_goals, next_event,
+from .excavation_event import (CACHE_KEY, READ_JS, active_event, approach_duration, choose_duration, has_duration_goals, next_event,
                                pre_event_duration, pre_summary, refresh_due, remaining, rotation_duration, summary, targets_of,
-                               upcoming_event)
+                               upcoming_event, veille_departure)
 from .long_excavation import sleep_after
 from .missions import MISSIONS_PATH
 from .planets import GameUiError, Interrupted
@@ -37,6 +37,7 @@ class ExcavationEventMixin:
 
     _event: dict | None = None
     _pre: dict | None = None
+    _coming: dict | None = None  # évènement suivi pas encore commencé (veille cochée) : départs de la veille à préparer
     seen: list[dict] = []  # évènements lus dans la mémoire du jeu (nom, type, état, début, fin), pour l'interface
     searching = False  # recherche manuelle en cours
 
@@ -87,7 +88,7 @@ class ExcavationEventMixin:
         """Évènement suivi en cours, lu dans la mémoire du jeu (page Missions ouverte si sa progression a plus de 20 min).
         Prépare aussi `_pre` (ouverture dans moins de 24 h). None : case décochée, aucun évènement suivi, pas encore ouvert ou
         mémoire illisible (les Fouilles partent alors comme réglées, sauf la veille)."""
-        self._pre = None
+        self._pre = self._coming = None
         followed = self.store.event() or {}
         if not s.get("event_auto", True) or not followed.get("id"):
             return None
@@ -121,9 +122,48 @@ class ExcavationEventMixin:
             followed = {**pre_summary(coming), **keep}
             self.store.set_event(followed)
         starts = followed.get("starts_at")
-        if s.get("event_pre", True) and starts and pre_event_duration(False, now, starts, None) is not None:
-            self._pre = followed
+        if s.get("event_pre", True) and starts and starts > now:
+            self._coming = followed
+            if pre_event_duration(False, now, starts, None) is not None:
+                self._pre = followed
         return None
+
+    # ------------------------------------------------------------------ départ de la veille (18/12/2026)
+    def _departure(self, slot: dict) -> float | None:
+        """Heure de départ de la Fouille de 24 h de la veille pour cette Fouille (Mira : un peu plus tard). None : pas de veille."""
+        if self._coming is None:
+            return None
+        return veille_departure(self._coming["starts_at"], slot["mira"], self.store.mira_cut())
+
+    def _hold_until(self, slot: dict, s: dict) -> float | None:
+        """La Fouille libre attend le départ de la veille : toute durée possible finirait après lui (sa place doit être libre),
+        ou c'est Mira, pas encore à son heure. None : elle peut partir."""
+        departure, now = self._departure(slot), time.time()
+        if departure is None or now >= departure:
+            return None
+        hours = (self._long_slot(slot, s) or slot)["duration"]
+        return departure if approach_duration(now, hours, departure, s["delay_min"] * 60) == 0 else None
+
+    def _approach_slot(self, slot: dict, s: dict) -> dict | None:
+        """Avant le départ de la veille : durée raccourcie pour que la place soit libre à temps. None : rien à changer."""
+        departure = self._departure(slot)
+        if departure is None:
+            return None
+        hours = approach_duration(time.time(), slot["duration"], departure, s["delay_min"] * 60)
+        if not hours:
+            return None
+        self.bot.log(f"Fouilles : évènement — {slot['planet']}, Fouille {slot['index'] + 1} : {slot['duration']} h → {hours} h (place libre "
+                     f"avant le départ de la veille, {_opening_text(departure)}).", event=True)
+        return {**slot, "duration": hours}
+
+    def event_wakes(self) -> list[float]:
+        """Heures où le bot doit repasser pour les départs de la veille (Fouilles et Mira), à venir."""
+        coming, now = self.store.event() or {}, time.time()
+        s = self.store.get()
+        if not coming.get("id") or not coming.get("starts_at") or not s.get("event_auto", True) or not s.get("event_pre", True):
+            return []
+        cut = self.store.mira_cut()
+        return [t for t in (veille_departure(coming["starts_at"], m, cut) for m in (False, True)) if t > now]
 
     async def _newer_cache(self, old: dict) -> dict:
         """Attend que le jeu ait relu ses évènements (date de lecture plus récente) ; au-delà de 15 s, garde la dernière lecture."""

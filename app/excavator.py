@@ -395,7 +395,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         upcoming = [t["ready"] for t in tracked if t["ready"] > now]
         sync = s["sync"] and not self.store.event_running(now)  # pendant l'évènement, chaque Fouille repart seule
         late = next_wake(slots(s, self._all_planets()), tracked, now, self.store.mira_cut(), sync)  # départ retardé de Mira
-        return min([*upcoming, *([late] if late else [])], default=None)
+        return min([*upcoming, *([late] if late else []), *self.event_wakes()], default=None)
 
     @staticmethod
     def _full(counters: dict) -> str:
@@ -465,6 +465,10 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
                 reserve[slot["planet"]] -= 1  # son tour est venu : l'emplacement gardé est le sien
             if slot["planet"] in stuck:
                 continue
+            hold = self._hold_until(slot, s)
+            if hold is not None:  # attend le départ de la veille, sans bloquer les autres Fouilles de la planète
+                state.held.append(f"{slot['planet']}, Fouille {slot['index'] + 1} attend le départ de la veille ({datetime.fromtimestamp(hold, planning.TIMEZONE):%d/%m %H:%M})")
+                continue
             verdict, at = decide(slot, wanted, tracked, time.time(), cut, sync)
             if verdict != GO:
                 state.held.append(self._held_text(slot, verdict, at))
@@ -518,7 +522,10 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
     async def _launch_chosen(self, slot: dict, s: dict, site: str, tracked: list[dict]) -> tuple[str | None, dict]:
         """Lance la Fouille avec la durée choisie pour l'évènement, sinon allongée si « Longue fouille pendant sommeil » s'applique.
         Renvoie (phrase ou None, Fouille réellement lancée)."""
-        long = self._event_slot(slot, s, tracked) or self._long_slot(slot, s)
+        long = self._event_slot(slot, s, tracked)
+        if long is None:  # hors évènement : longue fouille pendant sommeil, raccourcie si la veille approche
+            base = self._long_slot(slot, s)
+            long = self._approach_slot(base or slot, s) or base
         if long is None:
             return await self._launch(slot, site), slot
         self._over_budget = False

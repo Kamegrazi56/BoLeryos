@@ -292,7 +292,9 @@ def test_the_plan_waits_for_the_bot_to_wake_up():
 
     plan_settings = {"enabled": True, "offset_min": 0, "offset_max": 0,
                      "days": {d: [{"start": "08:00", "end": "20:00"}] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}}
-    plan = simulate(_plan_event({"duration_3h": 30}, NOW, NOW + 3 * DAY), [], 1, False, None, 0, 3600, True, plan_settings, NOW)
+    # pendant l'évènement, les Fouilles suivent le planning de l'évènement quand il est coché
+    plan = simulate(_plan_event({"duration_3h": 30}, NOW, NOW + 3 * DAY), [], 1, False, None, 0, 3600, True, None, NOW,
+                    event_plan=plan_settings)
     from datetime import datetime
     from app import planning
     hours = {datetime.fromtimestamp(it["start"], planning.TIMEZONE).hour for it in plan["lanes"][0]}
@@ -403,10 +405,61 @@ def test_the_plan_follows_the_event_schedule_from_the_day_before():
     own = {"enabled": True, "offset_min": 0, "offset_max": 0, "days": ALL_DAY}
     event = {"id": "ev1", "starts_at": NOW + 2 * DAY, "ends_at": NOW + 4 * DAY,
              "goals": [{"family": "duration_3h", "progress": 0, "goal": 40, "targets": [40]}]}
-    base = simulate(event, [], 2, False, None, 0, 3600, True, general, NOW)
+    restricted = simulate(event, [], 2, False, None, 0, 3600, True, general, NOW, event_plan=general)
     night = simulate(event, [], 2, False, None, 0, 3600, True, general, NOW, event_plan=own)
-    assert night["hours"] > base["hours"]  # le bot peut aussi relancer la nuit pendant l'évènement
+    always = simulate(event, [], 2, False, None, 0, 3600, True, general, NOW)  # sans planning de l'évènement : jour et nuit
+    assert night["hours"] > restricted["hours"] and always["hours"] >= night["hours"]
     from datetime import datetime
     from app import planning
     before = [it for it in night["lanes"][0] if it["end"] <= NOW + DAY - 3600]  # avant la veille : planning général
     assert all(8 <= datetime.fromtimestamp(it["start"], planning.TIMEZONE).hour < 20 for it in before)
+
+
+
+# ------------------------------------------------------------------------------------------ départ de la veille (18/12 : arrivée tôt dans la nuit)
+def test_the_first_24_hour_excavation_arrives_15_minutes_after_the_opening():
+    from app.excavation_event import approach_duration, veille_departure
+
+    opening = NOW + 2 * DAY
+    assert veille_departure(opening, False, None) == opening - DAY + 15 * 60  # part 23 h 45 avant l'ouverture
+    assert veille_departure(opening, True, 0.035) == opening + 15 * 60 - 24 * 3600 * 0.965  # Mira, plus courte, part plus tard
+    departure = NOW + 5 * 3600
+    assert approach_duration(NOW, 3, departure, 60) is None  # finit avant le départ : rien à changer
+    assert approach_duration(NOW, 12, departure, 60) == 3  # longue fouille de nuit raccourcie : la place est libre à temps
+    assert approach_duration(NOW + 3 * 3600, 3, departure, 60) == 0  # plus rien ne tient : la place attend le départ
+
+
+def test_the_plan_launches_the_day_before_at_the_departure_hour_and_works_day_and_night():
+    from app.excavation_plan import simulate
+    from app import planning
+
+    general = {"enabled": True, "offset_min": 0, "offset_max": 0,
+               "days": {d: [{"start": "08:00", "end": "20:00"}] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}}
+    opening = NOW + 3 * DAY
+    event = {"id": "ev1", "starts_at": opening, "ends_at": opening + 2 * DAY,
+             "goals": [{"family": "duration_3h", "progress": 0, "goal": 40, "targets": [40]}]}
+    plan = simulate(event, [], 2, True, 0.035, 60, 3600, True, general, NOW, 3, True)
+    veille = [next(it for it in lane if it["phase"] == "veille") for lane in plan["lanes"]]
+    assert abs(veille[1]["start"] - (opening - DAY + 15 * 60)) < 120 and abs(veille[1]["end"] - (opening + 15 * 60)) < 120
+    assert abs(veille[0]["end"] - (opening + 15 * 60)) < 120  # Mira arrive aussi 15 min après l'ouverture
+    before = [it for lane in plan["lanes"] for it in lane if it["start"] < veille[1]["start"]]
+    assert all(it["end"] <= veille[1]["start"] for it in before[1:]) or all(it["end"] <= opening for it in before)
+    after = [it for it in plan["lanes"][1] if it["start"] >= opening]
+    from datetime import datetime
+    assert any(not 8 <= datetime.fromtimestamp(it["start"], planning.TIMEZONE).hour < 20 for it in after)  # relances la nuit
+
+
+def test_the_bot_wakes_up_for_the_day_before_departure_even_when_asleep(game_client):
+    bot = _bot(game_client)
+    store = bot.excavations
+    bot.planning.replace({"enabled": True, "days": {}, "offset_min": 0, "offset_max": 0})  # planning général : jamais actif
+    bot.scheduler._on = True
+    try:
+        opening = time.time() + DAY + 3600  # départ de la veille dans 1 h 15
+        _follow(store, opening, opening + 3 * DAY)
+        assert 3600 < bot.feature_resume_in("excavations") < 2 * 3600  # réveil au départ de la veille, pas au planning
+        assert any(abs(t - (opening - DAY + 15 * 60)) < 5 for t in bot.excavator.event_wakes())
+        _follow(store, time.time() + DAY - 3600, time.time() + 4 * DAY)  # départ passé : jour et nuit
+        assert bot.feature_pause("excavations") is None and "hors planning" in bot.feature_pause("constructions")
+    finally:
+        bot.scheduler._on = False

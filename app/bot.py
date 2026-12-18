@@ -318,7 +318,11 @@ class BotSession:
             if self._own_planning_off(own):
                 waits.append(planning.resume_in(own))
         elif not self.scheduler.store.ignores_planning(feature_id) and self._planning_off():
-            waits.append(planning.resume_in(self.planning.get()))
+            general = planning.resume_in(self.planning.get())
+            opens = self.excavations.event_window_start() if feature_id == "excavations" else None
+            if opens is not None and opens > time.time():  # départ de la veille : les Fouilles se réveillent avant le planning
+                general = opens - time.time() if general is None else min(general, opens - time.time())
+            waits.append(general)
         return None if None in waits else max(waits)
 
     def _planning_off(self) -> str | None:
