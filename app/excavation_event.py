@@ -14,7 +14,9 @@ Choix du joueur (16/12/2026) : Kael seulement ; d'abord finir les objectifs Solo
 Règles de choix (fonctions pures, sans accès au jeu) :
   - une Fouille doit finir avant la fin de l'évènement (avec une marge) ; sinon le choix revient aux réglages habituels ;
   - la Fouille avec Mira : la plus courte tant qu'il reste des Fouilles avec Mira à faire (chacune compte) ;
-  - les autres : la durée dont il reste le plus d'heures à faire (nombre restant × durée) ;
+  - les autres : « le palier le plus proche d'abord » (demande du 18/12/2026 : réussir le plus de missions) : la durée dont le
+    prochain palier coûte le moins d'heures (Fouilles manquantes jusqu'au palier × durée) ; chaque palier est une mission ;
+  - aucun objectif de durée lisible pendant l'évènement : les durées tournent d'une Fouille à l'autre (3, 6, 12, 24 h) ;
   - la nuit (dernière Fouille avant la pause du planning) : la durée qui finit le plus près du réveil, parmi celles qui ne
     laissent pas la place vide trop longtemps ; un objectif court attend le jour ;
   - tous les objectifs faits : la plus longue durée qui finit avant la fin de l'évènement (le plus d'heures, le moins de relances).
@@ -134,11 +136,12 @@ def _families(missions: list) -> dict[str, dict]:
         progress, target = _number(mission.get("progress")) or 0.0, _number(mission.get("target"))
         if target is None:
             continue
-        row = out.setdefault(family, {"progress": 0.0, "goal": 0.0, "tiers": 0, "done": 0})
+        row = out.setdefault(family, {"progress": 0.0, "goal": 0.0, "tiers": 0, "done": 0, "targets": []})
         row["progress"] = max(row["progress"], progress)
         row["goal"] = max(row["goal"], target)
         row["tiers"] += 1
         row["done"] += 1 if mission.get("completed") or progress >= target else 0
+        row["targets"] = sorted({*row["targets"], target})
     return out
 
 
@@ -171,7 +174,8 @@ def upcoming_event(cache: dict, now: float, event_id: str | None = None) -> dict
             continue
         starts, ends = epoch_seconds(entry.get("starts_at")), epoch_seconds(entry.get("ends_at"))
         if starts is not None and starts > now and (ends is None or ends > starts):
-            found.append({"id": entry.get("id"), "title": entry.get("title") or "", "starts_at": starts, "ends_at": ends})
+            found.append({"id": entry.get("id"), "title": entry.get("title") or "", "starts_at": starts, "ends_at": ends,
+                          "fetched_at": epoch_seconds(cache.get("fetched_at")), "families": _families(entry.get("missions") or [])})
     return min(found, key=lambda e: e["starts_at"]) if found else None
 
 
@@ -218,9 +222,22 @@ def _nearest(pool: list[int], now: float, wake: float) -> int:
     return min(pool, key=lambda d: (abs(now + d * 3600 - wake), d))
 
 
+def next_tier_cost(family: str, hours: int, left: dict[str, int], targets: dict[str, list] | None) -> float:
+    """Heures de Fouilles qu'il faut encore pour valider le prochain palier de `family` (sans paliers connus : l'objectif final)."""
+    tiers = sorted((targets or {}).get(family) or [])
+    if not tiers:
+        return left[family] * hours
+    goal = tiers[-1]
+    done = goal - left[family]  # progression lue + Fouilles du bot pas encore comptées
+    nxt = next((t for t in tiers if t > done), goal)
+    return (nxt - done) * hours
+
+
 def choose_duration(mira: bool, left: dict[str, int], now: float, ends_at: float, sleep: tuple[float, float] | None,
-                    delay_seconds: float, margin_seconds: float = END_MARGIN_SECONDS) -> tuple[int, str] | None:
-    """(durée en heures, raison) pour une Fouille qui part maintenant. `sleep` : (début de la pause, réveil) du planning ou None.
+                    delay_seconds: float, margin_seconds: float = END_MARGIN_SECONDS,
+                    targets: dict[str, list] | None = None) -> tuple[int, str] | None:
+    """(durée en heures, raison) pour une Fouille qui part maintenant. `sleep` : (début de la pause, réveil) du planning ou None ;
+    `targets` : paliers de chaque famille (le prochain palier le moins cher passe d'abord).
     None : aucune durée ne finit avant la fin de l'évènement (la Fouille garde ses réglages habituels)."""
     fits = [d for d in DURATIONS if now + d * 3600 + margin_seconds <= ends_at]
     if not fits:
@@ -231,13 +248,27 @@ def choose_duration(mira: bool, left: dict[str, int], now: float, ends_at: float
         return (_nearest(fits, now, wake), "Mira, nuit") if night else (fits[0], "objectif Mira")
     needed = [d for d in fits if left.get(duration_family(d), 0) > 0]
     if needed and not night:
-        return max(needed, key=lambda d: (left[duration_family(d)] * d, d)), "objectif de durée"
+        return min(needed, key=lambda d: (next_tier_cost(duration_family(d), d, left, targets), d)), "palier le plus proche"
     if needed:
         useful = [d for d in needed if now + d * 3600 >= wake - NIGHT_IDLE_SECONDS]
         if useful:
             return _nearest(useful, now, wake), "objectif de durée, nuit"
         return _nearest(fits, now, wake), "nuit (objectifs courts gardés pour le jour)"
     return fits[-1], "objectifs faits : le plus d'heures"
+
+
+def has_duration_goals(event: dict) -> bool:
+    """L'évènement lu a des objectifs de nombre de Fouilles par durée (sinon : rotation des durées)."""
+    return any(duration_family(d) in (event.get("families") or {}) for d in DURATIONS)
+
+
+def rotation_duration(index: int) -> int:
+    """Sans objectif lisible : chaque Fouille prend une durée différente (Fouille 1 → 3 h, 2 → 6 h, 3 → 12 h, 4 → 24 h, …)."""
+    return DURATIONS[index % len(DURATIONS)]
+
+
+def targets_of(event: dict) -> dict[str, list]:
+    return {f: row.get("targets") or [] for f, row in (event.get("families") or {}).items()}
 
 
 def next_event(cache: dict, now: float) -> dict | None:
@@ -251,12 +282,14 @@ def summary(event: dict, left: dict[str, int]) -> dict:
     for family in GOAL_FAMILIES:
         row = event["families"].get(family)
         if row:
-            rows.append({"family": family, "progress": int(row["progress"]), "goal": int(row["goal"]), "left": left.get(family, 0)})
+            rows.append({"family": family, "progress": int(row["progress"]), "goal": int(row["goal"]), "left": left.get(family, 0),
+                         "targets": [int(t) for t in row.get("targets") or []]})
     return {"id": event["id"], "title": event["title"], "starts_at": event.get("starts_at"), "ends_at": event["ends_at"],
             "fetched_at": event["fetched_at"], "goals": rows}
 
 
 def pre_summary(event: dict) -> dict:
-    """Ce que le bot retient d'un évènement annoncé, pas encore ouvert (pas encore d'objectifs suivis)."""
-    return {"id": event["id"], "title": event["title"], "starts_at": event["starts_at"], "ends_at": event["ends_at"],
-            "fetched_at": None, "goals": []}
+    """Ce que le bot retient d'un évènement annoncé, pas encore ouvert : dates et, si le jeu les montre déjà, les paliers."""
+    families = event.get("families") or {}
+    left = {f: max(0, int(row["goal"] - row["progress"])) for f, row in families.items()}
+    return {**summary({**event, "families": families, "fetched_at": event.get("fetched_at")}, left), "fetched_at": None}

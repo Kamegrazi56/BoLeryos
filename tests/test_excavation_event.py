@@ -39,7 +39,7 @@ def test_families_follow_the_game_rules():
 def test_the_solo_goal_is_the_highest_tier_and_alliance_goals_are_ignored():
     missions = [_mission("duration_3h", 4, t) for t in (2, 5, 10, 20, 40)] + [_mission("duration_3h", 99, 500, scope="alliance")]
     event = active_event(_cache(missions), NOW)
-    assert event["families"]["duration_3h"] == {"progress": 4, "goal": 40, "tiers": 5, "done": 1}
+    assert event["families"]["duration_3h"] == {"progress": 4, "goal": 40, "tiers": 5, "done": 1, "targets": [2, 5, 10, 20, 40]}
     assert event["ends_at"] == NOW + 5 * DAY and event["fetched_at"] == NOW
 
 
@@ -61,7 +61,7 @@ def test_excavations_finishing_after_the_reading_are_deducted():
                {"event": "ev1", "duration": 3, "end": NOW - 100, "hero": False},  # fini avant la lecture : déjà compté
                {"event": None, "duration": 3, "end": NOW + 100, "hero": False}]  # lancé avant l'évènement
     assert remaining(event, tracked) == {"duration_3h": 2, "mira": 2, "duration_24h": 0}
-    assert summary(event, remaining(event, tracked))["goals"][0] == {"family": "duration_3h", "progress": 2, "goal": 5, "left": 2}
+    assert summary(event, remaining(event, tracked))["goals"][0] == {"family": "duration_3h", "progress": 2, "goal": 5, "left": 2, "targets": [5]}
 
 
 def test_the_missions_page_is_opened_only_during_the_event_when_the_reading_is_old():
@@ -82,12 +82,17 @@ LEFT = {"duration_3h": 10, "duration_6h": 2, "duration_12h": 0, "duration_24h": 
 
 def test_mira_takes_the_shortest_duration_while_her_goal_is_open():
     assert choose_duration(True, LEFT, NOW, NOW + 5 * DAY, None, 0) == (3, "objectif Mira")
-    assert choose_duration(True, {**LEFT, "mira": 0}, NOW, NOW + 5 * DAY, None, 0)[0] == 24  # Mira faite : comme les autres
+    assert choose_duration(True, {**LEFT, "mira": 0}, NOW, NOW + 5 * DAY, None, 0)[0] == 6  # Mira faite : comme les autres
 
 
-def test_by_day_the_largest_remaining_work_comes_first():
-    assert choose_duration(False, LEFT, NOW, NOW + 5 * DAY, None, 0) == (24, "objectif de durée")  # 3 × 24 h > 10 × 3 h
-    assert choose_duration(False, {**LEFT, "duration_24h": 1}, NOW, NOW + 5 * DAY, None, 0)[0] == 3  # 10 × 3 h > 24 h
+def test_by_day_the_cheapest_next_tier_comes_first():
+    """18/12 : réussir le plus de missions — chaque palier est une mission, le moins cher en heures passe d'abord."""
+    assert choose_duration(False, LEFT, NOW, NOW + 5 * DAY, None, 0) == (6, "palier le plus proche")  # 2 × 6 h < 10 × 3 h < 3 × 24 h
+    targets = {"duration_3h": [2, 5, 10], "duration_6h": [2], "duration_24h": [1, 3]}
+    # 3 h : 10 − 10 restantes = 0 faite, prochain palier 2 → 6 h de Fouilles ; 24 h : 0 faite, palier 1 → 24 h ; 6 h : 2 × 6 = 12 h
+    assert choose_duration(False, LEFT, NOW, NOW + 5 * DAY, None, 0, targets=targets)[0] == 3
+    assert choose_duration(False, {**LEFT, "duration_3h": 8}, NOW, NOW + 5 * DAY, None, 0, targets=targets)[0] == 3  # 2 faites → palier 5
+    assert choose_duration(False, {**LEFT, "duration_3h": 0}, NOW, NOW + 5 * DAY, None, 0, targets=targets)[0] == 6
 
 
 def test_all_goals_done_gives_the_longest_duration_that_ends_in_time():
@@ -180,7 +185,7 @@ def test_during_the_event_the_bot_picks_each_duration_and_launches_them_alone(ga
     _search(game_client)
     summary_text = _run(game_client)
     launched = _launched(game)
-    assert [(a["hours"], a["mira"]) for a in launched] == [(3, True), (24, False)], summary_text  # 24 h restant > 2 × 3 h
+    assert [(a["hours"], a["mira"]) for a in launched] == [(3, True), (3, False)], summary_text  # 2 × 3 h < 24 h : palier le moins cher
     event = _bot(game_client).excavations.event()
     assert event["title"] == "Appel des profondeurs" and [g["family"] for g in event["goals"]] == ["duration_3h", "duration_24h", "mira"]
     assert all(t["event"] == "ev1" for t in _bot(game_client).excavations.tracked())
@@ -290,3 +295,42 @@ def test_the_event_api_gives_the_plan(game_client, game):
     _set(game_client, planets=[{"name": EGIDE, "copies": 2}])
     plan = _search(game_client)["plan"]
     assert len(plan["lanes"]) == 2 and plan["goals"][0]["family"] == "duration_3h" and plan["goals"][0]["reached"]
+
+
+
+# ------------------------------------------------------------------------------------------ paliers connus avant l'ouverture (18/12)
+def test_the_tiers_of_an_announced_event_are_kept():
+    from app.excavation_event import pre_summary
+
+    cache = _cache([_mission("duration_6h", 0, t) for t in (1, 3, 6)], availability="upcoming")
+    cache["entries"][0]["starts_at"] = (NOW + 3600) * 1000
+    coming = upcoming_event(cache, NOW)
+    assert coming["families"]["duration_6h"]["targets"] == [1, 3, 6]
+    goal = pre_summary(coming)["goals"][0]
+    assert (goal["family"], goal["goal"], goal["targets"]) == ("duration_6h", 6, [1, 3, 6])
+
+
+def test_without_readable_goals_the_durations_rotate():
+    from app.excavation_event import has_duration_goals, rotation_duration
+
+    assert not has_duration_goals({"families": {"fragments": {}}}) and has_duration_goals({"families": {"duration_6h": {}}})
+    assert [rotation_duration(k) for k in range(5)] == [3, 6, 12, 24, 3]
+
+
+def test_the_plan_reaches_the_cheap_tiers_first_and_shows_each_tier():
+    from app.excavation_plan import simulate
+
+    goals = [{"family": "duration_6h", "progress": 0, "goal": 6, "targets": [1, 3, 6]},
+             {"family": "duration_24h", "progress": 0, "goal": 3, "targets": [1, 3]}]
+    plan = simulate({"id": "ev1", "starts_at": NOW, "ends_at": NOW + 4 * DAY, "goals": goals}, [], 2, False, None, 0, 3600, True, None, NOW)
+    first = sorted(it["hours"] for lane in plan["lanes"] for it in lane[:1])
+    assert first == [6, 6]  # 1er palier 6 h (6 h) moins cher que le 1er palier 24 h (24 h)
+    six = next(g for g in plan["goals"] if g["family"] == "duration_6h")
+    assert six["targets"] == [1, 3, 6] and all(six["tiers"]) and six["tiers"] == sorted(six["tiers"])
+
+
+def test_the_plan_rotates_durations_when_no_goal_is_known_during_the_event():
+    from app.excavation_plan import simulate
+
+    plan = simulate({"id": "ev1", "starts_at": NOW, "ends_at": NOW + 2 * DAY, "goals": []}, [], 4, False, None, 0, 3600, True, None, NOW)
+    assert [lane[0]["hours"] for lane in plan["lanes"]] == [3, 6, 12, 24]

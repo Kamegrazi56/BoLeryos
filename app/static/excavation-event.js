@@ -71,6 +71,19 @@
     return row;
   }
 
+  // Une ligne par objectif : ses paliers (nombre de Fouilles), combien seront atteints, et quand le dernier le sera.
+  function goalRow(g) {
+    const tiers = g.tiers || [];
+    const reached = tiers.filter((at) => at !== null);
+    const last = reached.length ? Math.max(...reached) : null;
+    const tr = el("tr");
+    tr.append(el("td", { textContent: GOAL_NAMES[g.family] || g.family }),
+      el("td", { textContent: (g.targets || [g.goal]).join(" · ") }),
+      el("td", { textContent: `${reached.length}/${tiers.length || 1}` }),
+      el("td", { textContent: g.reached ? short(g.reached) : (last ? `pas tous (dernier atteint ${short(last)})` : "aucun avant la fin") }));
+    return tr;
+  }
+
   function renderPlan(plan, ev) {
     const empty = !plan || !ev || !ev.ends_at || !plan.lanes.length;
     $("dig-plan").hidden = empty;
@@ -79,12 +92,8 @@
     const view = viewOf(plan, ev);
     axis(view, ev);
     $("dig-plan-lanes").replaceChildren(...plan.lanes.map((items, k) => lane(items, k, view, ev)));
-    $("dig-plan-goals").replaceChildren(...(plan.goals.length ? plan.goals.map((g) => {
-      const tr = el("tr");
-      tr.append(el("td", { textContent: GOAL_NAMES[g.family] || g.family }), el("td", { textContent: String(g.goal) }),
-        el("td", { textContent: g.reached ? short(g.reached) : "pas avant la fin" }));
-      return tr;
-    }) : [(() => { const tr = el("tr"); tr.append(el("td", { colSpan: 3, textContent: "Objectifs pas encore connus : le jeu les montre à l'ouverture." })); return tr; })()]));
+    $("dig-plan-goals").replaceChildren(...(plan.goals.length ? plan.goals.map(goalRow)
+      : [(() => { const tr = el("tr"); tr.append(el("td", { colSpan: 4, textContent: "Objectifs pas encore lus dans le jeu : pendant l'évènement, les durées tourneront (3, 6, 12, 24 h)." })); return tr; })()]));
     $("dig-plan-hours").textContent = `Heures de Fouilles réussies prévues pendant l'évènement : environ ${plan.hours} h.`;
   }
 

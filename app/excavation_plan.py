@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from . import planning
-from .excavation_event import GOAL_FAMILIES, MIRA, choose_duration, duration_family, pre_event_duration
+from .excavation_event import GOAL_FAMILIES, MIRA, choose_duration, duration_family, pre_event_duration, rotation_duration
 from .long_excavation import sleep_after
 
 MAX_LAUNCHES = 400  # garde-fou : un évènement de 5 jours avec 10 Fouilles de 3 h en compte bien moins
@@ -46,7 +46,9 @@ class _Counter:
     def __init__(self, goals: list[dict], starts: float, ends: float) -> None:
         self.goal = {g["family"]: g["goal"] for g in goals}
         self.done = {g["family"]: g["progress"] for g in goals}
+        self.targets = {g["family"]: sorted(g.get("targets") or [g["goal"]]) for g in goals}
         self.reached = {f: None for f in self.goal}
+        self.tiers = {f: [None if t > self.done[f] else starts for t in self.targets[f]] for f in self.goal}  # date de chaque palier
         self.starts, self.ends = starts, ends
         self.hours = 0.0
 
@@ -57,6 +59,8 @@ class _Counter:
         for family in (duration_family(hours), MIRA if mira else None):
             if family in self.done:
                 self.done[family] += 1
+                self.tiers[family] = [at if at is not None or t > self.done[family] else end
+                                      for t, at in zip(self.targets[family], self.tiers[family])]
                 if self.reached[family] is None and self.done[family] >= self.goal[family]:
                     self.reached[family] = end
 
@@ -98,7 +102,11 @@ def simulate(event: dict, running: list[dict], slots: int, mira: bool, cut: floa
             pending.remove(p)
             counter.finish(p["hours"], p["end"], p["mira"])
         hero = mira and k == 0
-        choice, phase = _choose(hero, counter.left(pending), t, starts, ends, plan, delay_s, margin_s, pre, cut, base_hours)
+        if t >= starts and not counter.goal:  # objectifs illisibles pendant l'évènement : rotation des durées, comme le bot
+            choice, phase = _rotation(k, t, ends, margin_s)
+        else:
+            choice, phase = _choose(hero, counter.left(pending), t, starts, ends, plan, delay_s, margin_s, pre, cut, base_hours,
+                                    counter.targets)
         if choice is None:
             free[k] = ends  # plus rien d'utile pour cette Fouille avant la fin
             continue
@@ -108,18 +116,25 @@ def simulate(event: dict, running: list[dict], slots: int, mira: bool, cut: floa
         free[k] = end + delay_s
     for p in pending:
         counter.finish(p["hours"], p["end"], p["mira"])
-    goals = [{"family": f, "goal": counter.goal[f], "reached": counter.reached[f]} for f in GOAL_FAMILIES if f in counter.goal]
+    goals = [{"family": f, "goal": counter.goal[f], "reached": counter.reached[f], "targets": counter.targets[f],
+              "tiers": counter.tiers[f]} for f in GOAL_FAMILIES if f in counter.goal]
     return {"lanes": lanes, "goals": goals, "hours": round(counter.hours)}
 
 
 def _choose(hero: bool, left: dict[str, int], t: float, starts: float, ends: float, plan: dict | None, delay_s: float,
-            margin_s: float, pre: bool, cut: float | None, base_hours: int) -> tuple[int | None, str]:
+            margin_s: float, pre: bool, cut: float | None, base_hours: int,
+            targets: dict[str, list] | None = None) -> tuple[int | None, str]:
     """(durée, phase) comme le bot la choisirait à `t` : « réglages » (avant la veille), « veille », « objectifs » ou
     « heures ». (None, "") : rien d'utile à lancer avant la fin."""
     if t < starts:
         choice = pre_event_duration(hero, t, starts, cut) if pre else None
         return (choice[0], "veille") if choice else (base_hours, "réglages")
-    choice = choose_duration(hero, left, t, ends, _sleep(t, plan), delay_s, margin_s)
+    choice = choose_duration(hero, left, t, ends, _sleep(t, plan), delay_s, margin_s, targets)
     if choice is None:
         return None, ""
     return choice[0], ("heures" if choice[1].startswith("objectifs faits") else "objectifs")
+
+
+def _rotation(k: int, t: float, ends: float, margin_s: float) -> tuple[int | None, str]:
+    hours = rotation_duration(k)
+    return (hours, "objectifs") if t + hours * 3600 + margin_s <= ends else (None, "")

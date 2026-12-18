@@ -16,8 +16,9 @@ from datetime import datetime
 from playwright.async_api import Error as PlaywrightError
 
 from . import planning
-from .excavation_event import (CACHE_KEY, READ_JS, active_event, choose_duration, next_event, pre_event_duration, pre_summary,
-                               refresh_due, remaining, summary, upcoming_event)
+from .excavation_event import (CACHE_KEY, READ_JS, active_event, choose_duration, has_duration_goals, next_event,
+                               pre_event_duration, pre_summary, refresh_due, remaining, rotation_duration, summary, targets_of,
+                               upcoming_event)
 from .long_excavation import sleep_after
 from .missions import MISSIONS_PATH
 from .planets import GameUiError, Interrupted
@@ -144,9 +145,17 @@ class ExcavationEventMixin:
         if self._event is None:
             return None
         now = time.time()
+        if not has_duration_goals(self._event):  # objectifs illisibles : chaque mission de durée avance quand même
+            hours = rotation_duration(slot["index"] if not slot["mira"] else 0)
+            if now + hours * 3600 + s.get("event_margin_min", 60) * 60 > self._event["ends_at"]:
+                return None  # finirait après l'évènement
+            self.bot.log(f"Fouilles : évènement — {slot['planet']}, Fouille {slot['index'] + 1} : {hours} h (objectifs non lus : "
+                         "rotation des durées).", "warn", event=True)
+            return {**slot, "duration": hours}
         left = remaining(self._event, tracked)
         margin = s.get("event_margin_min", 60) * 60
-        choice = choose_duration(slot["mira"], left, now, self._event["ends_at"], self._sleep(now), s["delay_min"] * 60, margin)
+        choice = choose_duration(slot["mira"], left, now, self._event["ends_at"], self._sleep(now), s["delay_min"] * 60, margin,
+                                 targets_of(self._event))
         if choice is None:
             return None
         hours, why = choice
