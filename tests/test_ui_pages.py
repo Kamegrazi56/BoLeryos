@@ -1785,6 +1785,15 @@ def test_crew_calculator_scans_models_and_sums_quantities(ui, game):
 
     bot.api_engine._transport = httpx.MockTransport(fake_join)
     page.get_by_role("link", name="Outils").click()
+    tab = page.get_by_role("tab", name="Calculateur d’équipage", selected=True)
+    panel = page.get_by_role("tabpanel", name="Calculateur d’équipage")
+    expect(tab).to_be_visible()
+    expect(panel).to_be_visible()
+    expect(page).to_have_url(re.compile(r"/outils#equipage$"))
+    assert tab.bounding_box()["x"] < panel.bounding_box()["x"]
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert tab.bounding_box()["y"] < panel.bounding_box()["y"]
+    page.set_viewport_size({"width": 1400, "height": 900})
     scan = page.get_by_role("button", name="Scanner les modèles")
     status = page.locator("#crew-status")
     scan.click()

@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/icons.css">
 </head>
-<body>
+<body class="outils-page">
   <header class="top">
     <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><strong>BOLERYOS</strong></a>
     <nav>
@@ -26,22 +26,31 @@
     <span id="badge" class="badge idle">Non connecté</span>
   </header>
 
-  <main class="settings-page">
-    <h1>Outils</h1>
-    <section class="card" aria-labelledby="crew-title">
-      <h2 id="crew-title">Calculateur d’équipage</h2>
-      <p class="hint">Scannez vos modèles, puis indiquez le nombre de vaisseaux souhaité pour chacun.</p>
-      <div class="row">
-        <button id="crew-scan" type="button">Scanner les modèles</button>
-        <span id="crew-status" role="status"></span>
+  <main class="settings-layout">
+    <aside class="side">
+      <div class="tabs side-nav" role="tablist" aria-label="Outils" aria-orientation="vertical">
+        <button type="button" role="tab" id="tab-equipage" data-tab="equipage" aria-controls="panel-equipage" aria-selected="true">Calculateur d’équipage</button>
       </div>
-      <div id="crew-models"></div>
-      <h3 id="crew-totals-title" hidden>Total d’équipage requis</h3>
-      <div id="crew-totals" role="status"></div>
-    </section>
+    </aside>
+    <div class="panels">
+      <section class="tabpanel card" id="panel-equipage" role="tabpanel" aria-labelledby="tab-equipage">
+        <header class="panel-head">
+          <h2>Calculateur d’équipage</h2>
+        </header>
+        <p class="hint">Scannez vos modèles, puis indiquez le nombre de vaisseaux souhaité pour chacun.</p>
+        <div class="row">
+          <button id="crew-scan" type="button">Scanner les modèles</button>
+          <span id="crew-status" role="status"></span>
+        </div>
+        <div id="crew-models"></div>
+        <h3 id="crew-totals-title" hidden>Total d’équipage requis</h3>
+        <div id="crew-totals" role="status"></div>
+      </section>
+    </div>
   </main>
   <script src="/static/instance.js"></script>
   <script src="/static/shell.js"></script>
+  <script src="/static/side-tabs.js"></script>
   <script src="/static/outils.js"></script>
 </body>
 </html>

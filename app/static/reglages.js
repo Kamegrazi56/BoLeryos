@@ -103,31 +103,3 @@ refreshAccount();
 refreshScan();
 setInterval(refreshAccount, 8000);
 setInterval(refreshScan, 5000);
-
-// ------------------------------------------------------------------------------------ onglets
-// Onglets connus (familles Bot, Économie, Opérations, Événement, Alliance). L'ordre affiché est celui du menu,
-// que l'utilisateur peut changer (menu-order.js) : la navigation aux flèches suit donc l'ordre à l'écran.
-const TABS = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "devices", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "combat", "ruins", "digevent", "foundry", "quests", "alliance"];
-const shownTabs = () => [...document.querySelectorAll(".side-nav [role=tab]")].map((b) => b.dataset.tab);
-function setTab(id) {
-  if (!TABS.includes(id)) id = "account";
-  TABS.forEach((t) => {
-    const active = t === id;
-    $("tab-" + t).setAttribute("aria-selected", String(active));
-    $("tab-" + t).tabIndex = active ? 0 : -1;
-    $("panel-" + t).hidden = !active;
-  });
-  if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
-}
-TABS.forEach((t) => {
-  $("tab-" + t).addEventListener("click", () => setTab(t));
-  $("tab-" + t).addEventListener("keydown", (e) => {
-    if (e.altKey) return; // Alt + flèche : déplacement de l'onglet (menu-order.js)
-    const order = shownTabs(), i = order.indexOf(t);
-    const forward = e.key === "ArrowDown" || e.key === "ArrowRight", backward = e.key === "ArrowUp" || e.key === "ArrowLeft";
-    const next = forward ? order[(i + 1) % order.length] : backward ? order[(i + order.length - 1) % order.length] : null;
-    if (next) { e.preventDefault(); setTab(next); $("tab-" + next).focus(); }
-  });
-});
-window.addEventListener("hashchange", () => { if (TABS.includes(location.hash.slice(1))) setTab(location.hash.slice(1)); });
-setTab(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "account");

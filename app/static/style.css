@@ -545,12 +545,12 @@ dialog.modal ul.missing li { margin: 8px 0; }
 /* Ordinateur : la page ne défile plus, chaque colonne défile seule. La molette n'agit que sur la colonne survolée
    (overscroll-behavior), et la barre « Enregistrer » reste collée en bas du panneau. */
 @media (min-width: 901px) {
-  body.reglages-page { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
-  body.reglages-page .settings-layout { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; align-items: stretch; }
-  body.reglages-page .side, body.reglages-page .panels {
+  body:is(.reglages-page, .outils-page) { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  body:is(.reglages-page, .outils-page) .settings-layout { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; align-items: stretch; }
+  body:is(.reglages-page, .outils-page) .side, body:is(.reglages-page, .outils-page) .panels {
     position: static; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   }
-  body.reglages-page .side-nav { flex: none; }
+  body:is(.reglages-page, .outils-page) .side-nav { flex: none; }
 }
 .panels .tabpanel { padding: var(--sp-6) var(--sp-8); }
 .panel-head {
