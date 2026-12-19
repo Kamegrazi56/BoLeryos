@@ -1,114 +1,101 @@
-"""Unités parties en exploration, par planète d'origine : lues dans « Missions en cours » (Opérations › Exploration), GRAZI-294.
-
-Code public du jeu (relevé le 18/12/2026, `OperationsLauncher-*.js`) : chaque carte d'exploration en cours affiche « Vers <adresse> »
-(la brèche visée), l'heure de fin, « N Unités » et une bulle cachée « Composition de la flotte » avec une ligne par unité (nom
-affiché, puis quantité). La bulle est toujours dans la page (seulement rendue invisible) : son texte se lit sans survol.
-La carte ne dit pas d'où part l'exploration : la planète est retrouvée par la brèche, que le bot relève chaque jour pour chaque
-planète (Réglages › Exploration). Une brèche inconnue ou partagée par plusieurs planètes ne permet pas de conclure : ces unités
-ne sont pas attribuées (le journal le dit).
-
-Sert au minimum à garder des Appareils spé : une unité en exploration n'est plus en stock sur sa planète, mais elle reviendra.
-Sans ce décompte, le bot en reconstruisait pendant le voyage et dépassait le minimum à leur retour.
-"""
+"""Appareils partis en exploration, lus dans le radar « Missions en cours » (GRAZI-294)."""
 
 from __future__ import annotations
 
 import asyncio
 import time
 
+from playwright.async_api import ElementHandle, Error as PlaywrightError
+
 from .numbers import norm
 from .planets import GameUiError
 from .recruiter import parse_count
 
 PAGE_WAIT_SECONDS = 15.0
-STABLE_SECONDS = 6.0
 POLL_SECONDS = 0.4
 
-# {active: [n, max] ou null, empty: bool, cards: [{dest, units: [[nom, quantité brute]]}]}
-AWAY_JS = """() => {
-  const text = (el) => (el.textContent || '').replace(/\\s+/g, ' ').trim();
-  const ADDRESS = /Vers\\s+([A-Z]\\d{2} \\d{2} \\d{2})/;
-  const leaves = [...document.querySelectorAll('main *')].filter((e) => e.children.length === 0 && text(e));
-  const cards = [];
-  const seen = new Set();
-  for (const head of leaves) {
-    if (text(head) !== 'Composition de la flotte') continue;
-    let card = head.parentElement;
-    while (card && card.tagName !== 'MAIN' && !ADDRESS.test(text(card))) card = card.parentElement;
-    if (!card || card.tagName === 'MAIN' || seen.has(card)) continue;
-    seen.add(card);
-    const list = head.nextElementSibling;
-    const units = list ? [...list.children].map((row) => [...row.children].map(text)).filter((r) => r.length === 2) : [];
-    cards.push({ dest: ADDRESS.exec(text(card))[1], units });
+# Le formulaire indique le total. Les cartes du radar indiquent l'origine réelle et le détail du manifeste.
+EXPLORATION = "main .fleet-radar-mission:has(.fleet-radar-mission__name:text-is('Exploration'))"
+RADAR_STATE_JS = r"""() => {
+  const count = document.querySelector('[data-testid="exploration-sidebar-metrics"]');
+  const active = /Explorations actives\s*(\d+)\s*\/\s*\d+/i.exec(count?.textContent ?? '');
+  const cards = [...document.querySelectorAll('main .fleet-radar-mission')].filter(
+    (card) => card.querySelector('.fleet-radar-mission__name')?.textContent.trim() === 'Exploration'
+  );
+  return { active: active ? Number(active[1]) : null, cards: cards.length };
+}"""
+
+MANIFEST_JS = """(mission) => {
+  const card = mission.closest('.fleet-movement-card');
+  const origin = card?.querySelector('[data-testid="fleet-radar-left-endpoint"]');
+  const label = origin?.querySelector('.fleet-radar-endpoint__label')?.textContent.trim();
+  const planet = origin?.querySelector('.fleet-radar-endpoint__planet')?.textContent.trim();
+  const detail = mission.querySelector('.fleet-radar-detail');
+  if (!detail || label !== 'Origine') return null;
+  const rows = [...(detail.children[1]?.children ?? [])];
+  const start = rows.findIndex((row) => row.firstElementChild?.textContent.trim() === 'Appareils spécialisés');
+  if (start < 0) return { planet, total: '0', units: [] };
+  const units = [];
+  for (const row of rows.slice(start + 1)) {
+    const name = row.firstElementChild;
+    if (!name?.hasAttribute('title')) break;
+    units.push([name.textContent.trim(), row.lastElementChild.textContent.trim()]);
   }
-  const label = leaves.find((e) => text(e).toLowerCase().startsWith('explorations actives'));
-  let box = label;
-  while (box && !/\\d+\\s*\\/\\s*\\d+/.test(text(box))) box = box.parentElement;
-  const m = box ? /(\\d+)\\s*\\/\\s*(\\d+)/.exec(text(box).slice(text(box).toLowerCase().indexOf('explorations actives'))) : null;
-  const empty = leaves.some((e) => /^Aucune exploration en cours/i.test(text(e)));
-  return { active: m ? [Number(m[1]), Number(m[2])] : null, empty, cards };
+  return { planet, total: rows[start].lastElementChild.textContent.trim(), units };
 }"""
 
 
-def planet_of(breaches: dict) -> dict[str, str | None]:
-    """{adresse de brèche: planète}, ou None quand plusieurs planètes visent la même brèche (on ne sait pas laquelle)."""
-    out: dict[str, str | None] = {}
-    for planet, breach in (breaches or {}).items():
-        address = str((breach or {}).get("address") or "").strip()
-        if address:
-            out[address] = None if address in out else planet
-    return out
+async def _manifest(mission: ElementHandle) -> tuple[str, list[tuple[str, int]]]:
+    try:
+        toggle = await mission.query_selector("button.fleet-radar-manifest__toggle")
+        if toggle is None:
+            raise GameUiError("explorations en cours illisibles (bouton du manifeste absent)")
+        opened = await toggle.get_attribute("aria-expanded") != "true"
+        if opened:
+            await toggle.click(timeout=2500)
+        data = await mission.evaluate(MANIFEST_JS)
+        if opened:
+            await toggle.click(timeout=2500)
+    except PlaywrightError as exc:
+        raise GameUiError("explorations en cours illisibles (le manifeste ne s’ouvre pas)") from exc
+    if not data or not data["planet"]:
+        raise GameUiError("explorations en cours illisibles (planète de départ ou manifeste indisponible)")
+    units = [(norm(name), parse_count(raw)) for name, raw in data["units"]]
+    total = parse_count(data["total"])
+    if total is None or any(not name or not count for name, count in units) or sum(count or 0 for _, count in units) != total:
+        raise GameUiError("explorations en cours illisibles (composition incomplète)")
+    return data["planet"], [(name, count) for name, count in units if count]
 
 
-def parse_away(cards: list[dict], breaches: dict) -> tuple[dict[tuple[str, str], int], int]:
-    """Cartes brutes de AWAY_JS → ({(planète, nom normalisé de l'unité): quantité partie}, cartes sans planète sûre).
-    Une quantité illisible est ignorée (on ne devine pas)."""
-    planets = planet_of(breaches)
+async def read_away(pass_, method: str, planets: set[str]) -> tuple[dict[tuple[str, str], int], int]:
+    """Ouvre Opérations › Exploration et lit les manifestes des missions affichées."""
+    await pass_._goto(f"operations?method={method}&mission=EXPLORATION")
+    end = time.monotonic() + PAGE_WAIT_SECONDS
+    previous = None
+    while True:
+        state = await pass_.page.evaluate(RADAR_STATE_JS)
+        if state == previous and state["active"] == state["cards"]:
+            break
+        if time.monotonic() >= end:
+            raise GameUiError(f"explorations en cours illisibles (compteur : {state['active']}, cartes lues : {state['cards']})")
+        previous = state
+        await asyncio.sleep(POLL_SECONDS)
     away: dict[tuple[str, str], int] = {}
     unknown = 0
-    for card in cards or []:
-        planet = planets.get(str(card.get("dest") or ""))
-        if planet is None:
+    missions = await pass_.page.locator(EXPLORATION).element_handles()
+    for mission in missions:
+        await pass_._guard()
+        planet, units = await _manifest(mission)
+        if planet not in planets:
             unknown += 1
             continue
-        for row in card.get("units") or []:
-            count = parse_count(row[1]) if len(row) == 2 else None
-            if count:
-                key = (planet, norm(str(row[0])))
-                away[key] = away.get(key, 0) + count
+        for name, count in units:
+            away[(planet, name)] = away.get((planet, name), 0) + count
+    if len(missions) != state["cards"] or state != await pass_.page.evaluate(RADAR_STATE_JS):
+        raise GameUiError("explorations en cours instables à la lecture")
     return away, unknown
 
 
-def consistent(raw: dict) -> bool:
-    """Lecture complète : autant de cartes que d'explorations actives (ou « Aucune exploration en cours » et 0 active)."""
-    active = raw.get("active")
-    if not active:
-        return False
-    if active[0] == 0:
-        return raw.get("empty", False) or not raw.get("cards")
-    return len(raw.get("cards") or []) == active[0]
-
-
-async def read_away(pass_, method: str, breaches: dict) -> tuple[dict[tuple[str, str], int], int]:
-    """Ouvre Opérations › Exploration et lit les unités parties. Lève GameUiError si la liste ne se lit pas de façon sûre."""
-    await pass_._goto(f"operations?method={method}&mission=EXPLORATION")
-    end = time.monotonic() + PAGE_WAIT_SECONDS
-    raw = await pass_.page.evaluate(AWAY_JS)
-    while not consistent(raw) and time.monotonic() < end:
-        await asyncio.sleep(POLL_SECONDS)
-        raw = await pass_.page.evaluate(AWAY_JS)
-    if not consistent(raw):
-        raise GameUiError("explorations en cours illisibles (le nombre de cartes ne correspond pas au compteur)")
-    stable_end = time.monotonic() + STABLE_SECONDS
-    while time.monotonic() < stable_end:  # deux lectures identiques : la page peut encore se remplir
-        await asyncio.sleep(POLL_SECONDS * 2)
-        again = await pass_.page.evaluate(AWAY_JS)
-        if again == raw:
-            return parse_away(raw["cards"], breaches)
-        raw = again
-    raise GameUiError("explorations en cours instables à la lecture")
-
-
 def describe_away(away: dict[tuple[str, str], int], labels: dict[str, str]) -> str:
-    """« 40 Grand Transporteur (Colonie 2) » pour le journal ; seules les unités suivies (`labels` : nom normalisé → nom)."""
+    """Liste les appareils suivis, avec leur planète de départ."""
     return ", ".join(f"{n} {labels[name]} ({planet})" for (planet, name), n in sorted(away.items()) if name in labels)

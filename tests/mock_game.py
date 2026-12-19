@@ -380,15 +380,20 @@ function expCards() {
       + `<div><span>Destination</span><span>Brèche</span><span>${m.target}</span></div></div>`;
   }).join('');
 }
-// Panneau des explorations en cours (code public du jeu, 18/12) : « Vers <brèche> », heure de fin, « N Unités » et une bulle
-// cachée « Composition de la flotte » (nom, quantité) ; pas d'origine. Le libellé « Exploration » de la carte est omis ici pour ne
-// pas fausser la lecture des cartes avec Origine/Destination ci-dessus. `state.exp.away_cards` : cartes en plus (manuelles).
+// Le radar Opérations donne la planète de départ et dévoile le manifeste au clic sur son bouton.
 function expAwayCards() {
-  const all = (state.exp.missions || []).filter((m) => !state.exp.hide_missions).concat(state.exp.away_cards || []);
-  return all.map((m) => {
-    const comp = Object.entries(m.composition || {}).map(([n, q]) => `<div><span>${n}</span><span>${int(q)}</span></div>`).join('');
-    return `<div class="acard"><div><span>Vers ${m.target}</span><span>12:00:00</span></div>`
-      + `<div><span>${m.units} Unités<div class="tip" style="visibility:hidden"><div>Composition de la flotte</div><div>${comp}</div></div></span></div></div>`;
+  return (state.exp.away_cards || []).map((m) => {
+    const comp = Object.entries(m.composition || {}).map(([n, q]) => `<div><span title="${n}">${n}</span><span>${int(q)}</span></div>`).join('');
+    return `<div class="fleet-movement-card"><div class="fleet-movement-card__header"><div class="fleet-radar-mission">
+      <div class="fleet-radar-mission__name">Exploration</div>
+      <button class="fleet-radar-manifest__toggle" aria-expanded="false"
+        onclick="const open = this.getAttribute('aria-expanded') === 'true'; this.setAttribute('aria-expanded', String(!open));
+          if (open) this.nextElementSibling.remove(); else this.after(this.nextElementSibling.content.cloneNode(true))">${m.units} U</button>
+      <template><div class="fleet-radar-detail"><div>Détail du manifeste</div>
+        <div><div><span>Appareils spécialisés</span><span>${m.units}</span></div>${comp}</div></div></template>
+      </div></div><div data-testid="fleet-radar-left-endpoint">
+        <span class="fleet-radar-endpoint__label">Origine</span><span class="fleet-radar-endpoint__planet">${m.origin || 'Planète inconnue'}</span>
+      </div></div>`;
   }).join('');
 }
 // Plafond de gains et panneau « Gain potentiel » (vrai jeu : libellé puis valeur, nombres séparés par des espaces).
@@ -416,7 +421,7 @@ function expForm(p) {
     + '<div><span>Modèles enregistrés</span>'
     + ex.models[METHOD()].map((m, i) => `<div><div><span>${m.name}</span><span>${Object.values(m.units).reduce((s, q) => s + q, 0)} Unités</span></div>`
       + `<button type="button" class="apply" data-i="${i}" title="Appliquer le modèle">></button><button type="button" class="del" data-i="${i}" title="Supprimer">x</button></div>`).join('') + '</div></div></div>' : '';
-  return `<div><span>Explorations quotidiennes</span><span>${ex.daily}/${ex.daily_max}</span></div><div><span>Explorations actives</span><span>${ex.active}/${ex.active_max}</span></div>`
+  return `<div data-testid="exploration-sidebar-metrics"><div><span>Explorations quotidiennes</span><span>${ex.daily}/${ex.daily_max}</span></div><div><span>Explorations actives</span><span>${ex.active}/${ex.active_max}</span></div></div>`
     + `<div class="cible"><label>Cible</label><button type="button">Favoris</button><input type="text" id="target" placeholder="G46 50 50" value="${f.target}">${valid ? `<span class="font-mono">${f.target}</span>` : ''}</div>`
     + `<div><h3>Force d’exploration (${ui.way})</h3><button type="button" id="models-btn">Modèles</button>${rows}</div>`
     + `<select aria-label="Copies" id="copies">${opts(Math.max(1, free), f.copies, '')}</select><select aria-label="Durée nominale" id="duration">${opts(6, f.duration, ' h')}</select>`
@@ -424,7 +429,7 @@ function expForm(p) {
     + `<button type="button">Mobilisation générale</button><button type="button" id="launch" ${ok ? '' : 'disabled'}>${ok ? (copies > 1 ? `Lancer ${copies} explorations` : 'Lancer l’exploration') : 'Aucune unité sélectionnée.'}</button>`
     + `<button type="button" id="recall" aria-label="Préparer le retour de la flotte">r</button>` + dialog
     + `<section><h3>Missions en cours</h3>${expCards() || '<p>Aucune mission disponible</p>'}</section>`
-    + `<section><h4>Explorations en cours</h4>${expAwayCards() || '<p>Aucune exploration en cours.</p>'}</section>`;
+    + `<section><h3>Missions des flottes</h3><div>${expAwayCards() || '<p>Aucune exploration en cours.</p>'}</div></section>`;
 }
 // Opérations › Fouille : cible, héros, équipe (1 à 5 000), durée en boutons, compteurs, « Missions en cours » (vrai jeu, 07/11).
 const two = (n) => String(n).padStart(2, '0');

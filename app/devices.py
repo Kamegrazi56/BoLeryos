@@ -94,7 +94,7 @@ class DevicePass(ComponentPass):
         """Relève les appareils partis en exploration avant de compléter un minimum. Échec : les minimums attendent ce passage."""
         settings = self.bot.explorations.get()
         try:
-            self._away, unknown = await read_away(self, settings.get("method") or "PILLARS", self.bot.explorations.daily().get("breaches", {}))
+            self._away, unknown = await read_away(self, settings.get("method") or "PILLARS", set(self._planets()))
         except GameUiError as exc:
             self._away = None
             self.bot.log(f"{self.title} : {exc} ; les quantités minimum attendent le prochain passage (rien n'est lancé pour elles).", "warn", event=True)
@@ -103,7 +103,7 @@ class DevicePass(ComponentPass):
         if seen := describe_away(self._away, labels):
             self.bot.log(f"{self.title} : partis en exploration, comptés dans les minimums : {seen}.", event=True)
         if unknown:
-            self.bot.log(f"{self.title} : {unknown} exploration(s) en cours vers une brèche qui ne désigne pas une seule de vos planètes : "
+            self.bot.log(f"{self.title} : {unknown} exploration(s) en cours dont la planète de départ est inconnue : "
                          "leurs appareils ne sont pas comptés.", "warn", event=True)
 
     def _have(self, planet: str, item: str, card: PopCard) -> int:

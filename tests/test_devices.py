@@ -217,26 +217,34 @@ def test_the_production_queue_of_the_page_is_counted_even_after_a_restart(game_c
 
 def test_the_devices_gone_exploring_count_for_their_planet(game_client, game):
     _scan(game_client)
-    _bot(game_client).explorations.set_daily({CONCORDE: {"address": "Z26 10 20"}}, {}, "test")
-    game.set_exp(active=1, away_cards=[{"target": "Z26 10 20", "units": 10, "composition": {"Sonde Spatiale": 10}}])
+    game.set_exp(active=2, away_cards=[
+        {"origin": CONCORDE, "units": 10, "composition": {"Sonde Spatiale": 10}},
+        {"units": 8, "composition": {"Sonde Spatiale": 8}},
+    ])
     _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE])])  # 3 987 sur place + 10 en exploration
     _run(game_client)
     assert _made(game) == [(CONCORDE, "Sonde Spatiale", 3)]
-    assert "partis en exploration, comptés dans les minimums : 10 Sonde Spatiale (8-50-Concorde)" in _journal(game_client)
+    journal = _journal(game_client)
+    assert "partis en exploration, comptés dans les minimums : 10 Sonde Spatiale (8-50-Concorde)" in journal
+    assert "1 exploration(s) en cours dont la planète de départ est inconnue" in journal
 
 
-def test_an_exploration_towards_an_unknown_breach_is_not_counted_and_is_reported(game_client, game):
+def test_an_exploration_from_an_unknown_planet_is_not_counted_and_is_reported(game_client, game):
     _scan(game_client)
-    game.set_exp(active=1, away_cards=[{"target": "A01 01 01", "units": 10, "composition": {"Sonde Spatiale": 10}}])
+    game.set_exp(active=1, away_cards=[{"units": 10, "composition": {"Sonde Spatiale": 10}}])
     _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE])])
     _run(game_client)
     assert _made(game) == [(CONCORDE, "Sonde Spatiale", 13)]
-    assert "1 exploration(s) en cours vers une brèche qui ne désigne pas une seule de vos planètes" in _journal(game_client)
+    assert "1 exploration(s) en cours dont la planète de départ est inconnue" in _journal(game_client)
 
 
-def test_unreadable_explorations_hold_the_minimums_but_not_the_other_lines(game_client, game):
+@pytest.mark.parametrize(("active", "cards"), [
+    (3, []),
+    (1, [{"origin": CONCORDE, "units": 10, "composition": {"Sonde Spatiale": 8}}]),
+])
+def test_unreadable_explorations_hold_the_minimums_but_not_the_other_lines(game_client, game, active, cards):
     _scan(game_client)
-    game.set_exp(active=3, away_cards=[])  # le compteur annonce 3 explorations, la page n'en montre aucune
+    game.set_exp(active=active, away_cards=cards)
     _set(game_client, [_line("sonde-spatiale", "target", 4000, [CONCORDE]), _line("drone-terrestre", "fixed", 2, [CONCORDE])])
     _run(game_client)
     assert _made(game) == [(CONCORDE, "Drone Terrestre", 2)]
