@@ -22,6 +22,7 @@ header.top nav a[href="/"] { --icon: url("/static/icons/house.svg"); }
 header.top nav a[href="/ecran"] { --icon: url("/static/icons/monitor.svg"); }
 header.top nav a[href="/reglages"] { --icon: url("/static/icons/settings.svg"); }
 header.top nav a[href="/suivi"] { --icon: url("/static/icons/scroll-text.svg"); }
+header.top nav a[href="/outils"] { --icon: url("/static/icons/wrench.svg"); }
 /* Groupes repliables : la flèche suit l'état (aria-expanded), le texte du bouton n'en contient plus */
 .group-toggle { --icon: url("/static/icons/chevron-right.svg"); }
 .group-toggle[aria-expanded="true"] { --icon: url("/static/icons/chevron-down.svg"); }

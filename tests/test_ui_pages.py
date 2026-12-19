@@ -80,9 +80,15 @@ def _edit(page, action):
 # ------------------------------------------------------------------------------ navigation
 def test_every_page_has_the_same_navigation_and_the_general_bot_switch(ui):
     page, errors, _ = ui
+    icon_path = "/static/icons/wrench.svg"
+    assert page.request.get(page.base + icon_path).ok
     for path in PAGES:
         page.goto(page.base + path)
         assert [t.strip().lower() for t in page.locator("header.top nav a").all_inner_texts()] == ["accueil", "écran", "réglages", "suivi", "outils"]
+        tools_link = page.locator("header.top nav").get_by_role("link", name="Outils")
+        assert tools_link.evaluate("link => getComputedStyle(link, '::before').maskImage") == (
+            f'url("{page.base}{icon_path}")'
+        )
         assert page.locator("header.top nav a.active").count() == 1
         assert page.locator("header.top #power").text_content() == "Bot : OFF"
         assert page.locator("[data-power], #mode-chip, #mode-banner").count() == 0
