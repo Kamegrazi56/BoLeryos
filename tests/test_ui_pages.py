@@ -1,4 +1,4 @@
-"""Les 4 pages (Accueil, Écran, Réglages, Suivi) dans un vrai navigateur."""
+"""Les pages de navigation dans un vrai navigateur."""
 
 import re
 import threading
@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 from app.main import create_app
 from tests.conftest import _free_port
 
-PAGES = ["/", "/ecran", "/reglages", "/suivi"]
+PAGES = ["/", "/ecran", "/reglages", "/suivi", "/outils"]
 
 
 @pytest.fixture
@@ -78,11 +78,11 @@ def _edit(page, action):
 
 
 # ------------------------------------------------------------------------------ navigation
-def test_every_page_has_the_same_four_entries_and_the_general_bot_switch(ui):
+def test_every_page_has_the_same_navigation_and_the_general_bot_switch(ui):
     page, errors, _ = ui
     for path in PAGES:
         page.goto(page.base + path)
-        assert [t.strip().lower() for t in page.locator("header.top nav a").all_inner_texts()] == ["accueil", "écran", "réglages", "suivi"]
+        assert [t.strip().lower() for t in page.locator("header.top nav a").all_inner_texts()] == ["accueil", "écran", "réglages", "suivi", "outils"]
         assert page.locator("header.top nav a.active").count() == 1
         assert page.locator("header.top #power").text_content() == "Bot : OFF"
         assert page.locator("[data-power], #mode-chip, #mode-banner").count() == 0
@@ -1764,3 +1764,47 @@ def test_the_themes_table_is_compact_one_line_per_theme(ui):
     cols = page.evaluate("() => [...document.querySelector('.quest-table thead tr').children].map((c) => Math.round(c.getBoundingClientRect().width))")
     assert wide[0] <= wide[1] + 1, (wide, cols)  # pas de barre de défilement en largeur
     assert errors == []
+
+def test_crew_calculator_scans_models_and_sums_quantities(ui, game):
+    import httpx
+    from playwright.sync_api import expect
+
+    page, errors, app = ui
+    bot = app.state.bot
+    bot.api_session = {"base": game.url, "headers": {}}
+    scout = {"id": "m1", "name": "Éclaireur", "stats": {"crewReq": {"pilote": 2, "technicien": 1}}}
+    cargo = {"id": "m2", "name": "Cargo", "stats": {"crewReq": {"pilote": 1, "informaticien": 3}}}
+    malformed = False
+
+    def fake_join(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST" and request.url.path == "/join"
+        model = {**cargo, "stats": {"crewReq": {"pilote": -1}}} if malformed else cargo
+        return httpx.Response(200, json={"state": {"planets": [
+            {"shipModels": [scout]}, {"shipModels": [scout, model]},
+        ]}})
+
+    bot.api_engine._transport = httpx.MockTransport(fake_join)
+    page.get_by_role("link", name="Outils").click()
+    scan = page.get_by_role("button", name="Scanner les modèles")
+    status = page.locator("#crew-status")
+    scan.click()
+    expect(status).to_have_text("2 modèles relevés.")
+    scout_count = page.get_by_label("Vaisseaux souhaités pour Éclaireur")
+    scout_count.fill("4")
+    page.get_by_label("Vaisseaux souhaités pour Cargo").fill("3")
+    totals = page.locator("#crew-totals")
+    expect(totals.get_by_role("row", name="Pilote 11")).to_be_visible()
+    expect(totals.get_by_role("row", name="Informaticien 9")).to_be_visible()
+    expect(totals.get_by_role("row", name="Technicien 4")).to_be_visible()
+    scout_count.fill("-1")
+    expect(totals).to_contain_text("nombre entier positif ou nul")
+    scout_count.fill("4")
+    scan.click()
+    expect(status).to_have_text("2 modèles relevés.")
+    expect(scout_count).to_have_value("4")
+    malformed = True
+    scan.click()
+    expect(status).to_contain_text("Le dernier relevé reste affiché.")
+    expect(totals.get_by_role("row", name="Pilote 11")).to_be_visible()
+    assert [action for action in game.actions() if action["kind"] != "view"] == []
+    assert not errors

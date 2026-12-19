@@ -30,6 +30,7 @@ from .transports import MARGIN_STEP as TRANSPORT_MARGIN_STEP
 from .transports import MAX_MARGIN as TRANSPORT_MAX_MARGIN
 from .transports import TransportError
 from .populations import POPULATIONS, PopulationError
+from .planets import GameUiError
 from .researches import RESEARCHES, ResearchError
 from .features import FEATURES, FeaturesError
 from .quest_catalog import EXPLORATION_GAINS, LEVELS, NEVER_ACCEPTED, QUEST_TYPES, declared_view, nature_of
@@ -825,6 +826,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _check_origin(request)
         return JSONResponse({**await bot.supervisor.scan_models("manuel"), "known": bot.supervisor.known_models()}, headers=NO_STORE)
 
+    @app.post("/api/tools/crew/scan")
+    async def api_crew_scan(request: Request) -> JSONResponse:
+        """Relève les besoins d'équipage pour l'instance sélectionnée."""
+        _check_origin(request)
+        reason = bot.supervisor.game_blocker()
+        if reason:
+            raise HTTPException(409, detail=reason[0].upper() + reason[1:])
+        if bot.work.locked():
+            raise HTTPException(409, detail="Une fonctionnalité est en cours. Réessayez dans un instant.")
+        async with bot.work:
+            try:
+                models = await bot.api_engine.scan_crew_models()
+            except GameUiError as exc:
+                raise HTTPException(502, detail=f"Scan impossible : {exc}") from exc
+        return JSONResponse({"models": models}, headers=NO_STORE)
+
     @app.get("/api/ships")
     async def api_ships():
         return JSONResponse(
@@ -1382,6 +1399,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_api_route("/ecran", page("ecran.html"), methods=["GET"], include_in_schema=False)
     app.add_api_route("/reglages", page("reglages.html"), methods=["GET"], include_in_schema=False)
     app.add_api_route("/suivi", page("suivi.html"), methods=["GET"], include_in_schema=False)
+    app.add_api_route("/outils", page("outils.html"), methods=["GET"], include_in_schema=False)
 
     def redirect(target: str):
         async def handler():

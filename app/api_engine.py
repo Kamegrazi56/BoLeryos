@@ -60,16 +60,40 @@ def model_infos(state: dict) -> list[dict]:
     planets = state.get("planets") or []
     active = next((p for p in planets if p.get("id") == state.get("activePlanetId")), planets[0] if planets else {})
     ships = active.get("ships") or {}
-    seen: dict[str, dict] = {}
-    for planet in planets:
-        for model in planet.get("shipModels") or []:
-            if model.get("id") and model.get("name") and model["id"] not in seen:
-                seen[model["id"]] = model
     return [
         {"name": str(m["name"]), "kind": _kind(m.get("role"), m.get("kind")), "owned": _count(ships.get(mid)),
          "planet": str(active.get("name") or ""), "role": str(m.get("role") or ""), "access": str(m.get("access") or "")}
-        for mid, m in seen.items()
+        for mid, m in _unique_ship_models(state).items()
     ]
+
+
+def _unique_ship_models(state: dict) -> dict[str, dict]:
+    models: dict[str, dict] = {}
+    for planet in state.get("planets") or []:
+        for model in planet.get("shipModels") or []:
+            if model.get("id") and model.get("name"):
+                models.setdefault(model["id"], model)
+    return models
+
+
+def crew_model_infos(state: dict) -> list[dict]:
+    """Besoins par vaisseau, dans le champ que le jeu utilise pour calculer ses propres équipages."""
+    if not state.get("planets"):
+        raise GameUiError("aucune planète reçue du jeu")
+    models = []
+    for model_id, model in _unique_ship_models(state).items():
+        stats = model.get("stats")
+        requirements = stats.get("crewReq", {}) if isinstance(stats, dict) else None
+        if not isinstance(requirements, dict) or any(
+            type(count) is not int or count < 0 for count in requirements.values()
+        ):
+            raise GameUiError(f"équipage illisible pour « {model['name']} »")
+        models.append({
+            "id": model_id,
+            "name": model["name"],
+            "crew": {unit: count for unit, count in requirements.items() if count},
+        })
+    return models
 
 
 def inventory_planets(state: dict) -> list[dict]:
@@ -155,6 +179,9 @@ class ApiEngine:
 
     async def scan_models(self) -> list[dict]:
         return model_infos(await self.state(fresh=True))
+
+    async def scan_crew_models(self) -> list[dict]:
+        return crew_model_infos(await self.state(fresh=True))
 
     async def read_inventory(self) -> tuple[list[dict], dict[str, int]]:
         planets = inventory_planets(await self.state(fresh=True))

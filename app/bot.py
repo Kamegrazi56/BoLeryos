@@ -202,11 +202,11 @@ class BotSession:
         self.action_log = ActionLog()  # actions envoyées par la page au serveur du jeu (observation, voir action_log.py)
         self.api_session: dict | None = None  # en-têtes d'authentification repris du navigateur pour le moteur « api » (jamais journalisés)
         browser_engine = BrowserEngine(self.supervisor._reader, self.supervisor._models_reader, self.inventory_reader)
-        api_engine = ApiEngine(self)
+        self.api_engine = ApiEngine(self)
         self._engines = {
             "browser": browser_engine,
-            "hybrid": HybridEngine(browser_engine, api_engine, lambda message: self.log(message, "warn")),
-            "api": api_engine,
+            "hybrid": HybridEngine(browser_engine, self.api_engine, lambda message: self.log(message, "warn")),
+            "api": self.api_engine,
         }
         self.researches = ResearchSettings(settings.data_dir)  # liste d'objectifs de recherche + planète chargée des recherches
         self.researcher = ResearchPass(self)  # lancement des recherches (clic sur « Rechercher »)
