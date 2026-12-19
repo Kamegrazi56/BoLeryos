@@ -200,7 +200,9 @@ class TokenPass(ConstructionPass):
         try:
             await self._open_techs()
             tokens = await self._eval(TOKENS_JS)
-            if not tokens or tokens[0] <= 0:
+            if not tokens:
+                raise GameUiError("le compteur de jetons d'alliance ne s'affiche pas")
+            if tokens[0] <= 0:
                 return "aucun jeton d'alliance disponible"
             if amount == "all":
                 return await self._give("max", tokens[0], tokens[0])
@@ -229,13 +231,18 @@ class TokenPass(ConstructionPass):
 
     async def _give(self, kind: str, expected: int, before: int) -> str:
         """Clique « +1 jeton » ou « Max. » sur la technologie prioritaire ; vérifie que le compteur baisse."""
+        if before <= 0:
+            return "aucun jeton d'alliance disponible"
         page = self.page
         info = await self._find_priority("max" if kind == "max" else "one")
         if info is None:
             return "aucune technologie n'est la priorité de dons de l'alliance"
         self._tech = info["name"]
         if not info["button"]:
-            return f"{info['name']} n'accepte pas de jeton (niveau maximal ?)"
+            tokens = await self._eval(TOKENS_JS)
+            if tokens and tokens[0] <= 0:
+                return "aucun jeton d'alliance disponible"
+            return f"bouton de don indisponible pour {info['name']}"
         try:
             await self._guard()
             await human.click(page, page.locator(f"[{MARK}]").first, self.settings)

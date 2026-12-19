@@ -30,6 +30,7 @@ from .quest_points import POINTS_KEYS, judge_points
 MISSIONS_PATH = "missions"
 PAGE_WAIT_SECONDS = 10.0
 ACTION_WAIT_SECONDS = 6.0
+CLAIM_WAIT_SECONDS = 15.0  # la carte peut rester visible pendant la confirmation de la récompense
 GAME_WAIT_SECONDS = 300.0  # hors planning : temps laissé au jeu pour se rouvrir (session gardée, parfois reconnexion)
 GAME_POLL_SECONDS = 2.0
 AUTO_TIMER_SECONDS = 60.0  # le relevé automatique est vérifié chaque minute ; il ne part qu'une fois par jour
@@ -42,6 +43,8 @@ FEATURE_LABELS = {"excavations": "Fouilles", "explorations": "Explorations", "mi
 ALLIANCE_KEY = "alliance_technology_donations"  # étape 1 : seul type accepté d'après sa faisabilité
 HOLD_AFTER_SECONDS = 1800  # la pause des dons reste valable 30 min après l'heure prévue pour accepter (puis les dons reprennent seuls)
 PLAN_GRACE_SECONDS = 300
+DONATION_CHECK_SECONDS = 29 * 60  # laisse la place au délai aléatoire du minuteur (jusqu'à 45 s)
+DONATION_FINAL_CHECK_SECONDS = 2 * 60
 MEASURE_EVERY_SECONDS = 1800  # une quête de points acceptée est relue au moins toutes les 30 min (mesure de la vitesse du bot)
 
 # Lit les compteurs et les cartes (texte seulement). Renvoie null tant que la section n'est pas affichée.
@@ -456,15 +459,21 @@ class QuestPass(ConstructionPass):
             return board
         self.bot.quest_plans.add(ALLIANCE_KEY, action.title, target, window)
         self.bot.log(f"Quêtes : dons d'alliance — « {action.title} » acceptée, objectif {target} jeton(s) en {window:g} h.", event=True)
-        return await self._donate_for_plan(action.title, board)
+        return await self._donate_for_plan(action.title, board, None)
 
-    async def _donate_for_plan(self, title: str, board: dict) -> dict:
+    async def _donate_for_plan(self, title: str, board: dict, previous_token_at: float | None) -> dict:
         """Donne tous les jetons en stock (même si les dons automatiques sont en pause), note l'heure du prochain jeton, revient aux quêtes."""
+        before = await self.bot.token_giver.read_state()
+        if before and before["next_in"] is not None:
+            previous_token_at = time.time() + before["next_in"] * 60
+        elif before and before["tokens"] >= before["max"]:
+            previous_token_at = None  # à stock plein, le délai repart après le don
         result = await self.bot.token_giver.run_pass(amount="all", forced=True)
         self.bot.log(f"Quêtes : dons pour « {title} » — {result}.", event=True)
         state = await self.bot.token_giver.read_state()
-        next_in = state["next_in"] if state and state["next_in"] is not None else REGEN_MINUTES
-        self.bot.quest_plans.update(title, next_token_at=time.time() + next_in * 60)
+        now = time.time()
+        next_token_at = now + state["next_in"] * 60 if state and state["next_in"] is not None else previous_token_at
+        self.bot.quest_plans.update(title, next_token_at=next_token_at)
         return await self._open() or board
 
     async def _serve_plans(self, board: dict) -> dict:
@@ -476,22 +485,27 @@ class QuestPass(ConstructionPass):
                 self.bot.quest_plans.drop(plan["title"])
                 self.bot.log(f"Quêtes : suivi des dons terminé pour « {plan['title']} » ({status or 'carte absente'}).", event=True)
             elif status == "active":
-                board = await self._donate_for_plan(plan["title"], board)
+                board = await self._donate_for_plan(plan["title"], board, plan.get("next_token_at"))
         return board
 
     def next_due(self) -> float | None:
-        """Heure (epoch) où repasser : prochain jeton d'une quête de dons en cours, ou moment prévu pour accepter une quête qui attend ses jetons."""
+        """Heure du prochain contrôle des dons, d'une mesure de points ou d'une acceptation différée."""
         now, times = time.time(), []
         for plan in self.bot.quest_plans.get():
             if plan["expires_at"] <= now:
                 continue
             if plan["key"] in POINTS_KEYS:
-                times.append(min(plan["expires_at"], plan.get("next_check_at") or now + MEASURE_EVERY_SECONDS))
+                times.append(max(now + 60, min(plan["expires_at"], plan.get("next_check_at") or now + MEASURE_EVERY_SECONDS)))
             else:
-                times.append(min(plan["expires_at"], (plan.get("next_token_at") or now + REGEN_MINUTES * 60) + 60))
+                check = now + DONATION_CHECK_SECONDS
+                if plan.get("next_token_at") is not None:
+                    check = min(check, plan["next_token_at"] + 60)
+                final = plan["expires_at"] - DONATION_FINAL_CHECK_SECONDS
+                earliest = now + (60 if final >= now + 60 else 10)
+                times.append(max(earliest, min(check, final)))
         if self._wait_until > now:
-            times.append(self._wait_until + 30)
-        return max(min(times), now + 60) if times else None
+            times.append(max(now + 60, self._wait_until + 30))
+        return min(times) if times else None
 
     def needs_loop(self) -> bool:
         """Sans heure attendue, le minuteur du joueur s'applique."""
@@ -531,7 +545,8 @@ class QuestPass(ConstructionPass):
             await human.click(page, page.locator(f"[{MARK}]").first, self.settings)
         finally:
             await page.evaluate(CLEAR_JS, MARK)
-        end = time.monotonic() + ACTION_WAIT_SECONDS
+        timeout = CLAIM_WAIT_SECONDS if action.verb == "Récupérer" else ACTION_WAIT_SECONDS
+        end = time.monotonic() + timeout
         while time.monotonic() < end:
             board = await self._read()
             if board and _signature(board) != _signature(before):

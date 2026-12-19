@@ -1,5 +1,6 @@
 """Quêtes quotidiennes : règle de décision (pure) puis passage complet sur le faux jeu."""
 
+import asyncio
 import time
 
 import pytest
@@ -107,6 +108,27 @@ def test_a_pass_claims_accepts_and_rerolls_what_the_bot_can_do(game_client, game
     assert result.startswith("quêtes : 1 récupérée(s), 2 acceptée(s), 1 actualisée(s)"), result
     assert _dq(game) == [("claim", "Terminer des bâtiments : 2"), ("accept", FOUILLES), ("reroll", "Terminer des fouilles pour cumuler : 4 h"),
                          ("accept", "Terminer des fouilles pour cumuler : 4 h")]
+
+
+def test_reward_claim_waits_longer_for_confirmation(game_client, game, monkeypatch):
+    from app import quests
+
+    bot = game_client.app.state.bot
+    title = "Terminer des bâtiments : 2"
+    game.set_daily([{"title": title, "status": "Réussie", "progress": 2, "goal": 2}])
+    monkeypatch.setattr(quests, "ACTION_WAIT_SECONDS", 0.3)
+
+    async def delay_confirmation(route):
+        response = await route.fetch()
+        await asyncio.sleep(0.75)
+        await route.fulfill(response=response)
+
+    async def run():
+        await bot.quest_pass.page.route("**/api/dquest", delay_confirmation)
+        return await bot.quest_pass.run_pass()
+
+    assert game_client.portal.call(run).startswith("quêtes : 1 récupérée(s)")
+    assert _dq(game) == [("claim", title)]
 
 
 def test_nothing_is_accepted_when_no_matching_feature_is_enabled(game_client, game):
@@ -567,6 +589,29 @@ def test_the_pass_gives_the_returned_tokens_to_an_active_donation_quest_then_sto
     game.set_daily([{"title": DONS7, "status": "Réussie", "progress": 7, "goal": 7, "xp": 400, "echos": 2, "hours": 4}], pool=[])
     game_client.portal.call(bot.quest_pass.run_pass)  # carte réussie : suivi abandonné, récompense récupérée
     assert bot.quest_plans.get() == [] and ("claim", DONS7) in [(a["verb"], a["title"]) for a in game.actions() if a["kind"] == "dquest"]
+
+
+def test_donation_keeps_the_countdown_when_it_disappears_after_the_gift(game_client, game):
+    bot = game_client.app.state.bot
+    title = "Faire don de technologies d’alliance : 5"
+    game.set_alliance(tokens=4, countdown="Prochain jeton dans : 51m", hide_empty_countdown=True)
+    game.set_daily([{"title": title, "status": "Disponible", "progress": 0, "goal": 5, "xp": 200, "hours": 2}])
+    bot.quest_settings.replace({"accept": ["alliance_technology_donations"], "reroll": []})
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("quêtes : 1 acceptée(s)")
+    plan, = bot.quest_plans.get()
+    assert plan["next_token_at"] - plan["accepted_at"] == pytest.approx(51 * 60, abs=5)
+    assert bot.quest_pass.next_due() - time.time() <= 29 * 60
+
+    game_client.portal.call(bot.quest_pass.run_pass)
+    assert bot.quest_plans.get()[0]["next_token_at"] == plan["next_token_at"]
+    assert any("aucun jeton d'alliance disponible" in entry["msg"] for entry in bot.logs(30))
+
+    expires_at = time.time() + 8 * 60
+    bot.quest_plans.update(title, expires_at=expires_at)
+    assert bot.quest_pass.next_due() == expires_at - 120
+    game.set_alliance(tokens=1)
+    game_client.portal.call(bot.quest_pass.run_pass)
+    assert _gifts(game) == [("Forge du Bastion", 4), ("Forge du Bastion", 1)]
 
 
 def test_the_priority_decides_which_acceptable_card_comes_first_then_the_xp():

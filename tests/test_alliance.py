@@ -63,6 +63,20 @@ def test_one_token_when_two_are_asked_but_one_is_left(game_client, game):
     assert _run(game_client) == "1 jeton(s) donné(s) à Forge du Bastion"
 
 
+def test_stock_depleted_before_the_donation_is_reported_as_empty(game_client, game, monkeypatch):
+    giver = game_client.app.state.bot.token_giver
+    find_priority = giver._find_priority
+
+    async def find_after_depletion(kind: str) -> dict | None:
+        game.set_alliance(tokens=0)
+        await giver._open_techs()
+        return await find_priority(kind)
+
+    monkeypatch.setattr(giver, "_find_priority", find_after_depletion)
+    assert _run(game_client) == "aucun jeton d'alliance disponible"
+    assert _tokens(game) == []
+
+
 def test_nothing_without_a_priority_technology(game_client, game, monkeypatch):
     monkeypatch.setattr("app.alliance.PRIORITY_WAIT_SECONDS", 0.5)  # le test n'attend pas les 6 s réelles
     game.set_alliance(priority="")

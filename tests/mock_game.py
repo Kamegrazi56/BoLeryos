@@ -595,7 +595,8 @@ function allianceMain() {
           : '<p>Technologie au niveau maximal</p>') + '</article>';
     }).join('');
     // Titre avec icône, comme sur le vrai jeu (08/11)
-    body = `<div><h2><svg width="24" height="24"><circle cx="12" cy="12" r="10"></circle></svg>Jetons d’alliance</h2><span>${a.tokens}</span><span>/${a.max}</span><span>Prochain jeton dans : 1h 40m</span></div>${cards}`;
+    const countdown = a.tokens === 0 && a.hide_empty_countdown ? 'Synchronisation…' : (a.countdown || 'Prochain jeton dans : 1h 40m');
+    body = `<div><h2><svg width="24" height="24"><circle cx="12" cy="12" r="10"></circle></svg>Jetons d’alliance</h2><span>${a.tokens}</span><span>/${a.max}</span><span>${countdown}</span></div>${cards}`;
   }
   return '<h2>Alliance</h2><div role="tablist" aria-label="Sections de l’alliance">' + tabs + '</div>' + body
     + (ui.allyMsg ? `<div class="toast">${ui.allyMsg}</div>` : '');
@@ -1724,7 +1725,7 @@ def create_mock_game() -> FastAPI:
     @app.post("/api/_alliance")
     async def set_alliance(request: Request):
         body, a = await request.json(), app.state.game["alliance"]
-        for key in ("tokens", "priority", "no_effect", "leader"):
+        for key in ("tokens", "priority", "no_effect", "leader", "countdown", "hide_empty_countdown"):
             if key in body:
                 a[key] = body[key]
         return {"ok": True}
