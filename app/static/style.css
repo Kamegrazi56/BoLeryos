@@ -57,7 +57,8 @@ button, a.button, .badge, .activity, .mode-chip, .pill, .planet-grid label, .chi
 /* ------------------------------------------------------------------------- bandeau du haut */
 header.top {
   position: sticky; top: 0; z-index: 30;
-  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4);
+  display: flex; align-items: center; flex: none; gap: clamp(6px, .75vw, 16px);
+  white-space: nowrap; overflow-x: auto; scroll-padding-inline-end: 120px;
   min-height: var(--header-h); padding: var(--sp-2) var(--sp-4);
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border);
@@ -65,8 +66,8 @@ header.top {
 .brand { display: inline-flex; align-items: center; gap: var(--sp-3); text-decoration: none; color: var(--text-primary); }
 .brand strong { font-size: var(--fs-h3); font-weight: 700; letter-spacing: 0.22em; }
 .brand-mark {
-  width: 24px; height: 24px; flex: none; background: var(--accent);
-  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  width: 36px; height: 36px; flex: none;
+  background: url("/static/favicon.svg?v=316") center / contain no-repeat;
 }
 header.top nav { display: flex; gap: var(--sp-1); flex: 1; }
 header.top nav a {
@@ -428,7 +429,7 @@ tr:nth-child(even) td { background: var(--accent-faint); }
 /* ------------------------------------------------------- page Écran : le navigateur prend toute la page */
 body.screen-page { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 body.screen-page .mode-banner { display: none; } /* le mode est affiché dans le bandeau (pastille) */
-.screen-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.screen-controls { display: flex; align-items: center; gap: 8px; }
 .manual-switch { margin: 0; padding: var(--sp-1) var(--sp-3); border: 1px solid var(--border-strong); border-radius: var(--r-field); font-weight: 600; font-size: var(--fs-label); }
 .manual-switch:has(input:checked) { border-color: var(--state-warn); color: var(--state-warn); }
 .screen-main { position: relative; flex: 1; min-height: 0; padding: 0; }
@@ -497,10 +498,52 @@ dialog.modal::backdrop { background: rgba(7, 11, 22, 0.72); }
 dialog.modal ul.missing { padding-left: var(--sp-4); }
 dialog.modal ul.missing li { margin: 8px 0; }
 
+/* L’activité cède de la place avant que la barre ait besoin de défiler. */
+header.top .activity { flex: 0 1 24ch; min-width: 12ch; }
+header.top .instance-select { min-width: 112px; max-width: 210px; }
+header.top .badge {
+  position: sticky; right: 0; flex: none;
+  background-color: var(--bg-surface); box-shadow: 12px 0 0 12px var(--bg-surface), -6px 0 var(--bg-surface);
+}
+header.top .pause-form {
+  position: fixed; top: var(--header-h); right: 8px; z-index: 1;
+  max-width: calc(100vw - 16px); flex-wrap: wrap; white-space: normal;
+  padding: 12px; background: var(--bg-surface); border: 1px solid var(--border-strong);
+}
+@media (max-width: 1500px) {
+  header.top nav a { padding-inline: 8px; gap: 6px; }
+  header.top :is(.activity, .badge, .pause-btn, .power) { padding-inline: 10px; }
+  .brand { gap: 8px; }
+  .brand strong { letter-spacing: .14em; }
+}
+@media (max-width: 1280px) {
+  header.top nav a { padding-inline: 6px; }
+  header.top nav a::before { display: none; }
+}
+@media (max-width: 1100px) {
+  .brand strong { display: none; }
+  header.top :is(.power, .pause-btn, .badge) { padding-inline: 7px; }
+}
+@media (max-width: 960px) {
+  header.top nav a { font-size: 0; gap: 0; padding: 8px; }
+  header.top nav a::before { display: inline-block; }
+  header.top nav a.active::after { inset-inline: 8px; }
+}
+@media (max-width: 1670px) {
+  .screen-page header.top nav a { font-size: 0; padding: 8px; gap: 0; }
+  .screen-page header.top nav a::before { display: inline-block; }
+  .screen-page header.top nav a.active::after { inset-inline: 8px; }
+}
+@media (max-width: 1330px) {
+  .screen-page .brand strong { display: none; }
+}
+@media (max-width: 520px) {
+  header.top nav { min-width: calc(100vw - 145px); justify-content: space-around; }
+}
+
 /* ----------------------------------------------------------------------------------- petits écrans */
 @media (max-width: 900px) {
-  header.top { padding: 8px 12px; }
-  header.top nav { order: 3; flex-basis: 100%; overflow-x: auto; }
+  header.top { padding: 8px; }
   .page, .settings-page { padding: 12px; }
   .save-state { flex-basis: 100%; text-align: left; }
 }

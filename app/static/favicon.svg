@@ -1,1 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4fd8ff"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><path fill="url(#brand)" d="M16 2 30 9 30 23 16 30 2 23 2 9Z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>BoLeryos</title>
+  <defs>
+    <linearGradient id="or" x2="0" y2="1">
+      <stop stop-color="#fff5be"/><stop offset=".36" stop-color="#ffbb42"/>
+      <stop offset=".64" stop-color="#d07619"/><stop offset="1" stop-color="#ffdf81"/>
+    </linearGradient>
+    <radialGradient id="ciel" cy=".35">
+      <stop stop-color="#174684"/><stop offset="1" stop-color="#050f26"/>
+    </radialGradient>
+    <linearGradient id="glace" x2=".2" y2="1">
+      <stop stop-color="white"/><stop offset=".5" stop-color="#a8f5ff"/><stop offset="1" stop-color="#00b8ff"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="31" r="28" fill="url(#ciel)" stroke="url(#or)" stroke-width="4"/>
+  <path fill="url(#glace)" fill-rule="evenodd" d="M22 13H40L48 20 46 28 41 31 46 35 44 43 36 49H14ZM29 20 27 28H36L40 25 39 20ZM25 34 23 42H34L38 39 37 34Z"/>
+  <path fill="#48dcff" d="M0 19 17 26 15 34ZM64 19 49 34 50 26Z"/>
+  <path fill="url(#or)" d="M10 46 32 55 54 46 32 64Z"/>
+  <path fill="#fff6ca" d="M32 50 36 55 32 61 28 55Z"/>
+</svg>

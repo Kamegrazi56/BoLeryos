@@ -1,20 +1,29 @@
+"""Exporte le logo vectoriel en icônes de navigateur et en aperçu."""
+import io
+import os
 from pathlib import Path
+from shutil import copyfile
+
 from PIL import Image, ImageDraw, ImageFont
+from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parent
-# Reprise exacte de la silhouette et du dégradé de .brand-mark.
-svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4fd8ff"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><path fill="url(#brand)" d="M16 2 30 9 30 23 16 30 2 23 2 9Z"/></svg>\n'''
-(root / 'favicon.svg').write_text(svg, encoding='utf-8')
-size = 512
-mask = Image.new('L', (size, size))
-ImageDraw.Draw(mask).polygon([(x*16,y*16) for x,y in [(16,2),(30,9),(30,23),(16,30),(2,23),(2,9)]], fill=255)
-master = Image.new('RGBA', (size,size))
-pixels = master.load()
-for y in range(size):
-    for x in range(size):
-        t = (x+y)/(2*(size-1))
-        pixels[x,y] = tuple(round(a+(b-a)*t) for a,b in zip((79,216,255),(167,139,250))) + (255,)
-master.putalpha(mask)
+
+
+def render_logo() -> Image.Image:
+    """Utilise le même rendu SVG que dans la barre du navigateur."""
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        page = browser.new_page(viewport={"width": 512, "height": 512})
+        page.goto((root / "favicon.svg").as_uri())
+        page.evaluate("document.documentElement.setAttribute('width', '512')")
+        page.evaluate("document.documentElement.setAttribute('height', '512')")
+        png = page.screenshot(omit_background=True)
+        browser.close()
+    return Image.open(io.BytesIO(png)).convert("RGBA")
+
+
+master = render_logo()
 for n in (16,32,48,180,192,512):
     master.resize((n,n), Image.Resampling.LANCZOS).save(root / f'favicon-{n}.png', optimize=True)
 master.save(root / 'favicon.ico', sizes=[(16,16),(32,32),(48,48)])
@@ -24,7 +33,7 @@ fontpath='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 font = ImageFont.truetype(fontpath, 24)
 small = ImageFont.truetype(fontpath, 16)
 d.text((40,30), 'BoLeryos / Favicon', font=font, fill='#e7f0ff')
-d.text((40,72), 'Emblème existant · cyan #4fd8ff / violet #a78bfa', font=small, fill='#8ea3c7')
+d.text((40,72), 'Monogramme B · bleu glacier et or', font=small, fill='#8ea3c7')
 preview.paste(master.resize((220,220),Image.Resampling.LANCZOS),(65,160),master.resize((220,220),Image.Resampling.LANCZOS))
 for row,(bg,fg) in enumerate([('#e7e9ed','#202938'),('#202638','#e7f0ff')]):
     y=150+row*100
@@ -45,4 +54,5 @@ for n in (16,32,48,180,192,512):
         assert im.size == (n,n) and im.mode == 'RGBA'
 with Image.open(root / 'favicon.ico') as im:
     assert im.ico.sizes() == {(16,16),(32,32),(48,48)}
-print('SVG, 6 PNG, ICO et aperçu générés ; dimensions et ICO vérifiés.')
+for filename in ("favicon.svg", "favicon-32.png", "favicon.ico"):
+    copyfile(root / filename, root.parents[1] / "app" / "static" / filename)

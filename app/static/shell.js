@@ -69,6 +69,8 @@
   // ------------------------------------------------------------------------- navigation
   const here = location.pathname === "/" ? "/" : location.pathname.replace(/\/$/, "");
   document.querySelectorAll("header.top nav a").forEach((a) => {
+    a.title = a.textContent.trim();
+    a.setAttribute("aria-label", a.title);
     if (a.getAttribute("href") === here) a.classList.add("active");
   });
 

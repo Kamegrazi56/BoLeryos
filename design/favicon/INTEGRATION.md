@@ -1,19 +1,9 @@
-# Favicon BoLeryos
+# Emblème BoLeryos
 
-Proposition à faire valider par l’utilisateur avant intégration.
-Reprise de l’hexagone existant `.brand-mark` : cyan #4fd8ff vers violet #a78bfa, fond transparent. Création locale sans ressource tierce.
+Le fichier `favicon.svg` est la source du monogramme B sur fond bleu nuit. Son anneau doré et ses éclats bleus rappellent l’univers d’Aleryos. Le dessin est autonome, sans police ni image externe.
 
-Fichiers : SVG vectoriel, ICO 16/32/48 px, PNG 16/32/48/180/192/512 px. `apercu.png` montre les onglets clairs/sombres et les tailles réelles.
+Pour régénérer les exports, utiliser `python3 design/favicon/generate.py` avec Pillow, Playwright, Chromium et les polices DejaVu Sans. La variable `CHROMIUM_PATH` permet de choisir le navigateur.
 
-Après validation, copier `favicon.svg`, `favicon.ico` et `favicon-32.png` sous `app/static/`, puis remplacer `<link rel="icon" href="data:,">` dans home.html, ecran.html, reglages.html et suivi.html par :
+Le script crée les PNG (16, 32, 48, 180, 192 et 512 px), le fichier ICO (16, 32 et 48 px) et un aperçu sur fond clair et sombre. Il copie le SVG, le PNG de 32 px et l’ICO sous `app/static/`.
 
-```html
-<link rel="icon" href="/static/favicon.ico" sizes="16x16 32x32 48x48">
-<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
-<link rel="icon" type="image/svg+xml" sizes="any" href="/static/favicon.svg">
-```
-
-Les PNG 180/192/512 sont des exports complémentaires ; aucune déclaration PWA nécessaire pour une favicon.
-Vérifier les quatre pages, le chargement HTTP des ressources et l’affichage dans un onglet ; le cache navigateur peut conserver l’ancienne icône.
-
-Régénération : `python3 design/favicon/generate.py` (Pillow). Dimensions PNG et entrées ICO vérifiées par le script ; aperçu contrôlé visuellement. Interface non modifiée.
+Les cinq pages utilisent les mêmes icônes. Lors d’un changement de dessin, actualiser la version dans les liens des onglets et le fond de `.brand-mark` pour éviter la réutilisation d’une ancienne icône en cache.
