@@ -30,13 +30,16 @@ class Offer(BaseModel):
     gains: Triple
 
 
-class Snapshot(BaseModel):
-    planet: str
-    inventory: list[Item]
+class PlanningData(BaseModel):
     stocks: Triple
     capacities: Triple
     echoes: Amount
     offers: Annotated[list[Offer], Field(min_length=1)]
+
+
+class Snapshot(PlanningData):
+    planet: str
+    inventory: list[Item]
     gains: dict[int, Triple]
     limits: dict[int, Amount]
 
@@ -58,7 +61,7 @@ def chest_groups(scan: Snapshot) -> list[dict]:
     return groups
 
 
-def optimize(scan: Snapshot, groups: list[dict], goal: Triple, budget: int | None) -> dict:
+def optimize(scan: "PlanningData", groups: list[dict], goal: Triple, budget: int | None) -> dict:
     ctx = z3.Context()
     solver = z3.Optimize(ctx=ctx)
     solver.set(timeout=8000)
@@ -93,8 +96,7 @@ def optimize(scan: Snapshot, groups: list[dict], goal: Triple, budget: int | Non
                 cost=model.eval(cost).as_long(), missing=values(missing))
 
 
-def plan(scan: Snapshot, target: Triple) -> dict:
-    groups = chest_groups(scan)
+def funding_plan(scan: PlanningData, target: Triple, groups: list[dict]) -> dict:
     goal = tuple(min(need, max(cap, stock)) for need, cap, stock in
                  zip(target, scan.capacities, scan.stocks))
     full = optimize(scan, groups, target, None)
@@ -102,17 +104,89 @@ def plan(scan: Snapshot, target: Triple) -> dict:
     current = full if affordable and goal == target else optimize(scan, groups, goal, scan.echoes)
     current["missing"] = [miss + need - limit for miss, need, limit in zip(current["missing"], target, goal)]
     possible = False if any(full["missing"]) or not affordable else (True if goal == target else None)
-    return dict(planet=scan.planet, echoes=scan.echoes, possible=possible, groups=groups,
+    return dict(echoes=scan.echoes, possible=possible, groups=groups,
                 stocks=scan.stocks, capacities=scan.capacities, offers=scan.offers,
                 additional=None if any(full["missing"]) or goal != target else max(0, full["cost"] - scan.echoes),
                 **current)
+
+
+def plan(scan: Snapshot, target: Triple) -> dict:
+    return dict(planet=scan.planet, **funding_plan(scan, target, chest_groups(scan)))
+
+
+class WorkshopOffer(Offer):
+    usable: Amount
+
+
+class WorkshopPlan(PlanningData):
+    resources: Triple
+    offers: tuple[WorkshopOffer, WorkshopOffer, WorkshopOffer, WorkshopOffer]
+
+
+def workshop_plan(data: WorkshopPlan) -> dict:
+    groups = [dict(usable=item.usable, gains=item.gains) for item in data.offers]
+    return funding_plan(data, data.resources, groups)
 
 
 def possible(scan: Snapshot, target: Triple) -> bool | None:
     return plan(scan, target)["possible"]
 
 
+class PlanetStock(BaseModel):
+    capacities: Triple
+    id: str
+    name: str
+    stocks: Triple
+
+
+class WorkshopSnapshot(Snapshot):
+    active: str
+    planets: list[PlanetStock]
+
+
+async def workshop_read(bot, mode: str) -> list | dict:
+    reason = bot.supervisor.game_blocker()
+    if reason or bot.work.locked():
+        raise HTTPException(409, detail=reason or "Une opération est en cours.")
+    try:
+        async with bot.work:
+            data = await asyncio.wait_for(bot._page.evaluate(SCAN, mode), 20)
+        if mode == "planets":
+            return data
+        scan = WorkshopSnapshot.model_validate(data)
+        offers = {item.hours: item for item in scan.offers}
+        if set(offers) != {1, 6, 12, 24}:
+            raise ValueError("Offres de la Fédération incomplètes.")
+        owned: Counter[str] = Counter()
+        for item in scan.inventory:
+            owned[item.type] += item.quantity
+        return dict(planets=scan.planets, active=scan.active, offers=offers, echoes=scan.echoes,
+                    limits={hours: scan.limits[hours] for hours in (6, 24)},
+                    inventory=dict(h1=owned["resource_chest_1h"], h6=owned["resource_chest_6h"],
+                                   h12=owned["resource_chest_12h"], h24=owned["resource_chest"]))
+    except (BrowserError, TimeoutError, ValueError, KeyError) as exc:
+        raise HTTPException(502, detail="Lecture des données de jeu incomplète.") from exc
+
+
 def install_chests(app: FastAPI, bot, check_origin: Callable[[Request], None]) -> None:
+    @app.post("/api/tools/chests/workshop/plan")
+    async def calculate_workshop(data: WorkshopPlan, request: Request) -> dict:
+        check_origin(request)
+        try:
+            return await asyncio.to_thread(workshop_plan, data)
+        except ValueError as exc:
+            raise HTTPException(503, detail="Le coût minimal n’a pas pu être déterminé.") from exc
+
+    @app.get("/api/tools/chests/planets")
+    async def planets(request: Request) -> list:
+        check_origin(request)
+        return await workshop_read(bot, "planets")
+
+    @app.post("/api/tools/chests/workshop")
+    async def workshop(request: Request) -> dict:
+        check_origin(request)
+        return await workshop_read(bot, "atelier")
+
     @app.post("/api/tools/chests/scan")
     async def scan_chests(target: Target, request: Request) -> dict:
         check_origin(request)

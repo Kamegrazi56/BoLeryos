@@ -1,3 +1,4 @@
+import PlanCoffres from "./PlanCoffres";
 import { useState, useMemo, useEffect, useRef } from "react";
 import {
   Trash2,
@@ -73,45 +74,6 @@ const COFFRE_TYPES = [
   { key: "h12", label: "Coffre 12h", echo: 15, multiplier: 12 },
   { key: "h24", label: "Coffre 24h", echo: 30, multiplier: 24 },
 ];
-
-// Cherche, parmi les coffres déjà possédés (comptés en "unités de coffre 1h" :
-// 1/6/12/24), la combinaison qui couvre `targetUnits` avec le MOINS de
-// surplus gaspillé — pas forcément en commençant par les plus gros coffres.
-// Exemple : viser 7 avec 24h et 6h possédés → 2×6h (surplus 5) bat 1×24h
-// (surplus 17), même si le 24h suffit en un seul coffre.
-// Retourne null si l'espace de recherche est trop grand (sécurité perf) ;
-// l'appelant retombe alors sur un algorithme glouton simple.
-const bestOwnedChestCombination = (targetUnits, owned) => {
-  const maxN24 = Math.min(owned.h24, Math.ceil(targetUnits / 24) + 1);
-  const maxN12 = Math.min(owned.h12, Math.ceil(targetUnits / 12) + 1);
-  const maxN6 = Math.min(owned.h6, Math.ceil(targetUnits / 6) + 1);
-
-  if ((maxN24 + 1) * (maxN12 + 1) * (maxN6 + 1) > 300000) return null;
-
-  let best = null;
-  for (let n24 = 0; n24 <= maxN24; n24++) {
-    const rest24 = targetUnits - n24 * 24;
-    for (let n12 = 0; n12 <= maxN12; n12++) {
-      const rest12 = rest24 - n12 * 12;
-      for (let n6 = 0; n6 <= maxN6; n6++) {
-        const rest6 = rest12 - n6 * 6;
-        const n1 = Math.min(owned.h1, Math.max(0, rest6));
-        const total = n24 * 24 + n12 * 12 + n6 * 6 + n1;
-        if (total < targetUnits) continue;
-        const overshoot = total - targetUnits;
-        const nbCoffresUtilises = n1 + n6 + n12 + n24;
-        if (
-          !best ||
-          overshoot < best.overshoot ||
-          (overshoot === best.overshoot && nbCoffresUtilises < best.nbCoffresUtilises)
-        ) {
-          best = { h1: n1, h6: n6, h12: n12, h24: n24, overshoot, nbCoffresUtilises };
-        }
-      }
-    }
-  }
-  return best;
-};
 
 // Dictionnaire des explications de ratios : formule + signification, affichées
 // au clic sur le libellé du ratio (voir RatioLabel dans le composant).
@@ -313,6 +275,58 @@ export default function ShipBuilder({ activeTab }) {
   // --- Calculateur coffre ressource : seul le coffre 1h se remplit, les autres
   // durées (6h/12h/24h) sont dérivées en multipliant par la durée. ---
   const [coffreValues, setCoffreValues] = useState({ fer: "", cristal: "", ether: "" });
+  const [scanCoffres, setScanCoffres] = useState(null);
+  const [quotasOuverture, setQuotasOuverture] = useState(null);
+  const [planetes, setPlanetes] = useState([]);
+  const [planeteChoisie, setPlaneteChoisie] = useState("");
+  const [lecture, setLecture] = useState(false);
+  const [messageScan, setMessageScan] = useState("");
+  useEffect(() => {
+    if (activeTab !== "coffres") return;
+    const controller = new AbortController();
+    fetch("/api/tools/chests/planets", {signal: controller.signal})
+      .then(async response => {
+        if (response.ok) setPlanetes(await response.json());
+      }).catch(() => { /* Le scan complet fournit aussi la liste. */ });
+    return () => controller.abort();
+  }, [activeTab]);
+
+  function remplirStock(planete) {
+    setCoffreStockFer(planete.stocks[0]);
+    setCoffreStockCristal(planete.stocks[1]);
+    setCoffreStockEther(planete.stocks[2]);
+  }
+
+  async function scannerCoffres() {
+    setLecture(true);
+    setMessageScan("Lecture de la Fédération, de l’inventaire et des planètes…");
+    try {
+      const response = await fetch("/api/tools/chests/workshop", {method: "POST"});
+      const data = await response.json();
+      if (!response.ok) throw Error(data.detail || "Scan impossible.");
+      const planete = data.planets.find(p => p.id === (planeteChoisie || data.active));
+      setPlanetes(data.planets);
+      if (!planete) throw Error("Choisis une planète disponible puis relance le scan.");
+      const [fer, cristal, ether] = data.offers[1].gains;
+      setCoffreValues({fer, cristal, ether});
+      setScanCoffres(data);
+      setQuotasOuverture(data.limits);
+      setPlaneteChoisie(planete.id);
+      remplirStock(planete);
+      setCoffreInventaire(data.inventory);
+      setCoffreEchosDisponibles(data.echoes);
+      setMessageScan("Relevé de la Fédération et de l’inventaire disponible.");
+    } catch (error) {
+      setMessageScan(error.message || "Scan impossible.");
+    } finally {
+      setLecture(false);
+    }
+  }
+
+  const typesCoffres = useMemo(() => COFFRE_TYPES.map(type => {
+    const offre = scanCoffres?.offers[type.multiplier];
+    return offre ? {...type, echo: offre.cost, gains: offre.gains} : type;
+  }), [scanCoffres]);
   const [coffresSavedAt, setCoffresSavedAt] = useState(null);
 
   useEffect(() => {
@@ -331,6 +345,8 @@ export default function ShipBuilder({ activeTab }) {
   }, []);
 
   const updateCoffreField = (field, value) => {
+    setScanCoffres(null);
+    setMessageScan("");
     setCoffreValues((prev) => ({ ...prev, [field]: value }));
   };
 
@@ -451,169 +467,6 @@ export default function ShipBuilder({ activeTab }) {
   // Cette limite est partagée entre toutes les ressources (un coffre 24h
   // utilisé pour du fer n'est plus disponible pour le cristal ou l'éther).
   const COFFRE_24H_CAP_JOUR = 10;
-
-  // Plan unifié : à partir du rendement par coffre (1), des ressources
-  // souhaitées (2) et de mes données (3), détermine pour chaque ressource si
-  // le stock + mes coffres déjà possédés (utilisés en priorité, des plus gros
-  // aux plus petits) + des coffres achetés avec mes échos suffisent, et
-  // retourne soit le plan complet (coffres à utiliser/acheter, échos
-  // dépensés), soit ce qu'il manque et le coût en échos pour combler le
-  // manque.
-  const coffrePlanResultat = useMemo(() => {
-    const objectifs = {
-      fer: parseFloat(coffreObjectifFer) || 0,
-      cristal: parseFloat(coffreObjectifCristal) || 0,
-      ether: parseFloat(coffreObjectifEther) || 0,
-    };
-    const specified = ["fer", "cristal", "ether"].filter((r) => objectifs[r] > 0);
-    if (specified.length === 0) return null;
-
-    const stock = {
-      fer: parseFloat(coffreStockFer) || 0,
-      cristal: parseFloat(coffreStockCristal) || 0,
-      ether: parseFloat(coffreStockEther) || 0,
-    };
-    const ownedLeft = {
-      h1: parseFloat(coffreInventaire.h1) || 0,
-      h6: parseFloat(coffreInventaire.h6) || 0,
-      h12: parseFloat(coffreInventaire.h12) || 0,
-      h24: parseFloat(coffreInventaire.h24) || 0,
-    };
-    let echosLeft = parseFloat(coffreEchosDisponibles) || 0;
-    let usedToday24h = 0;
-
-    const perChest = {};
-    COFFRE_TYPES.forEach((t) => {
-      perChest[t.key] = {
-        fer: (parseFloat(coffreValues.fer) || 0) * t.multiplier,
-        cristal: (parseFloat(coffreValues.cristal) || 0) * t.multiplier,
-        ether: (parseFloat(coffreValues.ether) || 0) * t.multiplier,
-      };
-    });
-
-    // Du plus "dense" au moins dense : limite le nombre de coffres à manipuler
-    // et respecte le plafond quotidien des 24h en les consommant en premier.
-    const ORDER = ["h24", "h12", "h6", "h1"];
-    const LABELS = { h1: "Coffre 1h", h6: "Coffre 6h", h12: "Coffre 12h", h24: "Coffre 24h" };
-
-    const resultatParRessource = {};
-
-    specified.forEach((r) => {
-      let besoin = Math.max(0, objectifs[r] - stock[r]);
-      const utilisationCoffresPossedes = [];
-      const achats = [];
-
-      if (besoin > 0) {
-        const baseR = perChest.h1[r];
-        const dispoH24 = Math.max(0, Math.min(ownedLeft.h24, COFFRE_24H_CAP_JOUR - usedToday24h));
-        const dispo = { h1: ownedLeft.h1, h6: ownedLeft.h6, h12: ownedLeft.h12, h24: dispoH24 };
-        const totalDispoUnits = dispo.h1 + dispo.h6 * 6 + dispo.h12 * 12 + dispo.h24 * 24;
-
-        if (baseR > 0 && totalDispoUnits * baseR < besoin) {
-          // Même en utilisant TOUS les coffres possédés, on n'atteint pas
-          // l'objectif : pas de choix à optimiser, on prend tout.
-          ORDER.forEach((key) => {
-            if (dispo[key] <= 0) return;
-            ownedLeft[key] -= dispo[key];
-            if (key === "h24") usedToday24h += dispo[key];
-            besoin = Math.max(0, besoin - dispo[key] * perChest[key][r]);
-            utilisationCoffresPossedes.push({ key, label: LABELS[key], qty: dispo[key] });
-          });
-        } else if (baseR > 0) {
-          // Les coffres possédés suffisent : on cherche la combinaison qui
-          // couvre l'objectif avec le MOINS de surplus gaspillé (pas
-          // systématiquement les plus gros coffres en premier).
-          const targetUnits = Math.ceil(besoin / baseR);
-          const combo = bestOwnedChestCombination(targetUnits, dispo);
-          if (combo) {
-            ORDER.forEach((key) => {
-              const used = combo[key];
-              if (used <= 0) return;
-              ownedLeft[key] -= used;
-              if (key === "h24") usedToday24h += used;
-              utilisationCoffresPossedes.push({ key, label: LABELS[key], qty: used });
-            });
-            besoin = 0;
-          } else {
-            // Espace de recherche trop grand (stocks possédés énormes) :
-            // repli sur l'algorithme simple du plus gros au plus petit.
-            for (const key of ORDER) {
-              if (besoin <= 0) break;
-              const rendement = perChest[key][r];
-              if (rendement <= 0 || dispo[key] <= 0) continue;
-              const chestsNeeded = Math.ceil(besoin / rendement);
-              const used = Math.min(dispo[key], chestsNeeded);
-              if (used <= 0) continue;
-              ownedLeft[key] -= used;
-              if (key === "h24") usedToday24h += used;
-              besoin = Math.max(0, besoin - used * rendement);
-              utilisationCoffresPossedes.push({ key, label: LABELS[key], qty: used });
-            }
-          }
-        }
-      }
-
-      if (besoin > 0) {
-        for (const key of ORDER) {
-          if (besoin <= 0) break;
-          const t = COFFRE_TYPES.find((x) => x.key === key);
-          const rendement = perChest[key][r];
-          if (rendement <= 0) continue;
-          let maxAchetable = Math.floor(echosLeft / t.echo);
-          if (key === "h24") maxAchetable = Math.min(maxAchetable, COFFRE_24H_CAP_JOUR - usedToday24h);
-          if (maxAchetable <= 0) continue;
-          const chestsNeeded = Math.ceil(besoin / rendement);
-          const acheter = Math.min(maxAchetable, chestsNeeded);
-          if (acheter <= 0) continue;
-          echosLeft -= acheter * t.echo;
-          if (key === "h24") usedToday24h += acheter;
-          besoin = Math.max(0, besoin - acheter * rendement);
-          achats.push({ key, label: LABELS[key], qty: acheter, coutEchos: acheter * t.echo });
-        }
-      }
-
-      let echosSupplementairesRequis = null;
-      let dureeRecommandee = null;
-      if (besoin > 0) {
-        const meilleur = COFFRE_TYPES.reduce(
-          (best, t) => {
-            const ratio = perChest[t.key][r] / t.echo;
-            return ratio > best.ratio ? { t, ratio } : best;
-          },
-          { t: null, ratio: -1 }
-        );
-        if (meilleur.t && meilleur.ratio > 0) {
-          const chestsSupp = Math.ceil(besoin / perChest[meilleur.t.key][r]);
-          echosSupplementairesRequis = chestsSupp * meilleur.t.echo;
-          dureeRecommandee = meilleur.t.label;
-        }
-      }
-
-      resultatParRessource[r] = {
-        ressource: r,
-        objectif: objectifs[r],
-        stock: stock[r],
-        utilisationCoffresPossedes,
-        achats,
-        manquant: besoin,
-        echosSupplementairesRequis,
-        dureeRecommandee,
-      };
-    });
-
-    const totalEchosDepenses = specified.reduce(
-      (sum, r) => sum + resultatParRessource[r].achats.reduce((s, a) => s + a.coutEchos, 0),
-      0
-    );
-    const succes = specified.every((r) => resultatParRessource[r].manquant <= 0);
-
-    return { specified, resultatParRessource, totalEchosDepenses, succes, echosRestants: echosLeft, usedToday24h };
-  }, [
-    coffreObjectifFer, coffreObjectifCristal, coffreObjectifEther,
-    coffreStockFer, coffreStockCristal, coffreStockEther,
-    coffreInventaire, coffreEchosDisponibles,
-    coffreValues,
-  ]);
 
   // --- Calculateur fret pillier : fret d'un Cargo + quantité par ressource ---
   const [cargoFret, setCargoFret] = useState("");
@@ -5886,18 +5739,17 @@ export default function ShipBuilder({ activeTab }) {
                 1. Rendement par coffre
               </h2>
 
-              <p className="text-xs mb-4" style={{ color: "var(--text-muted)" }}>
-                Remplis uniquement le coffre 1h : les coffres 6h, 12h et 24h sont calculés
-                automatiquement (valeur du coffre 1h × durée).
-              </p>
+              <button type="button" disabled={lecture} onClick={scannerCoffres} className="rounded-lg px-4 py-2 mb-2" style={{background:"var(--accent)", color:"var(--on-accent)"}}>Scanner</button>
+              <p role="status" className="text-sm mb-4">{messageScan}</p>
+
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {COFFRE_TYPES.map((c) => {
+                {typesCoffres.map((c) => {
                   const isBase = c.key === "h1";
                   const computed = {
-                    fer: (parseFloat(coffreValues.fer) || 0) * c.multiplier,
-                    cristal: (parseFloat(coffreValues.cristal) || 0) * c.multiplier,
-                    ether: (parseFloat(coffreValues.ether) || 0) * c.multiplier,
+                    fer: c.gains?.[0] ?? ((parseFloat(coffreValues.fer) || 0) * c.multiplier),
+                    cristal: c.gains?.[1] ?? ((parseFloat(coffreValues.cristal) || 0) * c.multiplier),
+                    ether: c.gains?.[2] ?? ((parseFloat(coffreValues.ether) || 0) * c.multiplier),
                   };
                   return (
                     <div
@@ -6090,6 +5942,18 @@ export default function ShipBuilder({ activeTab }) {
               <h2 className="text-xs font-bold mb-4 tracking-widest uppercase" style={{ color: "var(--accent)" }}>
                 3. Mes données
               </h2>
+              <label className="block mb-4">Planète pour les ressources en stock
+                <select style={inputStyle} value={planeteChoisie} disabled={lecture} onChange={event => {
+                  const id = event.target.value;
+                  setPlaneteChoisie(id);
+                  const releve = scanCoffres?.planets.find(p => p.id === id);
+                  if (releve) remplirStock(releve);
+                  else setMessageScan("Lance le scan pour actualiser les stocks.");
+                }}>
+                  <option value="" disabled>Planète active par défaut</option>
+                  {planetes.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+              </label>
               <p className="text-xs mb-4" style={{ color: "var(--text-muted)" }}>
                 Ce que tu possèdes déjà : ressources en stock, coffres non ouverts, et échos
                 disponibles. Le plan (partie 4) utilise en priorité ton stock, puis tes coffres,
@@ -6145,7 +6009,7 @@ export default function ShipBuilder({ activeTab }) {
                 Coffres déjà en main (non ouverts)
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-                {COFFRE_TYPES.map((t) => (
+                {typesCoffres.map((t) => (
                   <div key={t.key}>
                     <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
                       {t.label}
@@ -6162,8 +6026,9 @@ export default function ShipBuilder({ activeTab }) {
                 ))}
               </div>
               <p className="text-[11px] mb-5" style={{ color: "var(--text-muted)" }}>
-                Rappel : les coffres 24h sont limités à {COFFRE_24H_CAP_JOUR} ouvertures par jour,
-                tous usages confondus.
+                {quotasOuverture
+                  ? `Ouvertures restantes au dernier scan : 6 h — ${quotasOuverture[6]} ; 24 h — ${quotasOuverture[24]}.`
+                  : `Calcul manuel : limite de ${COFFRE_24H_CAP_JOUR} coffres de 24 h. Scanne pour appliquer les quotas disponibles.`}
               </p>
 
               <p className="text-[11px] uppercase tracking-wide mb-2" style={{ color: "var(--text-muted)" }}>
@@ -6211,106 +6076,14 @@ export default function ShipBuilder({ activeTab }) {
                 4. Résultat
               </h2>
 
-              {!coffrePlanResultat && (
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Renseigne au moins une ressource souhaitée (partie 2) pour voir le plan.
-                </p>
-              )}
-
-              {coffrePlanResultat && (() => {
-                const RES_LABELS = { fer: "Fer", cristal: "Cristal", ether: "Éther" };
-                const { specified, resultatParRessource, totalEchosDepenses, succes, echosRestants } = coffrePlanResultat;
-                return (
-                  <>
-                    <div
-                      className="rounded-xl p-4 mb-5"
-                      style={{
-                        background: succes ? "rgba(79, 209, 197, 0.08)" : "rgba(224, 120, 86, 0.08)",
-                        border: succes ? "1px solid var(--accent)" : "1px solid var(--state-warn)",
-                      }}
-                    >
-                      <p className="text-sm font-semibold" style={{ color: succes ? "var(--accent)" : "var(--state-warn)" }}>
-                        {succes
-                          ? "Tu as assez pour atteindre ton objectif."
-                          : "Pas assez, même en dépensant tous tes échos."}
-                      </p>
-                      {succes && (
-                        <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
-                          Échos dépensés au total : <strong style={{ color: "var(--text-primary)" }}>{fmtNum(totalEchosDepenses)}</strong>
-                          {" · "}Échos restants : <strong style={{ color: "var(--text-primary)" }}>{fmtNum(echosRestants)}</strong>
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {specified.map((r) => {
-                        const res = resultatParRessource[r];
-                        return (
-                          <div
-                            key={r}
-                            className="rounded-xl p-4"
-                            style={{ background: "var(--bg-surface)", border: "1px solid var(--border)" }}
-                          >
-                            <p className="text-xs font-semibold mb-3" style={{ color: "var(--accent)" }}>
-                              {RES_LABELS[r]}
-                            </p>
-                            <p className="text-[11px] mb-3" style={{ color: "var(--text-muted)", fontFamily: "'JetBrains Mono', monospace" }}>
-                              Objectif {fmtNum(res.objectif)} − stock {fmtNum(res.stock)}
-                            </p>
-
-                            {res.utilisationCoffresPossedes.length > 0 && (
-                              <div className="mb-2">
-                                <p className="text-[11px] mb-1" style={{ color: "var(--text-secondary)" }}>Coffres possédés à utiliser</p>
-                                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
-                                  {res.utilisationCoffresPossedes.map((u) => (
-                                    <span key={u.key} style={{ color: "var(--text-primary)" }}>{fmtNum(u.qty)} × {u.label}</span>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-
-                            {res.achats.length > 0 && (
-                              <div className="mb-2">
-                                <p className="text-[11px] mb-1" style={{ color: "var(--text-secondary)" }}>Coffres à acheter</p>
-                                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
-                                  {res.achats.map((a) => (
-                                    <span key={a.key} style={{ color: "#8AB8D6" }}>
-                                      {fmtNum(a.qty)} × {a.label} ({fmtNum(a.coutEchos)} échos)
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-
-                            {res.manquant > 0 ? (
-                              <div className="mt-2 pt-2" style={{ borderTop: "1px solid var(--border)" }}>
-                                <p className="text-xs" style={{ color: "var(--state-warn)" }}>
-                                  Ressource manquante : <strong>{fmtNum(res.manquant)}</strong>
-                                </p>
-                                {res.echosSupplementairesRequis !== null ? (
-                                  <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
-                                    Échos supplémentaires nécessaires :{" "}
-                                    <strong style={{ color: "var(--text-primary)" }}>{fmtNum(res.echosSupplementairesRequis)}</strong>
-                                    {" "}(via {res.dureeRecommandee})
-                                  </p>
-                                ) : (
-                                  <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
-                                    Aucun coffre ne rapporte cette ressource.
-                                  </p>
-                                )}
-                              </div>
-                            ) : (
-                              res.utilisationCoffresPossedes.length === 0 && res.achats.length === 0 && (
-                                <p className="text-xs" style={{ color: "var(--accent)" }}>Stock déjà suffisant.</p>
-                              )
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
-                );
-              })()}
+              <PlanCoffres
+                objectifs={[coffreObjectifFer, coffreObjectifCristal, coffreObjectifEther]}
+                stocks={[coffreStockFer, coffreStockCristal, coffreStockEther]}
+                capacites={scanCoffres?.planets.find(p => p.id === planeteChoisie)?.capacities}
+                inventaire={coffreInventaire} echos={coffreEchosDisponibles}
+                quotas={quotasOuverture ?? {24: COFFRE_24H_CAP_JOUR}}
+                types={typesCoffres} base={coffreValues}
+              />
             </section>
           </>
         )}

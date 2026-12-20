@@ -20,7 +20,7 @@ def test_scan_and_shared_limits() -> None:
     funded = plan(scan, (11, 6, 1))
     assert funded["possible"] and funded["cost"] == 2
     assert funded["uses"][1] == [0, 1, 0]
-    assert funded["buys"] == [[0, 0, 1]]
+    assert funded["buys"] == [[0, 0, 1], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
     assert funded["missing"] == [0, 0, 0]
     short = plan(scan, (11, 6, 2))
     assert short["additional"] == 2 and short["missing"] == [0, 0, 1]
@@ -30,7 +30,7 @@ def test_scan_and_shared_limits() -> None:
     assert possible(scan, (0, 0, 101)) is None
 
 
-async def fake_game_scan() -> Snapshot:
+async def fake_game_scan(workshop: bool = False) -> Snapshot | dict:
     modules = {
         "src-BmnnFR_r.js": """
           export const Ir = () => ({resourceChest:{effective24h:{fer:24,cristal:24,ether:24}}});
@@ -41,11 +41,12 @@ async def fake_game_scan() -> Snapshot:
         "useGameStore-kxbyTCPg.js": """
           const dayStart = Math.floor(Date.now()/86400000)*86400000;
           const state = {playerState:{id:1,activePlanetId:2,planets:[{id:2,name:"Colonie",
-            buildings:{},resources:{fer:11,cristal:0,ether:0}}], inventory:[
+            buildings:{},resources:{fer:11,cristal:0,ether:0}},
+            {id:3,name:"Lune",resources:{fer:77,cristal:42,ether:9}}], inventory:[
             {type:"resource_chest_6h",quantity:20},{type:"resource_chest",quantity:1}],
             resourceChest6hDailyUsage:{opened:19,dayStart},resourceChest24hDailyUsage:{opened:5,dayStart}},
             loadFederationEchoShop:async () => {state.federationEchoShopEchoBalance=2;
-              state.federationEchoShopCatalog={resources:[{hours:1,echoCost:2}]};}};
+              state.federationEchoShopCatalog={resources:[1,6,12,24].map(hours => ({hours,echoCost:2*hours}))};}};
           export const n = {getState:() => state};
         """,
     }
@@ -62,7 +63,21 @@ async def fake_game_scan() -> Snapshot:
         await page.goto("http://jeu.test/")
         for name in modules:
             await page.evaluate("name => import('/assets/' + name).then(() => null)", name)
+        if workshop:
+            from app.chest_calculator import workshop_read
+            bot = SimpleNamespace(work=asyncio.Lock(), _page=page,
+                                  supervisor=SimpleNamespace(game_blocker=lambda: None))
+            assert (await workshop_read(bot, "planets"))[1] == {"id": "3", "name": "Lune"}
+            return await workshop_read(bot, "atelier")
         return Snapshot.model_validate(await page.evaluate(SCAN))
+
+
+def test_workshop_reads_all_planets_and_owned_chests() -> None:
+    data = asyncio.run(fake_game_scan(workshop=True))
+    assert data["active"] == "2" and data["planets"][1].stocks == (77, 42, 9)
+    assert data["limits"] == {6: 1, 24: 0}
+    assert data["inventory"] == dict(h1=0, h6=20, h12=0, h24=1)
+    assert data["echoes"] == 2 and data["offers"][6].gains == (6, 6, 6)
 
 
 def test_recalculate_uses_latest_read() -> None:
@@ -101,3 +116,18 @@ async def check_overlapping_scans() -> None:
             assert await first == "A"
             assert await post("calculate") == "B"
             assert read.await_count == 2
+
+
+def test_workshop_minimizes_echoes_for_all_targets() -> None:
+    from app.chest_calculator import WorkshopPlan, workshop_plan
+
+    data = WorkshopPlan.model_validate(dict(
+        stocks=[11, 0, 0], resources=[12, 0, 0], capacities=[100]*3, echoes=30,
+        offers=[dict(hours=h, cost=c, gains=[h]*3, usable=0)
+                for h, c in ((1, 2), (6, 8), (12, 15), (24, 30))],
+    ))
+    result = workshop_plan(data)
+    assert result["cost"] == 2 and result["buys"][0] == [1, 0, 0]
+    data.resources = (18, 1, 0)
+    result = workshop_plan(data)
+    assert result["cost"] == 12 and result["missing"] == [0, 0, 0]

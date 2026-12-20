@@ -1,5 +1,5 @@
 // Lecteurs utilisés par les écrans Inventaire et Fédération du client Aleryos.
-async () => {
+async (mode) => {
   const files = performance.getEntriesByType("resource").map(entry => entry.name);
   async function loaded(file) {
     const url = new URL("/assets/" + file, location.origin).href;
@@ -7,9 +7,11 @@ async () => {
     return import(url);
   }
   const store = (await loaded("useGameStore-kxbyTCPg.js")).n;
+  const state = store.getState().playerState;
+  const planets = state.planets.map(p => ({id: String(p.id), name: p.name}));
+  if (mode === "planets") return planets;
   const rules = await loaded("src-BmnnFR_r.js");
   const economy = await loaded("src-DGkA_acb.js");
-  const state = store.getState().playerState;
   const planet = state.planets.find(item => item.id === state.activePlanetId);
   const resources = ["fer", "cristal", "ether"];
   const buildings = ["hangarFer", "hangarCristal", "cuveEther"];
@@ -37,5 +39,13 @@ async () => {
   snapshot.offers = next.federationEchoShopCatalog.resources.map(({hours, echoCost}) => ({
     hours, cost: echoCost, gains: resources.map(key => Math.floor(daily[key] * hours / 24)),
   }));
+  if (mode === "atelier") {
+    snapshot.planets = planets.map((p, index) => {
+      const stocks = economy.qt(state.planets[index]);
+      const capacities = resources.map((key, i) => economy.an(state.planets[index].buildings?.[buildings[i]] || 0, key, state));
+      return {...p, capacities, stocks: resources.map(key => Math.floor(stocks[key]))};
+    });
+    snapshot.active = String(state.activePlanetId);
+  }
   return snapshot;
 }
