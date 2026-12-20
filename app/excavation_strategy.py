@@ -3,7 +3,7 @@ puis suivie par le bot.
 
 1. Le joueur choisit l'heure d'arrivée de la première vague le jour de l'ouverture (Fouilles de 24 h de la veille).
 2. « Calculer la stratégie » : le bot rejoue ses règles (voir `excavation_plan.simulate`) depuis le départ de la veille,
-   jour et nuit, et garde la liste des Fouilles prévues place par place (départ, durée). Le joueur peut changer la durée
+   avec une pause entre minuit et 6 h dès l’ouverture, et garde la liste des Fouilles prévues place par place (départ, durée). Le joueur peut changer la durée
    d'une Fouille ou la retirer : les départs suivants de la même place se recalent (fin + délai minimal).
 3. « Calculer le planning de l'évènement » : les plages d'activité des Fouilles sont tirées des départs prévus (le bot ne
    se réveille que pour lancer).
@@ -34,7 +34,7 @@ def lane_keys(slots: list[dict], cap: int) -> list[dict]:
 
 def compute(event: dict, keys: list[dict], running: list[dict], cut: float | None, delay_s: float, margin_s: float,
             pre: bool, arrival: float, now: float) -> dict:
-    """Stratégie calculée : simulation jour et nuit depuis maintenant, Fouilles gardées à partir du départ de la veille."""
+    """Stratégie calculée : simulation depuis maintenant avec repos nocturne, Fouilles gardées à partir du départ de la veille."""
     mira = bool(keys and keys[0]["mira"])
     sim = simulate(event, running, len(keys), mira, cut, delay_s, margin_s, pre, None, now, arrival=arrival)
     window = arrival - 24 * 3600 if pre else event["starts_at"]

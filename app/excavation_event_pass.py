@@ -17,8 +17,8 @@ from playwright.async_api import Error as PlaywrightError
 
 from . import planning
 from .excavation_strategy import EARLY_SECONDS, next_item
-from .excavation_event import (CACHE_KEY, READ_JS, active_event, approach_duration, choose_duration, has_duration_goals, next_event,
-                               pre_event_duration, pre_summary, refresh_due, remaining, rotation_duration, summary, targets_of,
+from .excavation_event import (CACHE_KEY, READ_JS, active_event, after_event_night, approach_duration, choose_duration, has_duration_goals, next_event,
+                               next_event_sleep, pre_event_duration, pre_summary, refresh_due, remaining, rotation_duration, summary, targets_of,
                                upcoming_event, veille_departure)
 from .long_excavation import sleep_after
 from .missions import MISSIONS_PATH
@@ -150,7 +150,11 @@ class ExcavationEventMixin:
     def _hold_until(self, slot: dict, s: dict) -> float | None:
         """La Fouille libre attend le départ de la veille : toute durée possible finirait après lui (sa place doit être libre),
         ou c'est Mira, pas encore à son heure. None : elle peut partir."""
-        departure, now = self._departure(slot), time.time()
+        now = time.time()
+        wait = self.store.night_wait()
+        if wait:
+            return now + wait
+        departure = self._departure(slot)
         if departure is None or now >= departure - EARLY_SECONDS:
             return None
         hours = (self._long_slot(slot, s) or slot)["duration"]
@@ -180,7 +184,8 @@ class ExcavationEventMixin:
         strategy = self.store.strategy() or {}
         if strategy.get("event_id") == coming["id"]:
             wakes += [it["start"] for ln in strategy["lanes"] for it in ln["items"] if not it.get("launched")]
-        return [t for t in wakes if t > now]
+        allowed = {after_event_night(t, coming) for t in wakes}
+        return sorted(t for t in allowed if t > now)
 
     async def _newer_cache(self, old: dict) -> dict:
         """Attend que le jeu ait relu ses évènements (date de lecture plus récente) ; au-delà de 15 s, garde la dernière lecture."""
@@ -214,7 +219,7 @@ class ExcavationEventMixin:
             return {**slot, "duration": hours}
         left = remaining(self._event, tracked)
         margin = s.get("event_margin_min", 60) * 60
-        choice = choose_duration(slot["mira"], left, now, self._event["ends_at"], self._sleep(now), s["delay_min"] * 60, margin,
+        choice = choose_duration(slot["mira"], left, now, self._event["ends_at"], next_event_sleep(now, self._sleep(now)), s["delay_min"] * 60, margin,
                                  targets_of(self._event))
         if choice is None:
             return None

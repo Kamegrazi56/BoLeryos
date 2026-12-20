@@ -154,64 +154,29 @@
     }
   }
 
-  // ------------------------------------------------------------------ 2. stratégie : calcul, état, modification
-  let editLanes = null; // copie modifiable de la stratégie (null : rien en cours de modification)
+  // ------------------------------------------------------------------ 2. stratégie : calcul et état
   $("dig-strategy").addEventListener("click", async () => {
     $("dig-strategy").disabled = true;
     const body = await call("POST", "/strategy", null, "dig-strategy-msg", "Calcul…");
-    if (body) { editLanes = null; done("dig-strategy-msg", `Stratégie calculée et enregistrée : ${planSentence(body.plan)}`); }
+    if (body) { done("dig-strategy-msg", `Stratégie calculée et enregistrée : ${planSentence(body.plan)}`); }
     $("dig-strategy").disabled = false;
   });
   $("dig-strategy-clear").addEventListener("click", async () => {
     const body = await call("DELETE", "/strategy", null, "dig-strategy-msg", "Effacement…");
-    if (body) { editLanes = null; done("dig-strategy-msg", body.message); }
+    if (body) { done("dig-strategy-msg", body.message); }
   });
 
   function renderStrategyState(plan) {
     const state = $("dig-strategy-state");
     if (!plan) { state.textContent = ""; return; }
+    if (plan.needs_recalculation) {
+      state.textContent = "Cette stratégie contient des départs pendant le repos nocturne. Recalculez la stratégie, puis le planning de l’évènement pour actualiser les horaires.";
+      return;
+    }
     state.textContent = plan.source === "strategy"
       ? `Stratégie enregistrée (calculée le ${when(plan.computed_at)}${plan.edited ? ", modifiée par vous" : ""}) : le bot la suit — ${planSentence(plan)}`
       : `Aperçu (pas encore de stratégie enregistrée) : cliquez « Calculer la stratégie » pour que le bot la suive — ${planSentence(plan)}`;
   }
-
-  // Une ligne par place : chaque Fouille prévue avec sa durée (modifiable) et un bouton ✕ (sauf si elle est déjà partie).
-  function renderEdit(plan) {
-    const box = $("dig-edit");
-    box.hidden = !plan || plan.source !== "strategy";
-    if (box.hidden || editLanes) return; // modification en cours : la relecture périodique ne l'écrase pas
-    editLanes = null;
-    drawEdit(plan.keys.map((key, k) => ({ ...key, items: plan.lanes[k].map((it) => ({ start: it.start, hours: it.hours, launched: it.launched })) })), false);
-  }
-  function drawEdit(lanes, dirty) {
-    if (dirty) editLanes = lanes;
-    $("dig-edit-lanes").replaceChildren(...lanes.map((lane, k) => {
-      const row = el("div", { className: "plan-edit-lane" });
-      row.append(el("span", { className: "plan-edit-name", textContent: `${lane.planet}, Fouille ${lane.index + 1}${lane.mira ? " · Mira" : ""}` }));
-      lane.items.forEach((it, i) => row.append(editChip(lanes, k, i, it)));
-      return row;
-    }));
-  }
-  function editChip(lanes, k, i, it) {
-    const chip = el("span", { className: "plan-edit-item" + (it.launched ? " launched" : "") });
-    chip.append(el("span", { textContent: short(it.start) }));
-    if (it.launched) { chip.append(el("span", { textContent: ` ${it.hours} h (partie)` })); return chip; }
-    const select = el("select", { ariaLabel: `Durée de la Fouille prévue le ${short(it.start)}, ${lanes[k].planet} Fouille ${lanes[k].index + 1}` });
-    select.replaceChildren(...[3, 6, 12, 24].map((h) => el("option", { value: String(h), textContent: `${h} h` })));
-    select.value = String(it.hours);
-    select.addEventListener("change", () => { const copy = clone(lanes); copy[k].items[i].hours = Number(select.value); drawEdit(copy, true); });
-    const drop = el("button", { type: "button", className: "secondary", textContent: "✕", ariaLabel: `Retirer la Fouille prévue le ${short(it.start)}` });
-    drop.addEventListener("click", () => { const copy = clone(lanes); copy[k].items.splice(i, 1); drawEdit(copy, true); });
-    chip.append(select, drop);
-    return chip;
-  }
-  const clone = (x) => JSON.parse(JSON.stringify(x));
-  $("dig-edit-save").addEventListener("click", async () => {
-    if (!editLanes) { done("dig-edit-msg", "Aucune modification."); return; }
-    const lanes = editLanes;
-    const body = await call("PUT", "/strategy", { lanes }, "dig-edit-msg", "Enregistrement…");
-    if (body) { editLanes = null; renderEdit(body.plan); done("dig-edit-msg", `Modifications enregistrées : ${planSentence(body.plan)}`); }
-  });
 
   // ------------------------------------------------------------------ 3. planning de l'évènement : calcul ou retouche
   $("dig-sched-compute").addEventListener("click", async () => {
@@ -232,7 +197,6 @@
     const ev = data.event;
     renderPlan(data.plan, ev);
     renderStrategyState(data.plan);
-    renderEdit(data.plan);
     renderArrival(data);
     renderSchedule(data);
     showName((ev && ev.title) || DEFAULT_NAME);

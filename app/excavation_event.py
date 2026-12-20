@@ -35,7 +35,7 @@ début) ; la Fouille avec Mira prend la plus courte durée qui finit après l'ou
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 TIMEZONE = ZoneInfo("Europe/Paris")  # comme planning.TIMEZONE (évite une importation circulaire)
@@ -50,6 +50,26 @@ PRE_WINDOW_SECONDS = 24 * 3600  # avant l'ouverture : une Fouille de 24 h lancé
 PRE_MARGIN_SECONDS = 15 * 60  # elle doit finir au moins 15 min après l'ouverture
 DEFAULT_MIRA_CUT = 0.1  # réduction de Mira supposée (par prudence) tant que le bot ne l'a pas mesurée
 STALE_SECONDS = 20 * 60  # au-delà, la progression lue est trop ancienne : le bot ouvre la page Missions pour la rafraîchir
+
+def after_event_night(at: float, event: dict) -> float:
+    """Pendant l'évènement, une place libérée entre minuit et 6 h attend le matin (heure de Paris)."""
+    if not (event.get("starts_at") or 0) <= at < (event.get("ends_at") or 0):
+        return at
+    local = datetime.fromtimestamp(at, TIMEZONE)
+    if local.hour >= 6:
+        return at
+    return min(local.replace(hour=6, minute=0, second=0, microsecond=0).timestamp(), event["ends_at"])
+
+
+def next_event_sleep(at: float, other: tuple[float, float] | None) -> tuple[float, float]:
+    """La première pause à venir, prolongée si le planning et le repos nocturne se chevauchent."""
+    midnight = datetime.fromtimestamp(at, TIMEZONE).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    night = (midnight.timestamp(), midnight.replace(hour=6).timestamp())
+    if not other:
+        return night
+    first, second = sorted((night, other))
+    return (first[0], max(first[1], second[1])) if second[0] <= first[1] else first
+
 
 # Copie compacte de la mémoire du jeu : seulement ce dont le choix a besoin (aucun jeton, aucune donnée de compte).
 READ_JS = """(key) => {

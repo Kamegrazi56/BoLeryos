@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import excavation_strategy as strategy_rules
+from .excavation_event import after_event_night
 from .excavation_plan import simulate
 from .excavations import ExcavationError, slots
 
@@ -51,9 +52,11 @@ def plan_of(bot, s: dict, known_planets: Callable[[], list[str]]) -> dict | None
         return None
     saved = bot.excavations.strategy()
     if saved and saved.get("event_id") == ctx["event"]["id"]:
+        night_starts = (it["start"] for lane in saved["lanes"] for it in lane["items"] if not it.get("launched"))
+        needs_recalculation = any(after_event_night(t, ctx["event"]) > t for t in night_starts)
         return {**strategy_rules.evaluate(ctx["event"], saved, ctx["now"]), "now": ctx["now"], "source": "strategy",
                 "computed_at": saved.get("computed_at"), "edited": bool(saved.get("edited")), "delay_s": saved.get("delay_s", 0),
-                "cut": saved.get("cut")}
+                "cut": saved.get("cut"), "needs_recalculation": needs_recalculation}
     plan = None if bot.scheduler.store.ignores_planning("excavations") else bot.planning.get()
     own = s.get("event_schedule") or {}
     out = simulate(ctx["event"], ctx["running"], len(ctx["keys"]), bool(ctx["keys"] and ctx["keys"][0]["mira"]),

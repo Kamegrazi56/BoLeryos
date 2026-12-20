@@ -467,7 +467,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
                 continue
             hold = self._hold_until(slot, s)
             if hold is not None:  # attend le départ de la veille, sans bloquer les autres Fouilles de la planète
-                state.held.append(f"{slot['planet']}, Fouille {slot['index'] + 1} attend le départ de la veille ({datetime.fromtimestamp(hold, planning.TIMEZONE):%d/%m %H:%M})")
+                state.held.append(f"{slot['planet']}, Fouille {slot['index'] + 1} attend le départ autorisé ({datetime.fromtimestamp(hold, planning.TIMEZONE):%d/%m %H:%M})")
                 continue
             verdict, at = decide(slot, wanted, tracked, time.time(), cut, sync)
             if verdict != GO:
@@ -613,6 +613,9 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         before = await self._counters()
         await self._guard()
         await human.think(self.settings)
+        if self.store.night_wait():  # la préparation peut avoir commencé juste avant minuit
+            self._skip(planet, "repos nocturne des Fouilles de l’évènement")
+            return None
         await human.click(page, go.first, self.settings)
         sentence = f"{describe(line)} vers {site}{hero}"
         await self._confirm_launch(before, sentence)

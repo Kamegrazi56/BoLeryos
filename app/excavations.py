@@ -57,7 +57,7 @@ import time
 from pathlib import Path
 
 from . import planning
-from .excavation_event import HHMM, arrival_at
+from .excavation_event import HHMM, after_event_night, arrival_at
 from .planning import local_date
 
 FILE_NAME = "excavations.json"
@@ -402,6 +402,13 @@ class ExcavationStore:
     def event(self) -> dict | None:
         """Dernier état lu de l'évènement de Fouilles (voir excavation_event.summary), None : aucun."""
         return copy.deepcopy(self._event)
+
+    def night_wait(self) -> float:
+        """Temps avant la reprise des Fouilles de l'évènement, zéro hors du repos nocturne."""
+        now = time.time()
+        if not self._settings.get("event_auto", True) or not self._event:
+            return 0
+        return after_event_night(now, self._event) - now
 
     def event_window_start(self) -> float | None:
         """Début de la période de l'évènement pour les Fouilles : départ de la Fouille de 24 h de la veille (ouverture − 23 h 45)

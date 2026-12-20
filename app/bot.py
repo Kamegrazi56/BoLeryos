@@ -298,6 +298,8 @@ class BotSession:
     def feature_pause(self, feature_id: str) -> str | None:
         """Pourquoi une fonctionnalité ne doit rien lancer maintenant : hors du planning général (sauf si sa case
         « Fonctionner hors planning » est cochée), ou hors de ses horaires propres (Piratage, Exploration)."""
+        if feature_id == "excavations" and self.excavations.night_wait():
+            return "repos nocturne des Fouilles de l’évènement"
         own = self._event_schedule(feature_id)
         if own is not None:  # évènement de Fouilles : son planning propre remplace le planning général (GRAZI-289)
             reason = self._own_planning_off(own)
@@ -313,6 +315,8 @@ class BotSession:
         """Secondes avant que la fonctionnalité puisse de nouveau lancer (0 : tout de suite ; None : aucune plage prévue).
         Estimation : on attend la plus tardive des deux reprises (planning général, horaires propres)."""
         waits = [self.feature_hours.resume_in(feature_id)]
+        if feature_id == "excavations":
+            waits.append(self.excavations.night_wait())
         own = self._event_schedule(feature_id)
         if own is not None:
             if self._own_planning_off(own):
@@ -346,7 +350,7 @@ class BotSession:
     def _event_keeps_game_open(self) -> bool:
         """Les Fouilles sont activées et leur planning d'évènement est dans une plage : le jeu reste ouvert pour elles."""
         own = self._event_schedule("excavations")
-        return own is not None and self.scheduler.store.get("excavations")["enabled"] and self._own_planning_off(own) is None
+        return own is not None and not self.excavations.night_wait() and self.scheduler.store.get("excavations")["enabled"] and self._own_planning_off(own) is None
 
     def planning_pause(self) -> str | None:
         """Hors planning : rien ne tourne et la page du jeu est fermée (None : le jeu reste ouvert). Le jeu reste aussi

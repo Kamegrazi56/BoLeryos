@@ -382,7 +382,7 @@
         <span data-help-text="Heure à laquelle la première vague (les Fouilles de 24 h lancées la veille) doit arriver, le jour de l&#x27;ouverture. Elle part 24 h avant (Mira un peu plus tard, elle raccourcit la Fouille). Vide : 15 min après l&#x27;ouverture. Au plus tôt 15 min après l&#x27;ouverture (sinon la Fouille ne compterait pas)." data-help-wide></span>
         <span id="dig-arrival-msg" class="hint" role="status" aria-live="polite"></span>
       </div>
-      <h3>2. Stratégie <span data-help-text="« Calculer la stratégie » : le bot prévoit toutes les Fouilles de l&#x27;évènement, place par place, à partir de l&#x27;arrivée de la première vague, en relançant chaque Fouille dès sa fin (jour et nuit) et en visant d&#x27;abord le palier le plus proche, puis le plus d&#x27;heures. La stratégie est enregistrée et le bot la suit : chaque place lance sa prochaine Fouille prévue à son heure (ou dès qu&#x27;elle est libre si elle est en retard). Vous pouvez changer la durée d&#x27;une Fouille ou la retirer : les départs suivants de la même place se recalent. Quand la liste d&#x27;une place est épuisée, le bot reprend ses règles habituelles." data-help-wide></span></h3>
+      <h3>2. Stratégie <span data-help-text="« Calculer la stratégie » : le bot prévoit toutes les Fouilles de l&#x27;évènement, place par place, à partir de l&#x27;arrivée de la première vague, en visant le palier le plus proche. Pendant l’évènement, les places libres entre minuit et 6 h (heure de Paris) attendent le matin. Les départs de la première vague restent possibles la veille. Quand la liste d&#x27;une place est épuisée, le bot reprend ses règles habituelles." data-help-wide></span></h3>
       <div class="row dig-actions">
         <button id="dig-strategy" type="button">Calculer la stratégie</button>
         <button id="dig-strategy-clear" type="button" class="secondary">Effacer la stratégie</button>
@@ -398,16 +398,7 @@
         <table class="plan-goals"><caption>Objectifs Solo</caption><thead><tr><th scope="col">Objectif</th><th scope="col">Paliers (Fouilles)</th><th scope="col">Paliers prévus</th><th scope="col">Dernier palier (prévu)</th></tr></thead><tbody id="dig-plan-goals"></tbody></table>
         <p id="dig-plan-hours" class="status-line"></p>
       </div>
-      <div id="dig-edit" class="plan-edit" hidden>
-        <h4>Modifier la stratégie</h4>
-        <p class="hint">Changez la durée d'une Fouille ou retirez-la (✕) ; les départs suivants de la même place se recalent à l'enregistrement. Les Fouilles déjà parties ne se modifient pas.</p>
-        <div id="dig-edit-lanes"></div>
-        <div class="row dig-actions">
-          <button id="dig-edit-save" type="button">Enregistrer mes modifications</button>
-          <span id="dig-edit-msg" class="msg" role="status" aria-live="polite"></span>
-        </div>
-      </div>
-      <h3>3. Planning de l'évènement <span data-help-text="Périodes où les Fouilles peuvent travailler pendant l&#x27;évènement (veille comprise), à la place du planning général du bot. Seules les Fouilles suivent ce planning : les autres fonctionnalités gardent le planning général, et le jeu reste ouvert pendant les plages des Fouilles. Cliquez-glissez sur la grille pour allumer ou éteindre des heures, ou tapez les plages à droite (ex. 0-2, 6-23). Décoché : pendant l&#x27;évènement (dès le départ de la veille), les Fouilles travaillent jour et nuit, chaque Fouille repart dès sa fin." data-help-wide></span></h3>
+      <h3>3. Planning de l'évènement <span data-help-text="Périodes où les Fouilles peuvent travailler pendant l&#x27;évènement (veille comprise), à la place du planning général du bot. Seules les Fouilles suivent ce planning : les autres fonctionnalités gardent le planning général, et le jeu reste ouvert pendant les plages des Fouilles. Cliquez-glissez sur la grille pour allumer ou éteindre des heures, ou tapez les plages à droite (ex. 0-2, 6-23). Décoché : pendant l&#x27;évènement (dès le départ de la veille), les Fouilles peuvent repartir en dehors des plages du planning, sous réserve du repos nocturne." data-help-wide></span></h3>
       <div class="row dig-actions">
         <button id="dig-sched-compute" type="button">Calculer le planning de l'évènement</button>
         <span data-help-text="Le bot tire le planning des Fouilles de la stratégie : une plage de 10 min avant à 20 min après chaque départ prévu (le bot ne se réveille que pour lancer). Le planning est coché et enregistré ; vous pouvez ensuite le retoucher sur la grille." data-help-wide></span>

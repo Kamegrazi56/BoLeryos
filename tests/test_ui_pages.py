@@ -792,7 +792,7 @@ def test_excavation_event_tab_has_a_manual_search_and_its_settings(ui):
 
 
 def test_excavation_event_strategy_flow(ui):
-    """GRAZI-289 (18/12 soir) : heure d'arrivée de la première vague → « Calculer la stratégie » → modification → planning."""
+    """GRAZI-289 (18/12 soir) : heure d'arrivée de la première vague → « Calculer la stratégie » → frise → planning."""
     page, errors, app = ui
     store = app.state.bot.excavations
     store.replace({"duration": 3, "units": {"Mineur": 1}, "planets": [{"name": "P1", "copies": 2}], "mira": "P1", "delay_min": 1, "delay_max": 5})
@@ -804,20 +804,15 @@ def test_excavation_event_strategy_flow(ui):
     page.click("#tab-digevent")
     page.wait_for_selector("#dig-arrival", state="visible")
     page.wait_for_function("document.getElementById('dig-strategy-state').textContent.startsWith('Aperçu')", timeout=8000)
-    assert page.is_hidden("#dig-edit")  # rien à modifier tant que la stratégie n'est pas calculée
     page.fill("#dig-arrival", "06:30")
     page.dispatch_event("#dig-arrival", "change")
     page.wait_for_function("document.getElementById('dig-arrival-msg').textContent.startsWith('Enregistré')", timeout=8000)
     assert store.get()["event_arrival"] == "06:30"
     page.click("#dig-strategy")
     page.wait_for_function("document.getElementById('dig-strategy-msg').textContent.startsWith('Stratégie calculée')", timeout=8000)
-    assert store.strategy() and page.is_visible("#dig-edit")
+    assert store.strategy() and page.locator("#dig-plan").is_visible()
+    assert page.get_by_role("heading", name="Modifier la stratégie").count() == 0
     assert "Stratégie enregistrée" in page.text_content("#dig-strategy-state")
-    first = page.locator("#dig-edit-lanes .plan-edit-lane >> nth=1").locator("select").first
-    first.select_option("12")
-    page.click("#dig-edit-save")
-    page.wait_for_function("document.getElementById('dig-edit-msg').textContent.startsWith('Modifications enregistrées')", timeout=8000)
-    assert store.strategy()["edited"] and store.strategy()["lanes"][1]["items"][0]["hours"] == 12
     page.click("#dig-sched-compute")
     page.wait_for_function("document.getElementById('dig-sched-msg').textContent.startsWith('Planning calculé')", timeout=8000)
     assert store.get()["event_schedule"]["enabled"] and page.is_checked("#dig-sched-on")

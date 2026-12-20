@@ -408,9 +408,16 @@ def test_the_plan_follows_the_event_schedule_from_the_day_before():
     restricted = simulate(event, [], 2, False, None, 0, 3600, True, general, NOW, event_plan=general)
     night = simulate(event, [], 2, False, None, 0, 3600, True, general, NOW, event_plan=own)
     always = simulate(event, [], 2, False, None, 0, 3600, True, general, NOW)  # sans planning de l'évènement : jour et nuit
-    assert night["hours"] > restricted["hours"] and always["hours"] >= night["hours"]
     from datetime import datetime
     from app import planning
+    def start_hours(result):
+        return [datetime.fromtimestamp(item["start"], planning.TIMEZONE).hour for lane in result["lanes"]
+                for item in lane if item["start"] >= event["starts_at"]]
+
+    assert start_hours(restricted) and all(8 <= h < 20 for h in start_hours(restricted))
+    for result in (night, always):
+        assert any(h < 8 or h >= 20 for h in start_hours(result))
+        assert all(h >= 6 for h in start_hours(result))
     before = [it for it in night["lanes"][0] if it["end"] <= NOW + DAY - 3600]  # avant la veille : planning général
     assert all(8 <= datetime.fromtimestamp(it["start"], planning.TIMEZONE).hour < 20 for it in before)
 
@@ -497,6 +504,39 @@ def test_the_strategy_starts_with_the_first_wave_arriving_at_the_chosen_hour():
     assert all(it["start"] >= arrival - DAY - 60 for lane in strategy["lanes"] for it in lane["items"])
     plan = st.evaluate(event, strategy, NOW)
     assert plan["lanes"][1][0]["phase"] == "veille" and plan["goals"][0]["reached"]
+
+
+def test_event_nights_keep_the_first_wave_and_defer_relaunches(game_client, monkeypatch):
+    from datetime import datetime
+    from app import excavation_strategy as st
+    from app.planning import TIMEZONE
+
+    opening = datetime(2026, 12, 23, 1, tzinfo=TIMEZONE).timestamp()
+    arrival = opening + 900
+    bot = _bot(game_client)
+    _follow(bot.excavations, opening, opening + 3 * DAY)
+    event = bot.excavations.event()
+    computed = st.compute(event, _keys(), [], 0.035, 60, 3600, True, arrival, opening - 2 * DAY)
+    for lane in computed["lanes"]:
+        first, *rest = lane["items"]
+        duration = DAY * (0.965 if lane["mira"] else 1)
+        assert abs(first["start"] + duration - arrival) <= 1
+        assert rest and all(datetime.fromtimestamp(item["start"], TIMEZONE).hour >= 6 for item in rest)
+
+    # Une stratégie enregistrée avant la mise à jour pouvait prévoir un départ à 4 h.
+    old_departure = opening + 3 * 3600
+    bot.excavations.set_strategy({"event_id": event["id"], "lanes": [
+        {**_keys()[0], "items": [{"start": old_departure, "hours": 3, "launched": False}]}]})
+    legacy = game_client.get("/api/excavations/event").json()["plan"]
+    assert legacy["source"] == "strategy" and legacy["needs_recalculation"]
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "time", lambda: old_departure)
+        assert "repos nocturne" in bot.feature_pause("excavations")
+        assert bot.feature_resume_in("excavations") == 7200
+        assert bot.excavator._hold_until(_keys()[0], {}) == old_departure + 7200
+        assert old_departure + 7200 in bot.excavator.event_wakes()
+        patch.setattr(time, "time", lambda: old_departure + 7200)
+        assert bot.feature_pause("excavations") is None
 
 
 def test_editing_a_duration_shifts_the_next_departures_of_the_place():

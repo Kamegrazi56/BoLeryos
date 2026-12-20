@@ -14,8 +14,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from . import planning
-from .excavation_event import (GOAL_FAMILIES, MIRA, approach_duration, choose_duration, duration_family, pre_event_duration,
-                               rotation_duration, veille_departure)
+from .excavation_event import (GOAL_FAMILIES, MIRA, after_event_night, approach_duration, choose_duration, duration_family,
+                               next_event_sleep, pre_event_duration, rotation_duration, veille_departure)
 from .excavations import DURATIONS
 from .long_excavation import longer_duration, sleep_after
 
@@ -105,6 +105,10 @@ def simulate(event: dict, running: list[dict], slots: int, mira: bool, cut: floa
         t = _awake(free[k], plan) if free[k] < window else _awake(free[k], event_plan)
         if free[k] < window and t >= window:  # le bot se réveille pour le départ de la veille
             t = _awake(window, event_plan)
+        wake = after_event_night(t, event)
+        if wake > t:
+            free[k] = wake
+            continue
         here = event_plan if t >= window else plan
         if t >= ends:
             break
@@ -153,7 +157,7 @@ def _choose(hero: bool, left: dict[str, int], t: float, starts: float, ends: flo
     if t < starts:
         choice = pre_event_duration(hero, t, starts, cut) if pre else None
         return (choice[0], "veille") if choice else (base_hours, "réglages")
-    choice = choose_duration(hero, left, t, ends, _sleep(t, plan), delay_s, margin_s, targets)
+    choice = choose_duration(hero, left, t, ends, next_event_sleep(t, _sleep(t, plan)), delay_s, margin_s, targets)
     if choice is None:
         return None, ""
     return choice[0], ("heures" if choice[1].startswith("objectifs faits") else "objectifs")
