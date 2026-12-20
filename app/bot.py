@@ -36,7 +36,7 @@ from .bot_state import BotState
 from .browser_host import BrowserHost
 from .explore import MAX_SNAPSHOTS, SNAPSHOT_JS, Recorder, should_skip_host
 from .preferences import Preferences
-from .builder import ConstructionPass
+from .builder import UNCONFIRMED_LIMIT, ConstructionPass
 from .constructions import ConstructionSettings
 from .account_points import PointsReader, PointsStore
 from .inventory import InventoryReader, InventoryStore
@@ -468,7 +468,7 @@ class BotSession:
     def events(self, limit: int = 10) -> list[dict]:
         return [e for e in self._logs if e["event"]][-limit:]
 
-    def status(self) -> dict[str, str]:
+    def status(self) -> dict[str, object]:
         return {
             "state": self._state.value,
             "message": self._message,
@@ -477,7 +477,11 @@ class BotSession:
             "display": "vnc" if self.display is not None else "images",
             "explore": {"recording": self._recorder.enabled, **self._recorder.counts()},
             "supervisor": self.supervisor.summary(),
-            "scheduler": {"on": self.scheduler.on, "waiting": self.scheduler.waiting, "activity": self.scheduler.activity()},
+            "transport_suspended": self.transporter._unconfirmed >= UNCONFIRMED_LIMIT,
+            "scheduler": {
+                "on": self.scheduler.on, "waiting": self.scheduler.waiting,
+                "activity": self.scheduler.activity(), "started_at": self.scheduler.started_at,
+            },
         }
 
     def _page_label(self) -> str:

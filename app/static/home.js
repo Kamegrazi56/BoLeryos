@@ -10,7 +10,7 @@ function renderPlanets(scan) {
     return;
   }
   box.replaceChildren(table(["Nom", "Coordonnées", "Fer", "Cristal", "Éther"], scan.planets.map((p) => [p.name, p.coords, fmt(p.fer), fmt(p.cristal), fmt(p.ether)])));
-  $("planets-meta").textContent = `Dernier scan : ${ago(scan.scanned_at)} (${scan.source}).`;
+  $("planets-meta").textContent = `Dernier relevé à ${heure(scan.scanned_at)} · ${ago(scan.scanned_at)} (${scan.source}).`;
 }
 
 function renderEvents(events) {
@@ -22,19 +22,116 @@ function renderEvents(events) {
 /** Réponse JSON d'une route de l'instance choisie ; une instance arrêtée (409) ou inconnue (404) lève une erreur. */
 const getJson = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
 
-async function refresh() {
+const heure = (seconds) => new Date(seconds * 1000).toLocaleTimeString("fr-FR", {
+  hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris",
+});
+
+function management(open) {
+  $("management").hidden = !open;
+  $("manage").setAttribute("aria-expanded", String(open));
+}
+$("manage").addEventListener("click", () => management($("management").hidden));
+
+let previousRunning;
+function selectDashboard(summary) {
+  const instance = summary.instances.find((i) => i.id === (window.Instance.current() || summary.default));
+  const running = !!instance?.running;
+  $("dashboard-title").textContent = instance ? `Tableau de bord de ${instance.name}` : "Tableau de bord";
+  if (previousRunning !== running) {
+    if (running && previousRunning === false) {
+      $("dashboard-message").textContent = "Chargement du tableau de bord…";
+      window.dispatchEvent(new Event("boleryos:instance-started"));
+    }
+    management(!running || !summary.lobby.has_credentials);
+    lastUpdate = Date.now();
+    previousRunning = running;
+  }
+  if (!running) {
+    $("instance-view").hidden = true;
+    $("updated").textContent = "";
+    $("dashboard-message").textContent = instance
+      ? "Instance arrêtée. Choisissez Démarrer dans Compte et instances."
+      : "Ouvrez Compte et instances pour configurer votre première instance.";
+  }
+  document.body.classList.toggle("no-instance", !running);
+}
+
+function showTask({ activity: act, started_at: start }) {
+  const task = $("task-name");
+  const detail = $("task-detail");
+  $("task-state").textContent = "Activité du bot";
+  detail.textContent = "";
+  if (act.feature) {
+    $("task-state").textContent = act.state === "stopping" ? "Dernière action avant l’arrêt" : "Activité en cours";
+    task.textContent = act.feature.label;
+    if (start) detail.textContent = `Début à ${heure(start)} (heure de Paris)`;
+  } else if (act.state === "idle") {
+    task.textContent = act.next ? `Prochaine action · ${act.next.label}` : "Aucune action prévue";
+    if (act.next) detail.textContent = act.next.paused || (act.next.in_s < 1 ? "Départ imminent" : `Dans ${window.ui.dur(act.next.in_s)}`);
+  } else if (act.state === "blocked") {
+    task.textContent = "En attente";
+    detail.textContent = act.reason;
+  } else {
+    task.textContent = act.state === "paused" ? `En pause jusqu’à ${act.until}` : "Bot à l’arrêt";
+  }
+}
+
+function showAlert(status, scan) {
+  let alert;
+  if (status.state === "error") alert = ["Connexion échouée", "Vérifier le compte", "#management"];
+  else if (status.manual && status.scheduler.on) alert = ["Le contrôle manuel suspend le bot.", "Ouvrir l’écran", "/ecran"];
+  else if (status.transport_suspended) alert = [
+    "Transport désactivé après deux envois non confirmés. Vérifiez le jeu avant de le réactiver.",
+    "Réglages du transport", "/reglages#constructions",
+  ];
+  else if (scan.error && !scan.scanning) alert = [scan.error, "Vérifier le scan des planètes", "/reglages#account"];
+  $("dashboard-alert").hidden = !alert;
+  if (!alert) return;
+  const [message, label, href] = alert;
+  if ($("alert-text").textContent !== message) $("alert-text").textContent = message;
+  if ($("alert-link").textContent !== label) {
+    $("alert-link").textContent = label;
+    $("alert-link").href = href;
+  }
+}
+$("alert-link").addEventListener("click", (event) => {
+  if (event.currentTarget.hash !== "#management") return;
+  event.preventDefault();
+  management(true);
+  $("login-id").focus();
+});
+
+// Si le serveur ne répond plus, ne pas présenter la dernière action comme toujours en cours.
+let lastUpdate = Date.now();
+setInterval(() => {
+  if (previousRunning !== false && Date.now() - lastUpdate > 10000) {
+    $("dashboard-message").textContent = "Le bot ne répond plus. Nouvelle tentative automatique.";
+    $("instance-view").hidden = true;
+    $("updated").textContent = "";
+  }
+}, 3000);
+
+let refreshing = false;
+async function refresh(status) {
+  if (refreshing || previousRunning === false) return;
+  refreshing = true;
   try {
-    // /api/status sert de sonde : une instance arrêtée (409) ou inconnue (404) masque la vue.
-    const [, scan, events] = await Promise.all([getJson("/api/status?limit=1"), getJson("/api/planets"), getJson("/api/events")]);
+    const [scan, events] = await Promise.all([getJson("/api/planets"), getJson("/api/events?limit=6")]);
+    if (previousRunning === false) return;
+    lastUpdate = Date.now();
     $("instance-view").hidden = false;
+    $("dashboard-message").textContent = "";
+    $("updated").textContent = `Actualisé à ${heure(Date.now() / 1000)}`;
+    showTask(status.scheduler);
+    showAlert(status, scan);
     renderPlanets(scan);
     renderEvents(events);
   } catch {
-    $("instance-view").hidden = true; // aucune instance démarrée sélectionnée (ou le bot redémarre) : rien à afficher
-  }
+    $("dashboard-message").textContent = "Actualisation impossible. Nouvelle tentative automatique.";
+  } finally { refreshing = false; }
 }
-refresh();
-setInterval(refresh, 2000);
+window.addEventListener("boleryos:status", (event) => refresh(event.detail));
+window.addEventListener("boleryos:instances", (event) => renderInstances(event.detail));
 
 // ------------------------------------------------------------------------------ compte, serveurs, instances
 const json = { "Content-Type": "application/json" };
@@ -163,6 +260,7 @@ function renderGpu(gpu) {
 }
 
 function renderInstances(summary) {
+  selectDashboard(summary);
   const rows = summary.instances.map((i) => instanceRow(i, summary));
   const t = el("table", {}, el("tr", {}, ...["Nom", "Serveur", "État", ""].map((h) => el("th", { textContent: h }))));
   t.append(...rows);
@@ -183,5 +281,4 @@ async function refreshInstances() {
   instanceBusy = false;
 }
 fillLoginForm();
-refreshInstances();
-setInterval(refreshInstances, 3000);
+if (window.Instance.summary()) renderInstances(window.Instance.summary());

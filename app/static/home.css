@@ -1,0 +1,66 @@
+.page, #management, #instance-view, .dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+}
+.dashboard-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.dash-row, .current-task { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
+.dash-row > :last-child, .current-task a, #alert-link { margin-left: auto; }
+.dash-row :is(h1, h2, .hint), .page .banner { margin: 0; }
+.page .card { padding: 20px 26px; min-width: 0; }
+#dashboard-message:empty { display: none; }
+#manage::after { content: "⌄"; margin-left: 12px; }
+#manage[aria-expanded=true]::after { content: "⌃"; }
+.current-task {
+  background: linear-gradient(105deg, #102b41, var(--bg-surface) 70%);
+  border-left: 3px solid var(--accent);
+  gap: 24px;
+}
+.current-task div { flex: 1 1 240px; overflow-wrap: anywhere; }
+#task-state { color: var(--accent); }
+#task-name { font-size: var(--fs-h1); margin: 6px 0; }
+#events, #planets { margin-top: 12px; }
+#events { max-height: 340px; overflow: auto; overflow-wrap: anywhere; }
+#events li { padding: 12px 0; }
+#events li:not(.empty-state)::before {
+  content: ""; display: inline-block; width: 7px; height: 7px;
+  background: var(--state-ok); border-radius: 50%; margin: 0 12px 2px 2px;
+}
+#events li:is(.warn,.error)::before { background: currentColor; }
+#planets, #instance-table, #server-list { overflow-x: auto; }
+#planets :is(th,td):nth-child(n+3) { text-align: right; font-variant-numeric: tabular-nums; }
+#planets td:first-child::before {
+  content: ""; display: inline-block; width: 16px; height: 16px;
+  vertical-align: middle; margin-right: 12px; border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, white, var(--planet, var(--accent)) 36%, #10182b 85%);
+}
+#planets tr:nth-child(3n) { --planet: #fc9950; }
+#planets tr:nth-child(3n+1) { --planet: #b88bff; }
+#points-period { width: auto; }
+#points-hint:empty { display: none; }
+@media (max-width: 920px) {
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+  .page, .page .card { padding: 14px; }
+  .current-task svg { width: 64px; height: 64px; }
+  .dash-row, .current-task { gap: 10px; }
+  .dash-row > :last-child, .current-task a { margin-left: 0; }
+  .fields-login { grid-template-columns: minmax(0, 1fr); }
+}
+.no-instance :is(#power, #activity, #badge, #pause-btn, #pause-form) { display: none; }
+@media (max-width: 640px) {
+  #planets table { display: block; }
+  #planets tr:first-child { position: absolute; clip-path: inset(50%); }
+  #planets tr:not(:first-child) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 10px 0;
+  }
+  #planets td { padding: 6px 2px; border: 0; overflow-wrap: anywhere; }
+  #planets td:first-child { grid-column: span 2; }
+  #planets td:nth-child(2) { text-align: right; }
+  #planets td:nth-child(n+3) { text-align: left; font-size: 13px; }
+  #planets td:nth-child(n+3)::before { display: block; color: var(--text-secondary); }
+  #planets td:nth-child(3)::before { content: "Fer"; }
+  #planets td:nth-child(4)::before { content: "Cristal"; }
+  #planets td:nth-child(5)::before { content: "Éther"; }
+}

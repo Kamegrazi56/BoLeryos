@@ -3,7 +3,7 @@
   const { el } = window.ui;
   const $ = (id) => document.getElementById(id);
   const SVG = "http://www.w3.org/2000/svg";
-  const H = 240, LEFT = 84, RIGHT = 16, TOP = 14, BOTTOM = 30, MIN_WIDTH = 320; // cadre du dessin (unités du viewBox = pixels)
+  const H = 154, LEFT = 84, RIGHT = 16, TOP = 14, BOTTOM = 30, MIN_WIDTH = 320; // cadre du dessin (unités du viewBox = pixels)
   const DAY_MS = 86400000;
   const nombre = (n) => Number(n).toLocaleString("fr-FR");
   const signe = (n) => (n > 0 ? "+" : n < 0 ? "−" : "") + nombre(Math.abs(n));
@@ -72,16 +72,21 @@
   let shown = null; // dernières données affichées : la courbe est redessinée quand la fenêtre change de largeur
   function render(data) {
     shown = data;
-    const days = data.days || [];
+    const all = data.days || [];
+    const period = Number($("points-period").value);
+    // Fenêtre calendaire finissant au dernier relevé, même si des journées manquent.
+    const end = all.length && Date.parse(all.at(-1).date);
+    const days = period ? all.filter((d) => end - Date.parse(d.date) < period * DAY_MS) : all;
     $("points-summary").replaceChildren(...(days.length ? summary(days) : []));
     if (!days.length) {
       $("points-chart").replaceChildren(el("p", { className: "empty-state", textContent: data.error || "Aucun relevé pour l'instant : le bot lit les points au démarrage, dès qu'il est dans le jeu." }));
     } else {
       $("points-chart").replaceChildren(draw(days, Math.max(MIN_WIDTH, $("points-chart").clientWidth)));
     }
-    $("points-hint").textContent = days.length === 1
-      ? "Un seul jour relevé : la courbe se dessine dès le lendemain (un relevé au démarrage du bot, puis un par jour)."
-      : days.length ? `${days.length} jours relevés. Un relevé au démarrage du bot, puis un par jour ; le dernier relevé de chaque jour est gardé.` : "";
+    $("points-hint").textContent = days.length === 1 && all.length > 1
+      ? "Un seul relevé sur la période choisie."
+      : days.length === 1 ? "Un seul jour relevé : la courbe se dessine dès le lendemain (un relevé au démarrage du bot, puis un par jour)."
+      : days.length ? `${days.length} jours relevés · ${signe(days.at(-1).points - days[0].points)} points sur la période.` : "";
     $("points-msg").className = data.error && days.length ? "msg error" : "msg";
     $("points-msg").textContent = data.error && days.length ? data.error : "";
     $("points-read").disabled = !!data.reading;
@@ -97,8 +102,14 @@
     $("points-msg").textContent = "Lecture en cours…";
     try { render(await get("/api/points/refresh", { method: "POST" })); } catch { $("points-msg").className = "msg error"; $("points-msg").textContent = "Lecture impossible : l'instance n'est pas démarrée."; $("points-read").disabled = false; }
   });
+  $("points-period").addEventListener("change", () => shown && render(shown));
+  let width = 0;
+  new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width === width) return;
+    width = entry.contentRect.width;
+    if (shown && width) render(shown);
+  }).observe($("points-chart"));
   load();
+  window.addEventListener("boleryos:instance-started", load);
   setInterval(load, 60000);
-  let resizing = 0;
-  window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => shown && render(shown), 150); });
 })();

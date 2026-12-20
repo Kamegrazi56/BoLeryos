@@ -72,11 +72,15 @@ def test_a_running_pass_is_reported_with_its_feature():
         sched.update("a", {"enabled": True, "min_minutes": 1, "max_minutes": 1})
         sched.start()
         await started.wait()
+        start = sched.started_at
+        assert start is not None and start > 0
         assert sched.activity() == {"state": "running", "feature": {"id": "a", "label": "Exploration"}}
         sched.stop()
+        assert sched.started_at == start
         assert sched.activity() == {"state": "stopping", "feature": {"id": "a", "label": "Exploration"}}
         release.set()
         await sched._task
+        assert sched.started_at is None
         assert sched.activity() == {"state": "off"}
 
     asyncio.run(scenario())

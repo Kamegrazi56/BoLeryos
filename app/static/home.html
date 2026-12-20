@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/icons.css">
   <link rel="stylesheet" href="/static/points-chart.css">
+  <link rel="stylesheet" href="/static/home.css">
 </head>
 <body data-page="home">
   <header class="top">
@@ -30,57 +31,89 @@
   <main class="page">
     <div id="storage-warning" class="banner" role="alert" hidden></div>
     <div id="gpu-warning" class="banner" role="alert" hidden></div>
-    <section class="card" aria-labelledby="account-title">
-      <h2 id="account-title">1. Compte</h2>
-      <div class="fields fields-login">
-        <label>Identifiant <input id="login-id" type="text" autocomplete="username"></label>
-        <label>Mot de passe <input id="login-pw" type="password" autocomplete="off"></label>
-        <button id="login-save" class="button" type="button">Se connecter</button>
-        <button id="login-forget" type="button">Oublier</button>
-      </div>
-      <p id="login-msg" class="hint" role="status"></p>
-    </section>
-
-    <section class="card" id="servers-card" aria-labelledby="servers-title">
-      <h2 id="servers-title">2. Serveurs du compte</h2>
-      <div class="row">
-        <button id="scan-servers" type="button">Relire mes serveurs</button>
-        <span id="scan-msg" class="hint" role="status"></span>
-      </div>
-      <div id="server-list"></div>
-    </section>
-
-    <section class="card" aria-labelledby="instances-title">
-      <h2 id="instances-title">3. Instances (un bot par serveur)</h2>
-      <div id="instance-table"></div>
-      <p id="instance-hint" class="hint" role="status"></p>
-      <p id="storage-info" class="hint" role="status"></p>
-      <p id="gpu-info" class="hint" role="status"></p>
-    </section>
-
-    <div id="instance-view">
-    <section class="card" aria-labelledby="points-title">
-      <h2 id="points-title">Points du compte</h2>
-      <div id="points-summary" class="points-summary"></div>
-      <div id="points-chart" class="points-chart"></div>
-      <div class="row">
-        <button id="points-read" type="button">Relever maintenant</button>
-        <span id="points-msg" class="msg" role="status"></span>
-      </div>
-      <p id="points-hint" class="hint"></p>
-    </section>
-    <div class="grid-2">
-      <section class="card" aria-labelledby="planets-title">
-        <h2 id="planets-title">Mes planètes</h2>
-        <div id="planets"></div>
-        <p id="planets-meta" class="hint"></p>
-      </section>
-      <section class="card" aria-labelledby="events-title">
-        <h2 id="events-title">Derniers événements</h2>
-        <ul id="events" class="events"></ul>
-        <p><a href="/suivi">Voir tout le journal</a></p>
-      </section>
+    <div class="dash-row">
+      <h1 id="dashboard-title">Tableau de bord</h1>
+      <span class="hint" id="updated"></span>
+      <button id="manage" type="button" aria-controls="management" aria-expanded="false">Compte et instances</button>
     </div>
+    <div id="management" hidden>
+      <section class="card" aria-labelledby="account-title">
+        <h2 id="account-title">1. Compte</h2>
+        <div class="fields fields-login">
+          <label>Identifiant <input id="login-id" type="text" autocomplete="username"></label>
+          <label>Mot de passe <input id="login-pw" type="password" autocomplete="off"></label>
+          <button id="login-save" class="button" type="button">Se connecter</button>
+          <button id="login-forget" type="button">Oublier</button>
+        </div>
+        <p id="login-msg" class="hint" role="status"></p>
+      </section>
+
+      <section class="card" id="servers-card" aria-labelledby="servers-title">
+        <h2 id="servers-title">2. Serveurs du compte</h2>
+        <div class="row">
+          <button id="scan-servers" type="button">Relire mes serveurs</button>
+          <span id="scan-msg" class="hint" role="status"></span>
+        </div>
+        <div id="server-list"></div>
+      </section>
+
+      <section class="card" aria-labelledby="instances-title">
+        <h2 id="instances-title">3. Instances (un bot par serveur)</h2>
+        <div id="instance-table"></div>
+        <p id="instance-hint" class="hint" role="status"></p>
+        <p id="storage-info" class="hint" role="status"></p>
+        <p id="gpu-info" class="hint" role="status"></p>
+      </section>
+
+    </div>
+    <p id="dashboard-message" class="hint" role="status"></p>
+    <div id="instance-view" hidden>
+      <div id="dashboard-alert" class="banner" role="alert" hidden>
+        <span id="alert-text"></span><a id="alert-link"></a>
+      </div>
+      <section class="card current-task" aria-labelledby="task-name">
+        <svg aria-hidden="true" width="104" height="104" viewBox="-53 -53 106 106">
+          <defs><radialGradient id="orb" cx=".28" cy=".2" r=".8">
+            <stop stop-color="#bffbff"/><stop offset=".43" stop-color="#338fca"/><stop offset="1" stop-color="#0a1735"/>
+          </radialGradient></defs>
+          <circle r="47" fill="none" stroke="#38718b" stroke-dasharray="2 6"/>
+          <circle r="32" fill="url(#orb)"/>
+          <path transform="rotate(-32)" fill="none" stroke="#78e6ff" d="M-32 -9 C-97 12 95 14 32 -9" stroke-width="2"/>
+          <circle cx="37" cy="-29" r="4" fill="#68edff"/>
+        </svg>
+        <div><span id="task-state">Activité du bot</span>
+          <h2 id="task-name">Lecture en cours…</h2>
+          <span class="hint" id="task-detail"></span>
+        </div>
+        <a class="button" href="/ecran">Voir l’écran du jeu</a>
+      </section>
+      <div class="dashboard-grid">
+        <section class="card" aria-labelledby="events-title">
+          <div class="dash-row"><h2 id="events-title">Derniers événements</h2><a href="/suivi">Voir le journal ›</a></div>
+          <ul id="events" class="events"></ul>
+        </section>
+        <section class="card" aria-labelledby="points-title">
+          <div class="dash-row">
+            <h2 id="points-title">Points du compte</h2>
+            <select id="points-period" aria-label="Période de la courbe">
+              <option value="7">7 derniers jours</option>
+              <option value="30">30 derniers jours</option>
+              <option value="0">Tout l’historique</option>
+            </select>
+          </div>
+          <div id="points-summary" class="points-summary"></div>
+          <div id="points-chart" class="points-chart"></div>
+          <div class="row">
+            <button id="points-read" type="button">Relever maintenant</button>
+            <span id="points-msg" class="msg" role="status"></span>
+          </div>
+          <p id="points-hint" class="hint"></p>
+        </section>
+      </div>
+      <section class="card" aria-labelledby="planets-title">
+        <div class="dash-row"><h2 id="planets-title">Stocks des planètes</h2><span id="planets-meta" class="hint"></span></div>
+        <div id="planets" tabindex="0" role="region" aria-labelledby="planets-title"></div>
+      </section>
     </div>
   </main>
   <script src="/static/instance.js"></script>

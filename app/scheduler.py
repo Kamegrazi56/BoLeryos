@@ -66,6 +66,7 @@ class Scheduler:
         self._blocker = blocker
         self._gap = gap
         self._tick = tick
+        self.started_at: float | None = None
         self._clock = clock
         self._rng = rng or random.Random()
         self._runtime = {f.id: _Runtime() for f in features}
@@ -214,6 +215,7 @@ class Scheduler:
         """Passage d'une fonctionnalité. Si le jeu affiche « Récupération interrompue » à la fin, le bot attend 2 min,
         clique sur « Réessayer » et retente ; au bout de 3 essais tombés sur cet écran, il passe à la suite."""
         rt = self._runtime[feature.id]
+        self.started_at = time.time()
         rt.running = True
         try:
             for attempt in range(1, RECOVERY_ATTEMPTS + 1):
@@ -236,6 +238,7 @@ class Scheduler:
                     await retry()
         finally:
             rt.running = False
+            self.started_at = None
         rt.last_at, rt.last_result, rt.last_ok = time.time(), result, ok
         self.bot.log(f"Fonctionnalité « {feature.label} » : {result}.", "info" if ok else "error", event=True, feature=feature.id)
         # Le minuteur repart de la FIN du passage (laisse des créneaux aux fonctionnalités moins prioritaires).
