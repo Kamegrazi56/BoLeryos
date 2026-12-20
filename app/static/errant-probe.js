@@ -116,9 +116,20 @@
     }));
   }
 
+  function retainedRows(rows) {
+    const last = new Map();
+    rows.forEach((r, i) => { if (r.session_label) last.set(r.session_id, i); });
+    return rows.flatMap((r, i) => {
+      const row = retainedRow(r);
+      if (last.get(r.session_id) !== i) return [row];
+      const label = el("td", { colSpan: 9 }, el("strong", { textContent: r.session_label }));
+      return [el("tr", {}, label), row];
+    });
+  }
+
   function renderTables() {
     const rows = visibleRetained();
-    const signature = JSON.stringify([data.retained.map((r) => [r.address, r.at, r.over, !!r.attacked, r.faction]), [...hidden].sort(), data.sessions.length, data.settings.minimums, data.status.running, data.status.message]);
+    const signature = JSON.stringify([data.retained.map((r) => [r.address, r.at, r.over, !!r.attacked, r.faction, r.session_id, r.session_label]), [...hidden].sort(), data.sessions.length, data.settings.minimums, data.status.running, data.status.message]);
     $("probe-sessions-title").textContent = `Séances effectuées (${data.sessions.length})`;
     $("probe-retained-title").textContent = rows.length === data.counts.retained ? `Errants retenus (${data.counts.retained})` : `Errants retenus (${rows.length} affichés sur ${data.counts.retained})`;
     $("probe-retained-note").textContent = !data.counts.retained ? "Aucun Errant retenu pour l'instant."
@@ -127,7 +138,7 @@
     shown = signature;
     renderFilter();
     $("probe-sessions").replaceChildren(...data.sessions.map(sessionRow));
-    $("probe-body").replaceChildren(...rows.map(retainedRow));
+    $("probe-body").replaceChildren(...retainedRows(rows));
   }
 
   function renderForm() {

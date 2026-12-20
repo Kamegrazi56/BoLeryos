@@ -545,3 +545,16 @@ def test_the_reset_button_is_refused_while_a_session_runs(game_client, game):
     for path in ("clear-list", "clear-memory"):  # GRAZI-264
         assert game_client.post(f"/api/errants/probe/{path}").status_code == 409
     _wait_end(game_client)
+
+
+def test_completed_sessions_label_their_own_retained_reports(game_client, game):
+    _prepare(game_client, game, [_row(n) for n in range(1, 5)])
+    _put(game_client, count=2, minimums={"Fer": 1})
+    for _ in range(2):
+        _start(game_client)
+        body = _wait_end(game_client)
+    assert len(body["retained"]) == 4
+    for session in body["sessions"]:
+        reports = [r for r in body["retained"] if r["session_id"] == session["session_id"]]
+        assert len(reports) == 2
+        assert all(r["session_label"] == f"session {EGIDE} - {session['started'][:5]}" for r in reports)

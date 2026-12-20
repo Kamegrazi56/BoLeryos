@@ -187,10 +187,10 @@ class ProbeStore:
         return copy.deepcopy(self._sessions)
 
     def record(self, address: str, entry: dict, status: str, method: str, resources: dict | None = None,
-               over: bool = False, report_at: str = "") -> None:
+               over: bool = False, report_at: str = "", session_id: str = "") -> None:
         self._records[address] = {"address": address, "name": entry["name"], "planet": entry["planet"], "faction": entry.get("faction", ""),
                                   "points": entry.get("points"), "status": status, "method": method, "at": _now().strftime(STAMP),
-                                  "resources": resources, "over": over and status == DONE, "report_at": report_at}
+                                  "resources": resources, "over": over and status == DONE, "report_at": report_at, "session_id": session_id}
         self._write()
 
     def set_attacked(self, address: str, attacked: bool) -> bool:
@@ -237,6 +237,9 @@ class ProbeStore:
                          if not (r.get("forgotten") and (r.get("hidden") or r["status"] != DONE))}
 
     def add_session(self, session: dict) -> None:
+        for record in self._records.values():
+            if session.get("session_id") and record.get("session_id") == session["session_id"]:
+                record["session_label"] = f"session {session['planet']} - {session['started'][:5]}"
         self._sessions = (self._sessions + [copy.deepcopy(session)])[-MAX_SESSIONS:]
         self._write()
 

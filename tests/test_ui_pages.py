@@ -1823,3 +1823,27 @@ def test_crew_calculator_scans_models_and_sums_quantities(ui, game):
     expect(totals.get_by_role("row", name="Pilote 11")).to_be_visible()
     assert [action for action in game.actions() if action["kind"] != "view"] == []
     assert not errors
+
+
+def test_retained_session_marker_precedes_last_visible_report(ui):
+    page, errors, app = ui
+    store = app.state.bot.probes
+    for planet, hour in [("Colonie A", "09:12"), ("Colonie B", "10:34")]:
+        for faction in ("noctes", "haldens"):
+            name = f"{planet} {faction}"
+            store.record(name, {"name": name, "planet": name, "faction": faction}, "done", "sonde",
+                         {"Fer": 5, "Cristal": 0, "Éther": 0}, True, session_id=planet)
+            store.records()[name]["at"] = f"2026-12-20 {hour}:00"
+        store.add_session({"planet": planet, "session_id": planet, "started": hour + ":00"})
+    page.goto(page.base + "/reglages#errants")
+    page.wait_for_selector("#probe-body tr")
+    cells = page.locator("#probe-body tr td:first-child")
+    assert cells.all_text_contents() == [
+        "Colonie B noctes", "session Colonie B - 10:34", "Colonie B haldens",
+        "Colonie A noctes", "session Colonie A - 09:12", "Colonie A haldens",
+    ]
+    page.locator("#probe-filter input[data-faction='haldens']").uncheck()
+    assert cells.all_text_contents() == [
+        "session Colonie B - 10:34", "Colonie B noctes", "session Colonie A - 09:12", "Colonie A noctes",
+    ]
+    assert errors == []

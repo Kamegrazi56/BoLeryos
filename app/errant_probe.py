@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import datetime
+from uuid import uuid4
 
 from . import human
 from .planets import GameUiError, Interrupted
@@ -131,7 +132,7 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
         self._cancel, self._refusals, self._misses, self._batch, self._seen = False, 0, 0, [], set()
         self._silent, self._silence = 0, ""
         self._stock, self._used, self._room, self._batch_cap, self._end_note = None, 0, None, BATCH_SIZE, ""
-        self._status = {**idle_status(), "running": True, "started": _clock(), "planet": settings["planet"],
+        self._status = {**idle_status(), "running": True, "session_id": uuid4().hex, "started": _clock(), "planet": settings["planet"],
                         "method": settings["method"], "count": settings["count"], "reuse": reuse,
                         "message": "en attente de la fin du passage en cours"}
         self._task = asyncio.create_task(self._run(settings, reuse))
@@ -195,7 +196,7 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
     def _finish(self) -> None:
         s = self._status
         s["running"], s["finished"] = False, _clock()
-        self.store.add_session({k: s[k] for k in idle_session()} | {"day": _now().strftime("%d/%m/%Y")})
+        self.store.add_session({k: s[k] for k in idle_session()} | {"day": _now().strftime("%d/%m/%Y"), "session_id": s["session_id"]})
         self.bot.log(f"Sondage des Errants : {s['message']} — {s['probed']} planète(s) sondée(s), {s['over']} au-dessus d'un minimum, "
                      f"{s['skipped']} écartée(s), {s['errors']} erreur(s).", event=True)
 
@@ -451,7 +452,7 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
 
     def _keep(self, target: dict, settings: dict, resources: dict, method: str, report_at: str) -> None:
         over = exceeds(resources, settings["minimums"])
-        self.store.record(target["address"], target, DONE, method, resources, over, report_at)
+        self.store.record(target["address"], target, DONE, method, resources, over, report_at, self._status.get("session_id", ""))
         self._status["probed"] += 1
         self._status["over"] += int(over)
         if over:
