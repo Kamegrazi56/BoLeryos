@@ -826,6 +826,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _check_origin(request)
         return JSONResponse({**await bot.supervisor.scan_models("manuel"), "known": bot.supervisor.known_models()}, headers=NO_STORE)
 
+    @app.get("/api/tools/crew")
+    async def api_crew_report() -> JSONResponse:
+        try:
+            models = bot.crew_report.read()
+        except (OSError, ValueError) as exc:
+            raise HTTPException(500, detail="Impossible de lire le dernier relevé.") from exc
+        return JSONResponse({"models": models}, headers=NO_STORE)
+
     @app.post("/api/tools/crew/scan")
     async def api_crew_scan(request: Request) -> JSONResponse:
         """Relève les besoins d'équipage pour l'instance sélectionnée."""
@@ -838,6 +846,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with bot.work:
             try:
                 models = await bot.api_engine.scan_crew_models()
+                bot.crew_report.save(models)
+            except OSError as exc:
+                raise HTTPException(500, detail="Impossible d’enregistrer le relevé.") from exc
             except GameUiError as exc:
                 raise HTTPException(502, detail=f"Scan impossible : {exc}") from exc
         return JSONResponse({"models": models}, headers=NO_STORE)

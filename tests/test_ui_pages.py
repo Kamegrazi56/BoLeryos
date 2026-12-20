@@ -1893,6 +1893,9 @@ def test_crew_calculator_scans_models_and_sums_quantities(ui, game):
     scan.click()
     expect(status).to_contain_text("Le dernier relevé reste affiché.")
     expect(totals.get_by_role("row", name="Pilote 11")).to_be_visible()
+    page.reload()
+    expect(status).to_have_text("Dernier relevé chargé.")
+    expect(scout_count).to_have_value("0")
     assert [action for action in game.actions() if action["kind"] != "view"] == []
     assert not errors
 

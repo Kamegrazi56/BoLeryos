@@ -59,6 +59,24 @@
     updateTotals();
   }
 
+  async function restoreReport() {
+    scan.disabled = true;
+    try {
+      const response = await fetch("/api/tools/crew");
+      if (!response.ok) throw new Error();
+      const { models } = await response.json();
+      if (models !== null) {
+        showModels(models);
+        status.textContent = models.length ? "Dernier relevé chargé." : "Dernier relevé vide.";
+      }
+    } catch {
+      status.textContent = "Impossible de charger le dernier relevé.";
+    } finally {
+      scan.disabled = false;
+    }
+  }
+
+  restoreReport();
   scan.addEventListener("click", async () => {
     scan.disabled = true;
     scan.setAttribute("aria-busy", "true");
