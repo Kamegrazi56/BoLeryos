@@ -28,9 +28,8 @@
 
   <main class="settings-layout">
     <aside class="side">
-      <div class="tabs side-nav" role="tablist" aria-label="Outils" aria-orientation="vertical">
+      <div class="tabs side-nav" role="tablist" data-order="outils" title="Ctrl + glisser ou Ctrl + flèche haut/bas pour déplacer un outil" aria-label="Outils" aria-orientation="vertical">
         <button type="button" role="tab" id="tab-equipage" data-tab="equipage" aria-controls="panel-equipage" aria-selected="true">Calculateur d’équipage</button>
-        <button type="button" role="tab" id="tab-coffres" data-tab="coffres" aria-controls="panel-coffres" aria-selected="false">Calculateur de coffres</button>
         <button type="button" role="tab" data-tab="manuel-boosts" data-atelier="boosts" id="tab-manuel-boosts" aria-controls="panel-manuel-boosts" aria-selected="false">Boosts technologiques</button>
         <button type="button" role="tab" data-tab="manuel-concepteur" data-atelier="concepteur" id="tab-manuel-concepteur" aria-controls="panel-manuel-concepteur" aria-selected="false">Concepteur de vaisseau</button>
         <button type="button" role="tab" data-tab="manuel-vaisseaux" data-atelier="vaisseaux" id="tab-manuel-vaisseaux" aria-controls="panel-manuel-vaisseaux" aria-selected="false">Bibliothèque de vaisseaux</button>
@@ -56,24 +55,6 @@
         <div id="crew-models"></div>
         <h3 id="crew-totals-title" hidden>Total d’équipage requis</h3>
         <div id="crew-totals" role="status"></div>
-      </section>
-      <section hidden class="tabpanel card" id="panel-coffres" role="tabpanel" aria-labelledby="tab-coffres">
-        <header class="panel-head"><h2>Calculateur de coffres</h2></header>
-        <button type="submit" form="chest-form" value="scan">Scanner la planète</button>
-        <div id="chest-rates"></div>
-        <h3>Objectifs</h3>
-        <p>Renseignez uniquement les ressources souhaitées.</p>
-        <form id="chest-form">
-          <div class="row">
-            <label>Fer <input name="fer" type="number" min="0" max="9007199254740991" step="1" placeholder="0"></label>
-            <label>Cristal <input name="cristal" type="number" min="0" max="9007199254740991" step="1" placeholder="0"></label>
-            <label>Éther <input name="ether" type="number" min="0" max="9007199254740991" step="1" placeholder="0"></label>
-          </div>
-          <button type="submit" value="calculate" disabled>Recalculer sur le dernier relevé</button>
-        </form>
-        <div id="chest-planet"></div>
-        <p id="chest-result" role="status"></p>
-        <div id="chest-plan"></div>
       </section>
       <section hidden class="tabpanel card" id="panel-manuel-boosts" role="tabpanel" aria-labelledby="tab-manuel-boosts">
         <header class="panel-head"><h2>Boosts technologiques</h2></header>
@@ -111,7 +92,7 @@
   <script src="/static/shell.js"></script>
   <script src="/static/atelier-navigation.js"></script>
   <script src="/static/side-tabs.js"></script>
-  <script src="/static/coffres.js"></script>
+  <script src="/static/menu-order.js"></script>
   <script src="/static/outils.js"></script>
 </body>
 </html>

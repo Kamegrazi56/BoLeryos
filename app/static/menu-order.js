@@ -3,6 +3,8 @@
 (() => {
   const nav = document.querySelector(".side-nav");
   if (!nav) return;
+  const toolsMenu = nav.dataset.order === "outils";
+  const storageKey = "boleryos.outils.ordre";
   const isGroup = (node) => node.classList.contains("side-group");
   const tabs = () => [...nav.querySelectorAll('[role="tab"]')];
 
@@ -17,6 +19,10 @@
   /** Range les onglets de chaque section selon `order` ; un onglet inconnu de la liste garde sa place relative, en fin de section. */
   function applyOrder(order) {
     const rank = (tab) => { const i = order.indexOf(tab.dataset.tab); return i < 0 ? Infinity : i; };
+    if (toolsMenu) {
+      nav.append(...tabs().sort((a, b) => rank(a) - rank(b)));
+      return;
+    }
     [...nav.querySelectorAll(".side-group")].forEach((header) => {
       const members = tabs().filter((t) => groupOf(t) === header);
       members.sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) < rank(b) ? -1 : 1));
@@ -31,6 +37,11 @@
   };
   async function save() {
     const menu_order = tabs().map((t) => t.dataset.tab);
+    if (toolsMenu) {
+      try { localStorage.setItem(storageKey, JSON.stringify(menu_order)); }
+      catch { /* L’ordre reste valable pour cette page. */ }
+      return;
+    }
     try {
       const res = await fetch("/api/preferences", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ menu_order }) });
       say(res.ok ? "Ordre du menu enregistré." : "Ordre du menu refusé.", res.ok ? "ok" : "error");
@@ -51,6 +62,7 @@
   tabs().forEach((tab) => {
     tab.draggable = true;
     tab.addEventListener("dragstart", (event) => {
+      if (toolsMenu && !event.ctrlKey) { event.preventDefault(); return; }
       dragged = tab;
       tab.classList.add("dragging");
       event.dataTransfer.effectAllowed = "move";
@@ -71,7 +83,7 @@
     });
     // --- clavier : Alt + flèche haut/bas déplace l'onglet d'un cran dans sa section
     tab.addEventListener("keydown", (event) => {
-      if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+      if (!(toolsMenu ? event.ctrlKey : event.altKey) || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
       event.preventDefault();
       const down = event.key === "ArrowDown";
       const neighbour = down ? tab.nextElementSibling : tab.previousElementSibling;
@@ -79,6 +91,13 @@
     });
   });
 
+  if (toolsMenu) {
+    try {
+      const order = JSON.parse(localStorage.getItem(storageKey));
+      if (Array.isArray(order)) applyOrder(order);
+    } catch { /* Ordre par défaut si les préférences sont illisibles. */ }
+    return;
+  }
   fetch("/api/preferences").then((r) => r.json()).then(({ preferences }) => {
     if (Array.isArray(preferences.menu_order)) applyOrder(preferences.menu_order);
   }).catch(() => { /* le bot redémarre : ordre d'origine */ });

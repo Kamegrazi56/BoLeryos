@@ -19,7 +19,7 @@
   for (const tab of tabs) {
     tab.addEventListener("click", () => selectTab(tab));
     tab.addEventListener("keydown", (event) => {
-      if (event.altKey) return; // Réglages utilise Alt + flèche pour réordonner les entrées.
+      if (event.altKey || (menu.dataset.order === "outils" && event.ctrlKey)) return; // Réglages utilise Alt + flèche pour réordonner les entrées.
       const offset = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
       if (!offset) return;
       const order = shownTabs();
