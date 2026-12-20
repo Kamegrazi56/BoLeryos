@@ -307,15 +307,20 @@ class TransportPass(ExplorationPass):
         Aucune planète n'est choisie ici : le FRET est le même pour toutes, et sur le vrai jeu (Kael, 06/12) le sélecteur de
         planète n'existe pas encore juste après l'ouverture de la page (« sélecteur de planète introuvable »)."""
         try:
-            await self._goto("specialized")
-            end = time.monotonic() + PAGE_WAIT_SECONDS
-            while time.monotonic() < end:
-                found = parse_frets(await self.page.evaluate(FRET_JS))
-                if found:
-                    return found
-                await asyncio.sleep(0.5)
+            return await self.read_device_frets()
         except (GameUiError, PlaywrightError) as exc:
             self.bot.log(f"Transport : soute lue sur Appareils spécialisés impossible ({exc}).", "warn", event=True)
+        return {}
+
+    async def read_device_frets(self, names: tuple[str, ...] = ()) -> dict[str, int]:
+        """Attendre la carte demandée même si d’autres appareils apparaissent avant elle."""
+        await self._goto("specialized")
+        end = time.monotonic() + PAGE_WAIT_SECONDS
+        while time.monotonic() < end:
+            found = parse_frets(await self.page.evaluate(FRET_JS))
+            if found and (not names or any(name in found for name in names)):
+                return found
+            await asyncio.sleep(0.5)
         return {}
 
     async def _pillar_hold(self, name: str, available: dict[str, int], names: list[str]) -> int | None:
