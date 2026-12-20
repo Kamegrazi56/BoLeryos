@@ -864,10 +864,15 @@ table.quest-table label { margin: 0; }
 .plan-track { position: relative; height: 22px; background: var(--bg-elevated); border-radius: 3px; overflow: hidden; }
 .plan-block { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; font-size: var(--fs-small); line-height: 18px; text-align: center; overflow: hidden; white-space: nowrap; color: var(--on-accent); }
 .plan-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--state-warn); }
-.phase-veille { background: var(--state-warn); }
-.phase-objectifs { background: var(--accent); }
-.phase-heures { background: var(--state-ok); }
-.phase-reglages { background: var(--border-strong); }
+.duration-3 { background: #79bafa; }
+.duration-6 { background: #ffb264; }
+.duration-12 { background: #c4a4ff; }
+.duration-24 { background: #79cba2; }
+.plan-block { color: #17212b; }
+.plan-block.movable { cursor: grab; touch-action: none; user-select: none; }
+.plan-block.movable:active { cursor: grabbing; z-index: 2; }
+.plan-block.movable:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.plan-line { pointer-events: none; }
 .plan-goals { margin-top: var(--sp-3); border-collapse: collapse; font-size: var(--fs-label); }
 .plan-goals caption { text-align: left; color: var(--text-secondary); padding-bottom: var(--sp-1); }
 .plan-goals th, .plan-goals td { padding: 2px var(--sp-3) 2px 0; text-align: left; }

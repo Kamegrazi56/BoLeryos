@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from .excavation_event import DURATIONS, GOAL_FAMILIES, DEFAULT_MIRA_CUT
+from .excavation_event import DURATIONS, GOAL_FAMILIES, DEFAULT_MIRA_CUT, after_event_night
 from .excavation_plan import _Counter, simulate
 from .planning import DAYS, TIMEZONE
 
@@ -78,6 +78,53 @@ def edit(strategy: dict, lanes: list[dict]) -> dict:
             items.append(old if old and old.get("launched") else {"start": it.get("start") or 0, "hours": it["hours"], "launched": False})
         out.append(rechain({**base, "items": items}, strategy.get("delay_s", 0), strategy.get("cut")))
     return {**strategy, "lanes": out, "edited": True}
+
+
+def move(strategy: dict, event: dict, planet: str, index: int, start: int, target: int,
+         reorder: bool, now: float, margin: float) -> dict:
+    """Déplace un bloc dans un intervalle libre ou le réordonne sur un autre bloc de la même ligne."""
+    lane = next((ln for ln in strategy["lanes"] if (ln["planet"], ln["index"]) == (planet, index)), None)
+    if lane is None:
+        raise ValueError("place inconnue")
+    items = [dict(it) for it in lane["items"]]
+    starts = [it["start"] for it in items]
+    if start not in starts or (reorder and target not in starts):
+        raise ValueError("la frise a changé, rechargez-la")
+    source = starts.index(start)
+    share = _share(lane["mira"], strategy.get("cut"))
+    delay = strategy.get("delay_s", 0)
+    if reorder:
+        dest = starts.index(target)
+        first, last = sorted((source, dest))
+        items.insert(dest, items.pop(source))
+        cursor = starts[first]
+        for it in items[first:last + 1]:
+            if it.get("launched") or it["start"] <= now or it["start"] < event["starts_at"]:
+                raise ValueError("ce déplacement toucherait une fouille partie ou la première vague")
+            it["start"] = round(after_event_night(cursor, event))
+            cursor = it["start"] + it["hours"] * 3600 * share + delay
+    else:
+        if start < event["starts_at"]:
+            raise ValueError("pour déplacer la première vague, réglez son heure d’arrivée")
+        if items[source].get("launched") or start <= now:
+            raise ValueError("cette fouille est déjà partie ou arrivée à son heure")
+        moved = items[source]
+        moved["start"] = target
+        items.sort(key=lambda it: it["start"])
+        first = last = items.index(moved)
+    for pos in range(first, last + 1):
+        it = items[pos]
+        t = it["start"]
+        end = t + it["hours"] * 3600 * share
+        if t <= now or after_event_night(t, event) != t or end > event["ends_at"] - margin:
+            raise ValueError("horaire passé, pendant le repos nocturne ou trop proche de la fin")
+        if t < event["starts_at"]:
+            raise ValueError("pour déplacer la première vague, réglez son heure d’arrivée")
+        if pos and t < round(items[pos - 1]["start"] + items[pos - 1]["hours"] * 3600 * share + delay):
+            raise ValueError("la fouille précédente occupe encore cette place")
+        if pos + 1 < len(items) and round(end + delay) > items[pos + 1]["start"]:
+            raise ValueError("la place est déjà réservée pour la fouille suivante")
+    return {**strategy, "edited": True, "lanes": [{**ln, "items": items} if ln is lane else ln for ln in strategy["lanes"]]}
 
 
 def next_item(strategy: dict | None, planet: str, index: int) -> dict | None:

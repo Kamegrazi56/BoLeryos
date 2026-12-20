@@ -55,13 +55,73 @@
     $("dig-plan-axis").replaceChildren(...ticks);
   }
 
-  function lane(items, k, view, ev) {
+  let moving = false;
+  function enableMove(block, it, items, track, view, ev, key, plan) {
+    const msg = $("dig-move-msg");
+    let origin = null;
+    block.classList.add("movable");
+    block.tabIndex = 0;
+    block.setAttribute("role", "button");
+    block.setAttribute("aria-label", block.title);
+    async function save(target, reorder) {
+      moving = true;
+      const body = await call("POST", "/strategy/move", { planet: key.planet, index: key.index,
+        event_id: ev.id, computed_at: plan.computed_at, revision: plan.revision, start: it.start, target, reorder }, "dig-move-msg", "Enregistrement…");
+      moving = false;
+      if (body) { render(body); done("dig-move-msg", body.message); }
+    }
+    function destination(x) {
+      const rect = track.getBoundingClientRect();
+      const seconds = (view.to - view.from) / rect.width;
+      const time = view.from + (x - rect.left) * seconds;
+      const other = items.find(item => item !== it && time >= item.start && time < item.end);
+      if (other) return { target: other.start, reorder: true };
+      return { target: Math.round((it.start + (x - origin) * seconds) / 900) * 900, reorder: false };
+    }
+    block.onpointerdown = e => {
+      if (moving || e.button !== 0) return;
+      origin = e.clientX;
+      moving = true;
+      block.setPointerCapture(e.pointerId);
+    };
+    block.onpointermove = e => {
+      if (origin === null) return;
+      const dest = destination(e.clientX);
+      block.style.transform = `translateX(${e.clientX - origin}px)`;
+      msg.textContent = (dest.reorder ? "Déplacer à la position du bloc du " : "Départ le ") + short(dest.target);
+    };
+    function reset() { origin = null; moving = false; block.style.transform = ""; msg.textContent = ""; }
+    block.onpointercancel = reset;
+    block.onpointerup = e => {
+      if (origin === null) return;
+      const rect = track.getBoundingClientRect();
+      const valid = Math.abs(e.clientX - origin) >= 3 && e.clientX >= rect.left && e.clientX < rect.right
+        && e.clientY >= rect.top && e.clientY <= rect.bottom;
+      const dest = destination(e.clientX);
+      reset();
+      if (valid) save(dest.target, dest.reorder);
+    };
+    block.onkeydown = e => {
+      if (moving || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+      e.preventDefault();
+      const dir = e.key === "ArrowLeft" ? -1 : 1;
+      const adjacent = items[items.indexOf(it) + dir];
+      if (!e.shiftKey) save(it.start + dir * 900, false);
+      else if (adjacent) save(adjacent.start, true);
+    };
+  }
+
+  function lane(items, k, view, ev, plan) {
     const track = el("div", { className: "plan-track" });
     for (const it of items.filter((x) => x.end > view.from)) {
       const left = view.pct(Math.max(it.start, view.from));
-      const block = el("div", { className: `plan-block phase-${it.phase === "réglages" ? "reglages" : it.phase}`,
+      const block = el("div", { className: `plan-block duration-${it.hours}`,
         style: `left:${left}%;width:${Math.max(0.3, view.pct(it.end) - left)}%`,
         textContent: `${it.hours} h`, title: `${it.hours} h${it.mira ? " avec Mira" : ""} — ${PHASE_NAMES[it.phase] || it.phase} — ${short(it.start)} → ${short(it.end)}` });
+      block.dataset.start = it.start;
+      if (plan.source === "strategy" && !it.launched && it.start > plan.now && it.start >= ev.starts_at) {
+        enableMove(block, it, items, track, view, ev, plan.keys[k], plan);
+      }
       track.append(block);
     }
     if (ev.starts_at > view.from) track.append(el("div", { className: "plan-line", style: `left:${view.pct(ev.starts_at)}%` }));
@@ -85,13 +145,14 @@
   }
 
   function renderPlan(plan, ev) {
+    if (moving) return;
     const empty = !plan || !ev || !ev.ends_at || !plan.lanes.length;
     $("dig-plan").hidden = empty;
     $("dig-plan-empty").textContent = empty ? "Pas de plan : aucun évènement suivi en cours ou à venir, ou évènement non pris en compte." : "";
     if (empty) return;
     const view = viewOf(plan, ev);
     axis(view, ev);
-    $("dig-plan-lanes").replaceChildren(...plan.lanes.map((items, k) => lane(items, k, view, ev)));
+    $("dig-plan-lanes").replaceChildren(...plan.lanes.map((items, k) => lane(items, k, view, ev, plan)));
     $("dig-plan-goals").replaceChildren(...(plan.goals.length ? plan.goals.map(goalRow)
       : [(() => { const tr = el("tr"); tr.append(el("td", { colSpan: 4, textContent: "Objectifs pas encore lus dans le jeu : pendant l'évènement, les durées tourneront (3, 6, 12, 24 h)." })); return tr; })()]));
     $("dig-plan-hours").textContent = `Heures de Fouilles réussies prévues pendant l'évènement : environ ${plan.hours} h.`;

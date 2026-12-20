@@ -475,7 +475,10 @@ class ExcavationStore:
         return copy.deepcopy(self._strategy)
 
     def set_strategy(self, strategy: dict | None) -> None:
+        previous = self._strategy or {}
         self._strategy = copy.deepcopy(strategy)
+        if self._strategy is not None:
+            self._strategy["revision"] = previous.get("revision", 0) + 1
         self._save()
 
     def mark_launched(self, planet: str, index: int, start: float) -> None:

@@ -612,3 +612,18 @@ def test_touching_schedule_spans_are_merged():
 
     assert _coalesce([("01:00", "01:45"), ("01:45", "02:30"), ("04:00", "04:45")]) == [("01:00", "02:30"), ("04:00", "04:45")]
     assert _coalesce([("22:00", "23:00"), ("22:45", "00:15")]) == [("22:00", "00:15")]  # passe minuit : une seule plage
+
+
+def test_move_refuses_night_overlap_and_event_end_without_changing_strategy():
+    from datetime import datetime
+    from app import excavation_strategy as st
+    from app.planning import TIMEZONE
+
+    start = int(datetime(2026, 12, 23, 8, tzinfo=TIMEZONE).timestamp())
+    event = {"starts_at": start - 8 * 3600, "ends_at": start + 24 * 3600}
+    items = [{"start": start, "hours": 3}, {"start": start + 6 * 3600, "hours": 3}]
+    saved = {"lanes": [{"planet": "P", "index": 0, "mira": False, "items": items}]}
+    for hours in (-4, 5, 23):
+        with pytest.raises(ValueError):
+            st.move(saved, event, "P", 0, start, start + hours * 3600, False, start - 86400, 3600)
+    assert items[0]["start"] == start

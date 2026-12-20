@@ -392,9 +392,11 @@
       <h4>Frise <span data-help-text="Le bot rejoue ses propres règles de choix, de maintenant à la fin de l&#x27;évènement, à partir des Fouilles en cours, des objectifs lus dans le jeu, de vos réglages et du planning. Recalculé à chaque passage. Hypothèses : chaque Fouille trouve un site libre, Mira est disponible, pas de retard du jeu ni de présence hostile. Avant l&#x27;ouverture, les objectifs ne sont pas encore connus : le plan montre la veille puis le plus d&#x27;heures." data-help-wide></span></h4>
       <p id="dig-plan-empty" class="hint"></p>
       <div id="dig-plan" class="plan" hidden>
-        <p class="plan-legend"><span class="plan-key phase-veille"></span> Veille <span class="plan-key phase-objectifs"></span> Objectifs <span class="plan-key phase-heures"></span> Heures (classement) <span class="plan-key phase-reglages"></span> Durée réglée</p>
+        <p class="plan-legend"><span class="plan-key duration-3"></span> 3 h <span class="plan-key duration-6"></span> 6 h <span class="plan-key duration-12"></span> 12 h <span class="plan-key duration-24"></span> 24 h</p>
+        <p class="hint">Dans la stratégie enregistrée, glissez une fouille sur sa ligne vers un horaire libre ou sur un autre bloc pour changer leur ordre. Au clavier, utilisez les flèches gauche et droite (15 min), ou Maj + flèche pour changer de position.</p>
         <div id="dig-plan-axis" class="plan-axis" aria-hidden="true"></div>
         <div id="dig-plan-lanes" class="plan-lanes" role="list" aria-label="Fouilles prévues"></div>
+        <p id="dig-move-msg" role="status" aria-live="polite"></p>
         <table class="plan-goals"><caption>Objectifs Solo</caption><thead><tr><th scope="col">Objectif</th><th scope="col">Paliers (Fouilles)</th><th scope="col">Paliers prévus</th><th scope="col">Dernier palier (prévu)</th></tr></thead><tbody id="dig-plan-goals"></tbody></table>
         <p id="dig-plan-hours" class="status-line"></p>
       </div>

@@ -29,6 +29,17 @@ class ExcavationEventRequest(BaseModel):
     arrival: str | None = Field(default=None, max_length=5)  # « HH:MM » : arrivée de la première vague ("" : défaut)
 
 
+class StrategyMoveRequest(BaseModel):
+    event_id: str
+    computed_at: float
+    revision: int
+    planet: str
+    index: int
+    start: int
+    target: int = Field(ge=0, le=253402214400)
+    reorder: bool = False
+
+
 class StrategyEditRequest(BaseModel):
     lanes: list[dict] = Field(default_factory=list, max_length=50)  # [{"planet", "index", "items": [{"start", "hours"}]}]
 
@@ -55,7 +66,7 @@ def plan_of(bot, s: dict, known_planets: Callable[[], list[str]]) -> dict | None
         night_starts = (it["start"] for lane in saved["lanes"] for it in lane["items"] if not it.get("launched"))
         needs_recalculation = any(after_event_night(t, ctx["event"]) > t for t in night_starts)
         return {**strategy_rules.evaluate(ctx["event"], saved, ctx["now"]), "now": ctx["now"], "source": "strategy",
-                "computed_at": saved.get("computed_at"), "edited": bool(saved.get("edited")), "delay_s": saved.get("delay_s", 0),
+                "revision": saved.get("revision", 0), "computed_at": saved.get("computed_at"), "edited": bool(saved.get("edited")), "delay_s": saved.get("delay_s", 0),
                 "cut": saved.get("cut"), "needs_recalculation": needs_recalculation}
     plan = None if bot.scheduler.store.ignores_planning("excavations") else bot.planning.get()
     own = s.get("event_schedule") or {}
@@ -128,6 +139,24 @@ def install_excavation_event(app: FastAPI, bot, check_origin: Callable[[Request]
             raise HTTPException(422, detail=[f"Stratégie refusée : {exc}."]) from exc
         bot.log("Fouilles : stratégie de l'évènement modifiée par le joueur.", event=True)
         return reply("Modifications enregistrées.")
+
+    @app.post("/api/excavations/event/strategy/move")
+    async def api_strategy_move(body: StrategyMoveRequest, request: Request):
+        check_origin(request)
+        saved = bot.excavations.strategy() or {}
+        event = bot.excavations.event() or {}
+        settings = bot.excavations.get()
+        if (body.event_id != event.get("id") or body.event_id != saved.get("event_id")
+                or body.computed_at != saved.get("computed_at") or body.revision != saved.get("revision", 0)
+                or not settings.get("event_auto", True)):
+            raise HTTPException(409, detail=["La stratégie a changé. Rechargez la frise."])
+        try:
+            updated = strategy_rules.move(saved, event, body.planet, body.index, body.start, body.target,
+                                          body.reorder, time.time(), settings.get("event_margin_min", 60) * 60)
+        except ValueError as exc:
+            raise HTTPException(422, detail=[f"Déplacement refusé : {exc}."]) from exc
+        bot.excavations.set_strategy(updated)
+        return reply("Déplacement enregistré. Recalculez le planning de l’évènement pour actualiser ses plages.")
 
     @app.delete("/api/excavations/event/strategy")
     async def api_strategy_clear(request: Request):

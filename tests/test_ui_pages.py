@@ -784,7 +784,7 @@ def test_excavation_event_tab_has_a_manual_search_and_its_settings(ui):
                                {"family": "duration_24h", "progress": 0, "goal": 3, "left": 3, "targets": [1, 3]},
                                {"family": "mira", "progress": 1, "goal": 4, "left": 3, "targets": [1, 2, 4]}]})
     page.wait_for_selector("#dig-plan:not([hidden])", timeout=8000)
-    assert page.locator("#dig-plan-lanes .plan-lane").count() == 3 and page.locator(".plan-block.phase-veille").count() == 3
+    assert page.locator("#dig-plan-lanes .plan-lane").count() == 3 and page.locator(".plan-block[title*='veille']").count() == 3
     assert "Mira" in page.text_content("#dig-plan-lanes .plan-lane >> nth=0") and page.locator("#dig-plan-goals tr").count() == 3
     assert "Heures de Fouilles réussies prévues" in page.text_content("#dig-plan-hours")
     page.locator("#panel-digevent").screenshot(path="/tmp/gz289_sim/onglet-evenement.png")
@@ -821,6 +821,43 @@ def test_excavation_event_strategy_flow(ui):
     page.wait_for_function("document.getElementById('dig-strategy-msg').textContent.startsWith('Stratégie effacée')", timeout=8000)
     assert store.strategy() is None
     assert errors == []
+
+
+def test_drag_reorders_saved_excavations(ui):
+    from datetime import datetime, timedelta
+    from app.planning import TIMEZONE
+
+    page, errors, app = ui
+    store = app.state.bot.excavations
+    tomorrow = datetime.now(TIMEZONE) + timedelta(days=1)
+    start = int(tomorrow.replace(hour=8, minute=0, second=0, microsecond=0).timestamp())
+    store.set_event({"id": "drag", "title": "Fouilles", "starts_at": start - 3600,
+                     "ends_at": start + 3 * 86400, "goals": []})
+    items = [{"start": start, "hours": 3}, {"start": start + 3 * 3600, "hours": 6}]
+    store.set_strategy({"event_id": "drag", "computed_at": time.time(), "lanes": [
+        {"planet": "P", "index": 0, "mira": False, "items": items}]})
+    page.goto(page.base + "/reglages#digevent")
+    page.click("#tab-digevent")
+    track = page.locator("#dig-plan-lanes")
+    source = track.locator(".duration-3")
+    target = track.locator(".duration-6")
+    source.wait_for(state="visible", timeout=8000)
+    source.scroll_into_view_if_needed()
+    a, b = source.bounding_box(), target.bounding_box()
+    page.mouse.move(a["x"] + a["width"] / 2, a["y"] + a["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, steps=5)
+    with page.expect_response("**/strategy/move", timeout=4000) as response:
+        page.mouse.up()
+    assert response.value.ok, response.value.text()
+    page.wait_for_function("document.querySelector('#dig-move-msg').textContent.startsWith('Déplacement enregistré')", timeout=4000)
+    assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [6, 3]
+    assert store.strategy()["lanes"][0]["items"][1]["start"] == start + 6 * 3600
+    source.press("ArrowRight")
+    page.wait_for_function(f"document.querySelector('.plan-block.duration-3').dataset.start == {start + 6 * 3600 + 900}")
+    page.reload()
+    assert track.locator(".plan-block").first.inner_text() == "6 h"
+    assert not errors
 
 
 def test_excavation_panel_sets_departure_planets_and_the_duration_and_team_of_each_excavation(ui):
