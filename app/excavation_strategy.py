@@ -103,15 +103,23 @@ def move(strategy: dict, event: dict, planet: str, index: int, start: int, targe
     share = _share(lane["mira"], strategy.get("cut"))
     delay = strategy.get("delay_s", 0)
     if reorder:
-        dest = starts.index(target)
-        first, last = sorted((source, dest))
-        items.insert(dest, items.pop(source))
-        cursor = starts[first]
-        for it in items[first:last + 1]:
+        moved = items.pop(source)
+        if start == target or moved.get("launched") or start <= now or start < event["starts_at"]:
+            raise ValueError("cette fouille ne peut pas être déplacée")
+        anchor = next(it for it in items if it["start"] == target)
+        first = items.index(anchor) + 1
+        items.insert(first, moved)
+        cursor = target + anchor["hours"] * 3600 * share + delay
+        last = first
+        for pos in range(first, len(items)):
+            it = items[pos]
+            if pos > first and it["start"] >= round(cursor):
+                break
             if it.get("launched") or it["start"] <= now or it["start"] < event["starts_at"]:
                 raise ValueError("ce déplacement toucherait une fouille partie ou la première vague")
             it["start"] = round(cursor if specific else after_event_night(cursor, event))
             cursor = it["start"] + it["hours"] * 3600 * share + delay
+            last = pos
     else:
         if start < event["starts_at"]:
             raise ValueError("pour déplacer la première vague, réglez son heure d’arrivée")

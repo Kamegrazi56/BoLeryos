@@ -835,7 +835,8 @@ def test_drag_reorders_saved_excavations(ui):
                      "ends_at": start + 3 * 86400, "goals": []})
     items = [{"start": start, "hours": 3}, {"start": start + 3 * 3600, "hours": 6}]
     store.set_strategy({"event_id": "drag", "computed_at": time.time(), "lanes": [
-        {"planet": "P", "index": 0, "mira": False, "items": items}]})
+        {"planet": "P", "index": 0, "mira": False, "items": items},
+        {"planet": "P", "index": 1, "mira": False, "items": [{"start": start, "hours": 12}]}]})
     page.goto(page.base + "/reglages#digevent")
     page.click("#tab-digevent")
     track = page.locator("#dig-plan-lanes")
@@ -859,7 +860,7 @@ def test_drag_reorders_saved_excavations(ui):
     page.wait_for_function("document.querySelector('#dig-move-msg').textContent.startsWith('Modification en attente')", timeout=4000)
     assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [3, 6]
     source.press("ArrowRight")
-    page.wait_for_function(f"document.querySelector('.plan-block.duration-3').dataset.start == {start + 6 * 3600 + 900}")
+    page.wait_for_function(f"document.querySelector('.plan-block.duration-3').dataset.start == {start + 9 * 3600 + 900}")
     assert track.locator(".plan-block").first.inner_text() == "6 h"
     block = track.locator(".duration-6")
     box = block.bounding_box()
@@ -870,7 +871,7 @@ def test_drag_reorders_saved_excavations(ui):
     assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [3, 6]
     page.click("#dig-add")
     page.select_option("#dig-add-hours", "3")
-    row = track.locator(".plan-track")
+    row = track.locator(".plan-track").first
     row.scroll_into_view_if_needed()
     # Le milieu du bloc retiré laisse la place à trois heures avant la fouille suivante.
     left = row.bounding_box()["x"]
@@ -878,12 +879,19 @@ def test_drag_reorders_saved_excavations(ui):
         row.click(position={"x": box["x"] - left + box["width"] / 2, "y": 10})
     assert response.value.ok, response.value.text()
     page.wait_for_function("document.querySelectorAll('.plan-block.duration-3').length === 2")
+    track.get_by_role("button", name="Copier la ligne").first.click()
+    track.get_by_role("button", name="Coller").last.click()
+    page.wait_for_function("document.querySelectorAll('.plan-block.duration-3').length === 4")
+    assert store.strategy()["lanes"][1]["items"][0]["hours"] == 12
     page.click("#dig-edit-save")
     page.locator("#dig-edit").wait_for(state="visible")
     assert page.locator("#dig-sched-grid").is_visible()
     assert "mis à jour" in page.locator("#dig-sched-msg").inner_text()
     page.reload()
-    page.wait_for_function("document.querySelectorAll('.plan-block.duration-3').length === 2")
+    page.wait_for_function("document.querySelectorAll('.plan-block.duration-3').length === 4")
+    schedules = [[(it["start"], it["hours"], bool(it.get("launched"))) for it in lane["items"]]
+                 for lane in store.strategy()["lanes"]]
+    assert schedules[0] == schedules[1]
     assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [3, 3]
     assert not errors
 

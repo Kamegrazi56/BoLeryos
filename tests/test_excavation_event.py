@@ -677,3 +677,17 @@ def test_specific_draft_night_and_margin_require_save(game_client, monkeypatch):
     now = night
     assert store.night_wait(key) == 0
     assert store.night_wait({**key, "index": 1}) > 0
+
+
+def test_drop_later_excavation_after_earlier_anchor():
+    from app.excavation_strategy import move
+
+    start = 1800000000
+    items = [{"start": start + n * 18000, "hours": 3} for n in range(3)]
+    items[-1]["hours"] = 6
+    strategy = {"delay_s": 600, "lanes": [{"planet": "P", "index": 0, "mira": False, "items": items}]}
+    event = {"starts_at": start, "ends_at": start + 86400}
+    updated = move(strategy, event, "P", 0, items[-1]["start"], start, True, start - 100, 0, True)
+    result = updated["lanes"][0]["items"]
+    assert [it["hours"] for it in result] == [3, 6, 3]
+    assert [it["start"] for it in result] == [start, start + 11400, start + 33600]
