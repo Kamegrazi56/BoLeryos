@@ -1508,7 +1508,10 @@ def test_the_devices_tab_creates_a_quantity_line_and_a_minimum_line_from_the_tab
     cell = "#dev-inv tr[data-item='sonde-spatiale'] td[data-planet='6-79-Egide']"
     page.wait_for_function("document.querySelector('#dev-inv tr[data-item=\"sonde-spatiale\"] td[data-planet] .lv').textContent !== '—'", timeout=30000)
     assert "".join(ch for ch in page.text_content(cell + " .lv") if ch.isdigit()) == "3987"  # effectif lu sur la page du jeu (espaces fines ignorées)
-    assert page.locator("#dev-inv tr[data-item]").count() == 7
+    assert page.locator("#dev-inv tr[data-item]").count() == 8
+    shuttle = page.locator("#dev-inv tr[data-item='foreuse-orbitale'] + tr[data-item='navette-de-forage']")
+    assert shuttle.is_visible() and "Navette de forage" in shuttle.inner_text()
+    assert shuttle.locator("td[data-planet] .lv").all_text_contents() == ["2"] * 3
     page.fill("#dev-tool-amount", "4000")  # mode par défaut : nombre à atteindre = quantité minimum sur la planète
     page.click(cell + " button.add-level")
     page.wait_for_function("document.querySelector('#dev-msg').textContent.includes('Enregistré')", timeout=5000)
@@ -1529,7 +1532,8 @@ def test_each_device_cell_has_a_minimum_field_that_writes_the_minimum_of_that_pl
     page.wait_for_function("document.querySelector('#dev-inv tr[data-item=\"sonde-spatiale\"] td[data-planet] .lv').textContent !== '—'", timeout=30000)
     cell = "#dev-inv tr[data-item='sonde-spatiale'] td[data-planet='6-79-Egide']"
     field = cell + " input.min-field"
-    assert page.locator("#dev-inv input.min-field").count() == 7 * 3  # une case par appareil et par planète
+    assert page.locator("#dev-inv input.min-field").count() == 8 * 3  # une case par appareil et par planète
+    assert page.locator("#dev-inv tr[data-item='navette-de-forage'] input.min-field").count() == 3
     assert page.get_attribute(field, "aria-label") == "Minimum de Sonde Spatiale sur 6-79-Egide"
     page.fill(field, "4000")
     page.press(field, "Enter")

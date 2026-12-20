@@ -43,6 +43,7 @@ DEVICES: tuple[Device, ...] = (
     Device("recycleur-i", "Recycleur I"),
     Device("recycleur-ii", "Recycleur II"),
     Device("foreuse-orbitale", "Foreuse orbitale"),
+    Device("navette-de-forage", "Navette de forage"),
 )
 DEVICE_LABELS = {d.id: d.label for d in DEVICES}
 DEVICE_IDS = {norm(d.label): d.id for d in DEVICES}

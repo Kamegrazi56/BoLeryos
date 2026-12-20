@@ -63,6 +63,7 @@ def _prod_items():
         it("specialized", "Sonde Spatiale", {"Cristal": 872, "Éther": 43}, 3987),
         it("specialized", "Drone Terrestre", {"Fer": 436, "Cristal": 436}, 10382),
         it("specialized", "Grand Transporteur", {"Fer": 5233, "Cristal": 5233, "Éther": 872}, 9000),
+        it("specialized", "Navette de forage", {"Fer": 100}, 2),  # Coût et stock fictifs.
         it("defense", "Sentinelle de Rempart", {"Fer": 2093, "Cristal": 251}, 19962),
         it("defense", "Faisceau de Verrouillage", {"Fer": 4186, "Cristal": 3349}, 436),
         it("defense", "Éclateur Ionique", {"Fer": 10047, "Cristal": 8373, "Éther": 418}, 8694),

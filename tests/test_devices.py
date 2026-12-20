@@ -68,6 +68,18 @@ def test_the_api_refuses_bad_lines_in_french_and_a_foreign_origin(game_client):
 
 
 # ------------------------------------------------------------------------------ fonctionnement 1 : une quantité à construire
+def test_drilling_shuttle_stock_and_minimum(game_client, game) -> None:
+    _scan(game_client)
+    item = "navette-de-forage"
+    devices = game_client.get("/api/devices").json()["devices"]
+    assert [d["label"] for d in devices if d["id"] == item] == ["Navette de forage"]
+    inventory = game_client.post("/api/devices/inventory/refresh").json()["inventory"]
+    assert inventory["counts"][CONCORDE][item] == 2
+    _set(game_client, [_line(item, "target", 5, [CONCORDE])])
+    _run(game_client)
+    assert _made(game) == [(CONCORDE, "Navette de forage", 3)]
+
+
 def test_a_quantity_is_built_once_on_the_chosen_planet_then_the_line_leaves(game_client, game):
     _scan(game_client)
     _set(game_client, [_line("sonde-spatiale", "fixed", 5, [CONCORDE], repeat=False)])
