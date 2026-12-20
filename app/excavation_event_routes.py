@@ -59,6 +59,7 @@ class DraftOperation(BaseModel):
     target: int | None = Field(default=None, ge=0, le=253402214400)
     hours: int | None = None
     reorder: bool = False
+    first_available: bool = False
 
 
 class StrategyDraft(StrategyVersion):
@@ -189,7 +190,7 @@ def install_excavation_event(app: FastAPI, bot, check_origin: Callable[[Request]
                     if op.target is None:
                         raise ValueError("Choisissez la destination.")
                     saved = strategy_rules.move(saved, event, op.planet, op.index, op.start, op.target,
-                                                op.reorder, now, margin, body.specific)
+                                                op.reorder, now, margin, body.specific, op.first_available)
                 else:
                     if op.action == "add" and (op.hours is None or
                             (op.start < event["starts_at"] and not settings.get("event_pre", True))):

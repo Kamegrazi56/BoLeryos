@@ -691,3 +691,20 @@ def test_drop_later_excavation_after_earlier_anchor():
     result = updated["lanes"][0]["items"]
     assert [it["hours"] for it in result] == [3, 6, 3]
     assert [it["start"] for it in result] == [start, start + 11400, start + 33600]
+
+
+def test_drop_finds_first_gap_and_preserves_occupied_slots():
+    from app.excavation_strategy import move
+
+    start = 1800000000
+    lane = [{"start": start + h * 3600, "hours": 3} for h in (0, 4, 12)]
+    saved = {"delay_s": 60, "lanes": [{"planet": "P", "index": 0, "mira": False, "items": lane}]}
+    event = {"starts_at": start, "ends_at": start + 24 * 3600}
+    def drop(t):
+        return move(saved, event, "P", 0, lane[2]["start"], t, False, start - 60, 0, True, True)
+    items = drop(start + 3600)["lanes"][0]["items"]
+    assert items[:2] == lane[:2]
+    assert items[2]["start"] == start + 7 * 3600 + 60
+    with pytest.raises(ValueError, match="Aucun créneau"):
+        drop(event["ends_at"] - 3600)
+    assert lane[2]["start"] == start + 12 * 3600

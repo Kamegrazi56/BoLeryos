@@ -166,15 +166,12 @@
     block.setAttribute("role", "button");
     block.setAttribute("aria-label", block.title);
     function save(target, reorder) {
-      return updateDraft({action: "move", planet: key.planet, index: key.index, start: it.start, target, reorder});
+      return updateDraft({action: "move", planet: key.planet, index: key.index, start: it.start, target, reorder, first_available: !reorder});
     }
     function destination(x) {
       const rect = track.getBoundingClientRect();
       const seconds = (view.to - view.from) / rect.width;
-      const time = view.from + (x - rect.left) * seconds;
-      const other = items.find(item => item !== it && time >= item.start && time < item.end);
-      if (other) return { target: other.start, reorder: true };
-      return { target: Math.round((it.start + (x - origin) * seconds) / 900) * 900, reorder: false };
+      return Math.ceil(view.from + (x - rect.left) * seconds);
     }
     block.onpointerdown = e => {
       if (submitting || moving || !$("dig-add-tools").hidden || e.button !== 0) return;
@@ -186,7 +183,7 @@
       if (origin === null) return;
       const dest = destination(e.clientX);
       block.style.transform = `translateX(${e.clientX - origin}px)`;
-      msg.textContent = (dest.reorder ? "Placer après la fouille du " : "Départ le ") + short(dest.target);
+      msg.textContent = "Premier créneau disponible à partir du " + short(dest);
     };
     function reset() { origin = null; moving = false; block.style.transform = ""; msg.textContent = ""; }
     block.onpointercancel = reset;
@@ -197,7 +194,7 @@
         && e.clientY >= rect.top && e.clientY <= rect.bottom;
       const dest = destination(e.clientX);
       reset();
-      if (valid) save(dest.target, dest.reorder);
+      if (valid) save(dest, false);
     };
     block.onkeydown = e => {
       if (moving || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;

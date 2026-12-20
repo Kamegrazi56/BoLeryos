@@ -89,8 +89,29 @@ def _check_window(start: int, end: float, event: dict, margin: float, specific: 
         raise ValueError("La fouille finirait dans la marge réservée avant la fin.")
 
 
+def _first_available(items: list[dict], moved: dict, target: int, share: float, delay: float,
+                     event: dict, margin: float, specific: bool) -> int:
+    """Cherche un intervalle sans modifier les réservations des autres fouilles."""
+    candidate = max(target, int(event["starts_at"]))
+    duration = moved["hours"] * 3600 * share
+    for other in items:
+        if other is moved:
+            continue
+        if not specific:
+            candidate = round(after_event_night(candidate, event))
+        if round(candidate + duration + delay) <= other["start"]:
+            break
+        free = round(other["start"] + other["hours"] * 3600 * share + delay)
+        candidate = max(candidate, free)
+    if not specific:
+        candidate = round(after_event_night(candidate, event))
+    if candidate + duration > event["ends_at"] - (0 if specific else margin):
+        raise ValueError("Aucun créneau disponible assez long avant la fin de l’évènement.")
+    return candidate
+
+
 def move(strategy: dict, event: dict, planet: str, index: int, start: int, target: int,
-         reorder: bool, now: float, margin: float, specific: bool = False) -> dict:
+         reorder: bool, now: float, margin: float, specific: bool = False, first_available: bool = False) -> dict:
     """Déplace un bloc dans un intervalle libre ou le réordonne sur un autre bloc de la même ligne."""
     lane = next((ln for ln in strategy["lanes"] if (ln["planet"], ln["index"]) == (planet, index)), None)
     if lane is None:
@@ -126,6 +147,8 @@ def move(strategy: dict, event: dict, planet: str, index: int, start: int, targe
         if items[source].get("launched") or start <= now:
             raise ValueError("cette fouille est déjà partie ou arrivée à son heure")
         moved = items[source]
+        if first_available:
+            target = _first_available(items, moved, target, share, delay, event, margin, specific)
         moved["start"] = target
         items.sort(key=lambda it: it["start"])
         first = last = items.index(moved)
