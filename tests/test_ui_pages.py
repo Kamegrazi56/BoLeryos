@@ -859,8 +859,7 @@ def test_drag_reorders_saved_excavations(ui):
     assert response.value.ok, response.value.text()
     page.wait_for_function("document.querySelector('#dig-move-msg').textContent.startsWith('Modification en attente')", timeout=4000)
     assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [3, 6]
-    source.press("ArrowRight")
-    page.wait_for_function(f"document.querySelector('.plan-block.duration-3').dataset.start == {start + 9 * 3600 + 900}")
+    page.wait_for_function(f"document.querySelector('.plan-block.duration-3').dataset.start == {start + 6 * 3600}")
     assert track.locator(".plan-block").first.inner_text() == "6 h"
     block = track.locator(".duration-6")
     box = block.bounding_box()

@@ -168,6 +168,37 @@ def move(strategy: dict, event: dict, planet: str, index: int, start: int, targe
     return {**strategy, "edited": True, "lanes": [{**ln, "items": items} if ln is lane else ln for ln in strategy["lanes"]]}
 
 
+def chain_move(strategy: dict, event: dict, planet: str, index: int, start: int, position: int,
+               now: float, margin: float, specific: bool) -> dict:
+    """Insère dans l'ordre choisi puis recalcule la suite de la ligne depuis la première place touchée."""
+    lane = next((ln for ln in strategy["lanes"] if (ln["planet"], ln["index"]) == (planet, index)), None)
+    if lane is None:
+        raise ValueError("Place inconnue.")
+    items = [dict(it) for it in lane["items"]]
+    source = next((i for i, it in enumerate(items) if it["start"] == start), None)
+    if source is None or not 0 <= position < len(items):
+        raise ValueError("La frise a changé. Rechargez-la.")
+    first = min(source, position)
+    original_start = items[first]["start"]
+    if any(it.get("launched") or it["start"] <= now or it["start"] < event["starts_at"] for it in items[first:]):
+        raise ValueError("Ce déplacement toucherait une fouille déjà partie ou la première vague.")
+    items.insert(position, items.pop(source))
+    share = _share(lane["mira"], strategy.get("cut"))
+    delay = strategy.get("delay_s", 0)
+    cursor = original_start
+    if first:
+        prev = items[first - 1]
+        cursor = prev["start"] + prev["hours"] * 3600 * share + delay
+    cursor = max(cursor, event["starts_at"], int(now) + 1)
+    for it in items[first:]:
+        it["start"] = round(cursor if specific else after_event_night(cursor, event))
+        end = it["start"] + it["hours"] * 3600 * share
+        _check_window(it["start"], end, event, margin, specific)
+        cursor = end + delay
+    updated = {**lane, "items": items, "follow_list": True}
+    return {**strategy, "edited": True, "lanes": [updated if ln is lane else ln for ln in strategy["lanes"]]}
+
+
 def change_item(strategy: dict, event: dict, planet: str, index: int, start: int, hours: int | None,
                 now: float, margin: float, specific: bool = False) -> dict:
     """Modifie une seule place sans décaler les autres départs, y compris ceux déjà lancés."""

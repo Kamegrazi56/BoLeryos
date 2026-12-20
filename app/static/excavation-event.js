@@ -165,13 +165,15 @@
     block.tabIndex = 0;
     block.setAttribute("role", "button");
     block.setAttribute("aria-label", block.title);
-    function save(target, reorder) {
-      return updateDraft({action: "move", planet: key.planet, index: key.index, start: it.start, target, reorder, first_available: !reorder});
+    const others = items.filter(item => item !== it);
+    function save(position) {
+      return updateDraft({action: "chain", planet: key.planet, index: key.index, start: it.start, position});
     }
     function destination(x) {
       const rect = track.getBoundingClientRect();
-      const seconds = (view.to - view.from) / rect.width;
-      return Math.ceil(view.from + (x - rect.left) * seconds);
+      const time = view.from + (x - rect.left) / rect.width * (view.to - view.from);
+      const next = others.findIndex(item => item.start > time);
+      return next === -1 ? others.length : next;
     }
     block.onpointerdown = e => {
       if (submitting || moving || !$("dig-add-tools").hidden || e.button !== 0) return;
@@ -183,7 +185,7 @@
       if (origin === null) return;
       const dest = destination(e.clientX);
       block.style.transform = `translateX(${e.clientX - origin}px)`;
-      msg.textContent = "Premier créneau disponible à partir du " + short(dest);
+      msg.textContent = dest ? "Après la fouille de " + others[dest - 1].hours + " h du " + short(others[dest - 1].start) : "En début de ligne";
     };
     function reset() { origin = null; moving = false; block.style.transform = ""; msg.textContent = ""; }
     block.onpointercancel = reset;
@@ -194,17 +196,14 @@
         && e.clientY >= rect.top && e.clientY <= rect.bottom;
       const dest = destination(e.clientX);
       reset();
-      if (valid) save(dest, false);
+      if (valid) save(dest);
     };
     block.onkeydown = e => {
       if (moving || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
       e.preventDefault();
       const dir = e.key === "ArrowLeft" ? -1 : 1;
-      const adjacent = items[items.indexOf(it) + dir];
-      if (!e.shiftKey) save(it.start + dir * 900, false);
-      else if (adjacent && dir > 0) save(adjacent.start, true);
-      else if (adjacent) updateDraft({action: "move", planet: key.planet, index: key.index,
-        start: adjacent.start, target: it.start, reorder: true});
+      const position = items.indexOf(it) + dir;
+      if (position >= 0 && position < items.length) save(position);
     };
   }
 

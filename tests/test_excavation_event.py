@@ -708,3 +708,20 @@ def test_drop_finds_first_gap_and_preserves_occupied_slots():
     with pytest.raises(ValueError, match="Aucun créneau"):
         drop(event["ends_at"] - 3600)
     assert lane[2]["start"] == start + 12 * 3600
+
+
+def test_chain_closes_gap_after_mira_and_reflows_old_position():
+    from app.excavation_strategy import chain_move
+
+    start = 1800000000
+    lane = [{"start": start + h * 3600, "hours": duration} for h, duration in [(0, 6), (9, 3), (16, 12)]]
+    saved = {"delay_s": 60, "cut": 0.1, "lanes": [{"planet": "P", "index": 0, "mira": True, "items": lane}]}
+    event = {"starts_at": start, "ends_at": start + 2 * DAY}
+    def chain(position):
+        result = chain_move(saved, event, "P", 0, lane[-1]["start"], position, start - 60, 0, True)
+        return result["lanes"][0]["items"]
+    assert chain(2)[2]["start"] == lane[1]["start"] + 3 * 3240 + 60
+    result = chain(1)
+    assert [it["hours"] for it in result] == [6, 12, 3]
+    assert result[1]["start"] == start + 6 * 3240 + 60
+    assert result[2]["start"] == result[1]["start"] + 12 * 3240 + 60

@@ -52,13 +52,14 @@ class StrategyMoveRequest(StrategyItemRequest):
 
 
 class DraftOperation(BaseModel):
-    action: Literal["add", "remove", "move"]
+    action: Literal["add", "remove", "move", "chain"]
     planet: str
     index: int
     start: int = Field(ge=0, le=253402214400)
     target: int | None = Field(default=None, ge=0, le=253402214400)
     hours: int | None = None
     reorder: bool = False
+    position: int | None = Field(default=None, ge=0)
     first_available: bool = False
 
 
@@ -186,7 +187,12 @@ def install_excavation_event(app: FastAPI, bot, check_origin: Callable[[Request]
         margin = settings.get("event_margin_min", 60) * 60
         try:
             for op in body.operations:
-                if op.action == "move":
+                if op.action == "chain":
+                    if op.position is None:
+                        raise ValueError("Choisissez la position sur la ligne.")
+                    saved = strategy_rules.chain_move(saved, event, op.planet, op.index, op.start,
+                                                      op.position, now, margin, body.specific)
+                elif op.action == "move":
                     if op.target is None:
                         raise ValueError("Choisissez la destination.")
                     saved = strategy_rules.move(saved, event, op.planet, op.index, op.start, op.target,
