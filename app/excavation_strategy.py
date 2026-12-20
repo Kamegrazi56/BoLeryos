@@ -80,8 +80,17 @@ def edit(strategy: dict, lanes: list[dict]) -> dict:
     return {**strategy, "lanes": out, "edited": True}
 
 
+def _check_window(start: int, end: float, event: dict, margin: float, specific: bool) -> None:
+    if end > event["ends_at"]:
+        raise ValueError("La fouille finirait après la fin de l’évènement.")
+    if not specific and after_event_night(start, event) != start:
+        raise ValueError("Ce départ tombe pendant le repos nocturne.")
+    if not specific and end > event["ends_at"] - margin:
+        raise ValueError("La fouille finirait dans la marge réservée avant la fin.")
+
+
 def move(strategy: dict, event: dict, planet: str, index: int, start: int, target: int,
-         reorder: bool, now: float, margin: float) -> dict:
+         reorder: bool, now: float, margin: float, specific: bool = False) -> dict:
     """Déplace un bloc dans un intervalle libre ou le réordonne sur un autre bloc de la même ligne."""
     lane = next((ln for ln in strategy["lanes"] if (ln["planet"], ln["index"]) == (planet, index)), None)
     if lane is None:
@@ -101,7 +110,7 @@ def move(strategy: dict, event: dict, planet: str, index: int, start: int, targe
         for it in items[first:last + 1]:
             if it.get("launched") or it["start"] <= now or it["start"] < event["starts_at"]:
                 raise ValueError("ce déplacement toucherait une fouille partie ou la première vague")
-            it["start"] = round(after_event_night(cursor, event))
+            it["start"] = round(cursor if specific else after_event_night(cursor, event))
             cursor = it["start"] + it["hours"] * 3600 * share + delay
     else:
         if start < event["starts_at"]:
@@ -116,8 +125,9 @@ def move(strategy: dict, event: dict, planet: str, index: int, start: int, targe
         it = items[pos]
         t = it["start"]
         end = t + it["hours"] * 3600 * share
-        if t <= now or after_event_night(t, event) != t or end > event["ends_at"] - margin:
-            raise ValueError("horaire passé, pendant le repos nocturne ou trop proche de la fin")
+        if t <= now:
+            raise ValueError("cet horaire est passé")
+        _check_window(t, end, event, margin, specific)
         if t < event["starts_at"]:
             raise ValueError("pour déplacer la première vague, réglez son heure d’arrivée")
         if pos and t < round(items[pos - 1]["start"] + items[pos - 1]["hours"] * 3600 * share + delay):
@@ -128,7 +138,7 @@ def move(strategy: dict, event: dict, planet: str, index: int, start: int, targe
 
 
 def change_item(strategy: dict, event: dict, planet: str, index: int, start: int, hours: int | None,
-                now: float, margin: float) -> dict:
+                now: float, margin: float, specific: bool = False) -> dict:
     """Modifie une seule place sans décaler les autres départs, y compris ceux déjà lancés."""
     lane = next((ln for ln in strategy["lanes"] if (ln["planet"], ln["index"]) == (planet, index)), None)
     if lane is None or start <= now + EARLY_SECONDS:
@@ -147,8 +157,7 @@ def change_item(strategy: dict, event: dict, planet: str, index: int, start: int
         if start < event["starts_at"]:
             if hours != 24 or abs(end - (strategy.get("arrival") or 0)) > 1:
                 raise ValueError("Avant l’ouverture, seule la première vague à l’heure choisie peut partir.")
-        if after_event_night(start, event) != start or end > event["ends_at"] - margin:
-            raise ValueError("Ce départ tombe pendant le repos nocturne ou trop près de la fin.")
+        _check_window(start, end, event, margin, specific)
         delay = strategy.get("delay_s", 0)
         for it in items:
             free = round(it["start"] + it["hours"] * 3600 * share + delay)

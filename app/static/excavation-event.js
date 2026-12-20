@@ -63,19 +63,75 @@
   }
   $("dig-add").onclick = () => setAdding($("dig-add-tools").hidden);
 
-  async function changeItem(action, plan, ev, key, start, hours) {
-    if (moving) return;
-    moving = true;
-    const payload = { event_id: ev.id, computed_at: plan.computed_at, revision: plan.revision,
-      planet: key.planet, index: key.index, start };
-    if (hours) payload.hours = hours;
-    const result = await call("POST", "/strategy/" + action, payload, "dig-move-msg", "Enregistrement…");
-    moving = false;
-    if (result) {
-      setAdding(false);
-      render(result);
-      done("dig-move-msg", result.message);
+  let current = null;
+  let draft = null;
+  let operations = [];
+  let generation = 0;
+  let submitting = false;
+
+  function editorControls() {
+    $("dig-edit").hidden = !!draft || current?.plan?.source !== "strategy";
+    for (const id of ["dig-edit-save", "dig-edit-cancel", "dig-edit-help", "dig-add"]) $(id).hidden = !draft;
+    for (const id of ["dig-strategy", "dig-strategy-clear", "dig-sched-save", "dig-sched-compute"]) $(id).disabled = !!draft;
+  }
+  $("dig-edit").onclick = () => {
+    generation++;
+    draft = current;
+    operations = [];
+    $("dig-move-msg").textContent = "";
+    editorControls();
+    renderPlan(draft.plan, draft.event, draft.arrival_at);
+  };
+  function closeEditor() {
+    generation++;
+    draft = null;
+    operations = [];
+    setAdding(false);
+    render(current);
+  }
+  $("dig-edit-cancel").onclick = () => {
+    if (submitting) return;
+    closeEditor();
+    $("dig-move-msg").textContent = "";
+  };
+  async function updateDraft(op) {
+    if (!draft || submitting) return;
+    submitting = true;
+    $("dig-edit-save").disabled = true;
+    $("dig-edit-cancel").disabled = true;
+    const pending = op ? [...operations, op] : operations;
+    const {computed_at, revision} = draft.plan;
+    try {
+      const res = await fetch(api + "/strategy/draft", {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify({event_id: draft.event.id,
+          computed_at, revision, operations: pending, specific: $("dig-sched-on").checked, commit: !op})});
+      const body = await res.json();
+      if (!res.ok) throw new Error(Array.isArray(body.detail) ? body.detail.join(" · ") : "Modification refusée.");
+      if (op) {
+        operations = pending;
+        draft = {...draft, plan: body.plan};
+        setAdding(false);
+        renderPlan(draft.plan, draft.event, draft.arrival_at);
+        done("dig-move-msg", "Modification en attente d’enregistrement.");
+      } else {
+        current = body;
+        schedDirty = false;
+        closeEditor();
+        done("dig-move-msg", body.message);
+        done("dig-sched-msg", body.message);
+        $("dig-sched-msg").scrollIntoView({block: "center"});
+      }
+    } catch (err) {
+      $("dig-move-msg").textContent = err.message;
+    } finally {
+      submitting = false;
+      $("dig-edit-save").disabled = false;
+      $("dig-edit-cancel").disabled = false;
     }
+  }
+  $("dig-edit-save").onclick = () => updateDraft(null);
+  function changeItem(action, key, start, hours) {
+    return updateDraft({action, planet: key.planet, index: key.index, start, hours});
   }
 
   function enableAdd(track, items, view, ev, key, plan, arrival) {
@@ -95,22 +151,18 @@
         $("dig-move-msg").textContent = "Choisissez un créneau assez long à l’heure voulue.";
         return;
       }
-      changeItem("add", plan, ev, key, start, hours);
+      changeItem("add", key, start, hours);
     };
   }
-  function enableMove(block, it, items, track, view, ev, key, plan) {
+  function enableMove(block, it, items, track, view, key) {
     const msg = $("dig-move-msg");
     let origin = null;
     block.classList.add("movable");
     block.tabIndex = 0;
     block.setAttribute("role", "button");
     block.setAttribute("aria-label", block.title);
-    async function save(target, reorder) {
-      moving = true;
-      const body = await call("POST", "/strategy/move", { planet: key.planet, index: key.index,
-        event_id: ev.id, computed_at: plan.computed_at, revision: plan.revision, start: it.start, target, reorder }, "dig-move-msg", "Enregistrement…");
-      moving = false;
-      if (body) { render(body); done("dig-move-msg", body.message); }
+    function save(target, reorder) {
+      return updateDraft({action: "move", planet: key.planet, index: key.index, start: it.start, target, reorder});
     }
     function destination(x) {
       const rect = track.getBoundingClientRect();
@@ -121,7 +173,7 @@
       return { target: Math.round((it.start + (x - origin) * seconds) / 900) * 900, reorder: false };
     }
     block.onpointerdown = e => {
-      if (moving || !$("dig-add-tools").hidden || e.button !== 0) return;
+      if (submitting || moving || !$("dig-add-tools").hidden || e.button !== 0) return;
       origin = e.clientX;
       moving = true;
       block.setPointerCapture(e.pointerId);
@@ -155,21 +207,21 @@
 
   function lane(items, k, view, ev, plan, arrival) {
     const track = el("div", { className: "plan-track" });
-    if (plan.source === "strategy") enableAdd(track, items, view, ev, plan.keys[k], plan, arrival);
+    if (draft && plan.source === "strategy") enableAdd(track, items, view, ev, plan.keys[k], plan, arrival);
     for (const it of items.filter((x) => x.end > view.from)) {
       const left = view.pct(Math.max(it.start, view.from));
       const block = el("div", { className: `plan-block duration-${it.hours}`,
         style: `left:${left}%;width:${Math.max(0.3, view.pct(it.end) - left)}%`,
         textContent: `${it.hours} h`, title: `${it.hours} h${it.mira ? " avec Mira" : ""} — ${PHASE_NAMES[it.phase] || it.phase} — ${short(it.start)} → ${short(it.end)}` });
       block.dataset.start = it.start;
-      if (plan.source === "strategy" && !it.launched && it.start > plan.now && it.start >= ev.starts_at) {
-        enableMove(block, it, items, track, view, ev, plan.keys[k], plan);
+      if (draft && plan.source === "strategy" && !it.launched && it.start > plan.now && it.start >= ev.starts_at) {
+        enableMove(block, it, items, track, view, plan.keys[k]);
       }
-      if (plan.source === "strategy" && !it.launched && it.start > plan.now + 120) {
+      if (draft && plan.source === "strategy" && !it.launched && it.start > plan.now + 120) {
         block.tabIndex = 0;
         const remove = e => {
           e.preventDefault();
-          changeItem("remove", plan, ev, plan.keys[k], it.start);
+          changeItem("remove", plan.keys[k], it.start);
         };
         block.oncontextmenu = remove;
         block.addEventListener("keydown", e => { if (e.key === "Delete") remove(e); });
@@ -222,7 +274,7 @@
   function renderSchedule(data) {
     if (schedDirty || !data.schedule) return;
     $("dig-sched-on").checked = !!data.schedule.enabled;
-    $("dig-sched-details").hidden = !data.schedule.enabled;
+    $("dig-sched-details").hidden = !data.schedule.enabled && !Object.values(data.schedule.days || {}).some(day => day.length);
     $("dig-sched-offmin").value = data.schedule.offset_min;
     $("dig-sched-offmax").value = data.schedule.offset_max;
     grid.set(data.schedule.days, null);
@@ -309,6 +361,9 @@
   });
 
   function render(data) {
+    current = data;
+    editorControls();
+    if (draft) return;
     const ev = data.event;
     renderPlan(data.plan, ev, data.arrival_at);
     renderStrategyState(data.plan);
@@ -361,7 +416,9 @@
 
   async function refresh() {
     try {
-      render(await (await fetch(api)).json());
+      const version = generation;
+      const data = await (await fetch(api)).json();
+      if (version === generation) render(data);
     } catch { /* le bot redémarre : on réessaie */ }
   }
   refresh();

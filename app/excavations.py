@@ -403,12 +403,24 @@ class ExcavationStore:
         """Dernier état lu de l'évènement de Fouilles (voir excavation_event.summary), None : aucun."""
         return copy.deepcopy(self._event)
 
-    def night_wait(self) -> float:
+    def night_wait(self, slot: dict | None = None) -> float:
         """Temps avant la reprise des Fouilles de l'évènement, zéro hors du repos nocturne."""
         now = time.time()
         if not self._settings.get("event_auto", True) or not self._event:
             return 0
-        return after_event_night(now, self._event) - now
+        wait = after_event_night(now, self._event) - now
+        if not wait:
+            return 0
+        strategy = self._strategy or {}
+        if (strategy.get("specific_hours") and strategy.get("event_id") == self._event.get("id")
+                and (self._settings.get("event_schedule") or {}).get("enabled")):
+            for lane in strategy["lanes"]:
+                if slot and (slot["planet"], slot["index"]) != (lane["planet"], lane["index"]):
+                    continue
+                item = next((it for it in lane["items"] if not it.get("launched")), None)
+                if item and now <= item["start"] + 1200:
+                    wait = min(wait, max(0, item["start"] - 120 - now))
+        return wait
 
     def event_window_start(self) -> float | None:
         """Début de la période de l'évènement pour les Fouilles : départ de la Fouille de 24 h de la veille (ouverture − 23 h 45)
@@ -474,12 +486,19 @@ class ExcavationStore:
         [{"start", "hours", "launched"}]}]}. None : pas encore calculée."""
         return copy.deepcopy(self._strategy)
 
-    def set_strategy(self, strategy: dict | None) -> None:
+    def set_strategy(self, strategy: dict | None, schedule: dict | None = None) -> None:
+        old_strategy, old_settings = self._strategy, self._settings
+        if schedule is not None:
+            self._settings = {**self._settings, "event_schedule": planning.validate(schedule)}
         previous = self._strategy or {}
         self._strategy = copy.deepcopy(strategy)
         if self._strategy is not None:
             self._strategy["revision"] = previous.get("revision", 0) + 1
-        self._save()
+        try:
+            self._save(strict=schedule is not None)
+        except OSError as exc:
+            self._strategy, self._settings = old_strategy, old_settings
+            raise ExcavationError(["Écriture impossible. Votre brouillon reste ouvert."]) from exc
 
     def mark_launched(self, planet: str, index: int, start: float) -> None:
         """La Fouille prévue de cette place (départ `start`) est partie : la suivante sera celle d'après."""
@@ -495,9 +514,10 @@ class ExcavationStore:
             self._event = copy.deepcopy(event)
             self._save()
 
-    def _save(self) -> None:
+    def _save(self, strict: bool = False) -> None:
         if not self._path:
             return
+        tmp = None
         try:
             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".excavations-")
             with os.fdopen(fd, "w", encoding="utf8") as f:
@@ -505,4 +525,7 @@ class ExcavationStore:
                        "event": self._event, "strategy": self._strategy}, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self._path)
         except OSError:
-            pass  # l'enregistrement est facultatif : le bot continue en mémoire
+            if tmp:
+                Path(tmp).unlink(missing_ok=True)
+            if strict:
+                raise

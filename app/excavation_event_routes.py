@@ -7,13 +7,14 @@ Elles parlent à `bot`, le mandataire de l'instance visée par la requête (voir
 from __future__ import annotations
 
 import time
-from typing import Callable
+from typing import Callable, Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import excavation_strategy as strategy_rules
+from .planning import PlanningError
 from .excavation_event import after_event_night
 from .excavation_plan import simulate
 from .excavations import ExcavationError, slots
@@ -29,10 +30,13 @@ class ExcavationEventRequest(BaseModel):
     arrival: str | None = Field(default=None, max_length=5)  # « HH:MM » : arrivée de la première vague ("" : défaut)
 
 
-class StrategyItemRequest(BaseModel):
+class StrategyVersion(BaseModel):
     event_id: str
     computed_at: float
     revision: int
+
+
+class StrategyItemRequest(StrategyVersion):
     planet: str
     index: int
     start: int = Field(ge=0, le=253402214400)
@@ -45,6 +49,22 @@ class StrategyAddRequest(StrategyItemRequest):
 class StrategyMoveRequest(StrategyItemRequest):
     target: int = Field(ge=0, le=253402214400)
     reorder: bool = False
+
+
+class DraftOperation(BaseModel):
+    action: Literal["add", "remove", "move"]
+    planet: str
+    index: int
+    start: int = Field(ge=0, le=253402214400)
+    target: int | None = Field(default=None, ge=0, le=253402214400)
+    hours: int | None = None
+    reorder: bool = False
+
+
+class StrategyDraft(StrategyVersion):
+    operations: list[DraftOperation] = Field(max_length=500)
+    specific: bool
+    commit: bool = False
 
 
 class StrategyEditRequest(BaseModel):
@@ -63,15 +83,15 @@ def _context(bot, s: dict, known_planets: Callable[[], list[str]]) -> dict | Non
             "running": [t for t in bot.excavations.tracked() if t.get("end", 0) > now]}
 
 
-def plan_of(bot, s: dict, known_planets: Callable[[], list[str]]) -> dict | None:
+def plan_of(bot, s: dict, known_planets: Callable[[], list[str]], saved: dict | None = None) -> dict | None:
     """Plan affiché : celui de la stratégie enregistrée (« strategy »), sinon un aperçu calculé à la volée (« preview »)."""
     ctx = _context(bot, s, known_planets)
     if ctx is None:
         return None
-    saved = bot.excavations.strategy()
+    saved = saved or bot.excavations.strategy()
     if saved and saved.get("event_id") == ctx["event"]["id"]:
         night_starts = (it["start"] for lane in saved["lanes"] for it in lane["items"] if not it.get("launched"))
-        needs_recalculation = any(after_event_night(t, ctx["event"]) > t for t in night_starts)
+        needs_recalculation = not (saved.get("specific_hours") and (s.get("event_schedule") or {}).get("enabled")) and any(after_event_night(t, ctx["event"]) > t for t in night_starts)
         return {**strategy_rules.evaluate(ctx["event"], saved, ctx["now"]), "now": ctx["now"], "source": "strategy",
                 "revision": saved.get("revision", 0), "computed_at": saved.get("computed_at"), "edited": bool(saved.get("edited")), "delay_s": saved.get("delay_s", 0),
                 "cut": saved.get("cut"), "needs_recalculation": needs_recalculation}
@@ -147,7 +167,7 @@ def install_excavation_event(app: FastAPI, bot, check_origin: Callable[[Request]
         bot.log("Fouilles : stratégie de l'évènement modifiée par le joueur.", event=True)
         return reply("Modifications enregistrées.")
 
-    def current_strategy(body: StrategyItemRequest, request: Request) -> tuple[dict, dict, dict]:
+    def current_strategy(body: StrategyVersion, request: Request) -> tuple[dict, dict, dict]:
         check_origin(request)
         saved = bot.excavations.strategy() or {}
         event = bot.excavations.event() or {}
@@ -157,6 +177,35 @@ def install_excavation_event(app: FastAPI, bot, check_origin: Callable[[Request]
                 or not settings.get("event_auto", True)):
             raise HTTPException(409, detail=["La stratégie a changé. Rechargez la frise."])
         return saved, event, settings
+
+    @app.post("/api/excavations/event/strategy/draft")
+    async def api_strategy_draft(body: StrategyDraft, request: Request):
+        saved, event, settings = current_strategy(body, request)
+        now = time.time()
+        margin = settings.get("event_margin_min", 60) * 60
+        try:
+            for op in body.operations:
+                if op.action == "move":
+                    if op.target is None:
+                        raise ValueError("Choisissez la destination.")
+                    saved = strategy_rules.move(saved, event, op.planet, op.index, op.start, op.target,
+                                                op.reorder, now, margin, body.specific)
+                else:
+                    if op.action == "add" and (op.hours is None or
+                            (op.start < event["starts_at"] and not settings.get("event_pre", True))):
+                        raise ValueError("Vérifiez la durée et les réglages de la veille.")
+                    saved = strategy_rules.change_item(saved, event, op.planet, op.index, op.start,
+                                                       op.hours if op.action == "add" else None, now, margin, body.specific)
+            saved = {**saved, "specific_hours": body.specific}
+            if not body.commit:
+                return {"plan": plan_of(bot, settings, known_planets, saved)}
+            schedule = {**strategy_rules.schedule_from(saved, now), "enabled": body.specific}
+            bot.excavations.set_strategy(saved, schedule)
+        except (PlanningError, ExcavationError) as exc:
+            raise HTTPException(422, detail=exc.errors) from exc
+        except ValueError as exc:
+            raise HTTPException(422, detail=[str(exc)]) from exc
+        return reply("Stratégie enregistrée. Planning de l’évènement mis à jour.")
 
     @app.post("/api/excavations/event/strategy/add")
     async def api_strategy_add(body: StrategyAddRequest, request: Request):

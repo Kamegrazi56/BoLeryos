@@ -151,7 +151,7 @@ class ExcavationEventMixin:
         """La Fouille libre attend le départ de la veille : toute durée possible finirait après lui (sa place doit être libre),
         ou c'est Mira, pas encore à son heure. None : elle peut partir."""
         now = time.time()
-        wait = self.store.night_wait()
+        wait = self.store.night_wait(slot)
         if wait:
             return now + wait
         # Le bot peut préparer le premier départ deux minutes avant son heure.
@@ -195,6 +195,9 @@ class ExcavationEventMixin:
         if strategy.get("event_id") == coming["id"]:
             wakes += [it["start"] for ln in strategy["lanes"] for it in ln["items"] if not it.get("launched")]
         allowed = {after_event_night(t, coming) for t in wakes}
+        if (strategy.get("event_id") == coming["id"] and strategy.get("specific_hours")
+                and (s.get("event_schedule") or {}).get("enabled")):
+            allowed.update(it["start"] for ln in strategy["lanes"] for it in ln["items"] if not it.get("launched"))
         return sorted(t for t in allowed if t > now)
 
     async def _newer_cache(self, old: dict) -> dict:

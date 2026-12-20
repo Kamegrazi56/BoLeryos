@@ -649,3 +649,31 @@ def test_timeline_item_edits_preserve_other_times_and_empty_slot(game_client, mo
         assert game_client.post(base + "add", json={**payload, "start": start}).status_code == 409
         patch.setattr(time, "time", lambda: start)
         assert bot.excavator._hold_until(key, {}) == start + 2 * DAY
+
+
+def test_specific_draft_night_and_margin_require_save(game_client, monkeypatch):
+    from datetime import datetime
+    from app.planning import TIMEZONE
+
+    night = int(datetime(2026, 12, 24, 2, tzinfo=TIMEZONE).timestamp())
+    now = night - 5 * 3600
+    monkeypatch.setattr(time, "time", lambda: now)
+    store = _bot(game_client).excavations
+    _follow(store, night - DAY, night + 3 * 3600)
+    key = {"planet": "P", "index": 0}
+    store.set_strategy({"event_id": "ev1", "computed_at": 1, "lanes": [{**key, "mira": False, "items": []}]})
+    op = {**key, "action": "add", "start": night, "hours": 3}
+    draft = {"revision": 1, "computed_at": 1, "event_id": "ev1", "specific": True, "operations": [op]}
+    url = "/api/excavations/event/strategy/draft"
+    assert game_client.post(url, json={**draft, "specific": False}).status_code == 422
+    assert game_client.post(url, json=draft).status_code == 200
+    assert game_client.post(url, json={**draft, "operations": [op, op], "commit": True}).status_code == 422
+    assert store.strategy()["lanes"][0]["items"] == []
+    result = game_client.post(url, json={**draft, "commit": True})
+    assert result.status_code == 200
+    assert result.json()["schedule"]["enabled"]
+    assert not result.json()["plan"]["needs_recalculation"]
+    assert game_client.post(url, json={**draft, "commit": True}).status_code == 409
+    now = night
+    assert store.night_wait(key) == 0
+    assert store.night_wait({**key, "index": 1}) > 0

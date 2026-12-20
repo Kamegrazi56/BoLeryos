@@ -613,7 +613,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         before = await self._counters()
         await self._guard()
         await human.think(self.settings)
-        if self.store.night_wait():  # la préparation peut avoir commencé juste avant minuit
+        if self.store.night_wait(line):  # la préparation peut avoir commencé juste avant minuit
             self._skip(planet, "repos nocturne des Fouilles de l’évènement")
             return None
         await human.click(page, go.first, self.settings)

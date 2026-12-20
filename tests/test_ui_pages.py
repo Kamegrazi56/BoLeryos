@@ -842,37 +842,46 @@ def test_drag_reorders_saved_excavations(ui):
     source = track.locator(".duration-3")
     target = track.locator(".duration-6")
     source.wait_for(state="visible", timeout=8000)
+    page.click("#dig-edit")
+    source.click(button="right")
+    page.wait_for_function("!document.querySelector('.plan-block.duration-3')")
+    page.click("#dig-edit-cancel")
+    assert source.is_visible()
+    page.click("#dig-edit")
     source.scroll_into_view_if_needed()
     a, b = source.bounding_box(), target.bounding_box()
     page.mouse.move(a["x"] + a["width"] / 2, a["y"] + a["height"] / 2)
     page.mouse.down()
     page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, steps=5)
-    with page.expect_response("**/strategy/move", timeout=4000) as response:
+    with page.expect_response("**/strategy/draft", timeout=4000) as response:
         page.mouse.up()
     assert response.value.ok, response.value.text()
-    page.wait_for_function("document.querySelector('#dig-move-msg').textContent.startsWith('Déplacement enregistré')", timeout=4000)
-    assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [6, 3]
-    assert store.strategy()["lanes"][0]["items"][1]["start"] == start + 6 * 3600
+    page.wait_for_function("document.querySelector('#dig-move-msg').textContent.startsWith('Modification en attente')", timeout=4000)
+    assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [3, 6]
     source.press("ArrowRight")
     page.wait_for_function(f"document.querySelector('.plan-block.duration-3').dataset.start == {start + 6 * 3600 + 900}")
-    page.reload()
     assert track.locator(".plan-block").first.inner_text() == "6 h"
     block = track.locator(".duration-6")
     box = block.bounding_box()
-    with page.expect_response("**/strategy/remove") as response:
+    with page.expect_response("**/strategy/draft") as response:
         block.click(button="right")
     assert response.value.ok
     page.wait_for_function("!document.querySelector('.plan-block.duration-6')")
-    assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [3]
+    assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [3, 6]
     page.click("#dig-add")
     page.select_option("#dig-add-hours", "3")
     row = track.locator(".plan-track")
     row.scroll_into_view_if_needed()
     # Le milieu du bloc retiré laisse la place à trois heures avant la fouille suivante.
     left = row.bounding_box()["x"]
-    with page.expect_response("**/strategy/add") as response:
+    with page.expect_response("**/strategy/draft") as response:
         row.click(position={"x": box["x"] - left + box["width"] / 2, "y": 10})
     assert response.value.ok, response.value.text()
+    page.wait_for_function("document.querySelectorAll('.plan-block.duration-3').length === 2")
+    page.click("#dig-edit-save")
+    page.locator("#dig-edit").wait_for(state="visible")
+    assert page.locator("#dig-sched-grid").is_visible()
+    assert "mis à jour" in page.locator("#dig-sched-msg").inner_text()
     page.reload()
     page.wait_for_function("document.querySelectorAll('.plan-block.duration-3').length === 2")
     assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [3, 3]

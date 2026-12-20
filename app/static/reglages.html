@@ -393,10 +393,13 @@
       <p id="dig-plan-empty" class="hint"></p>
       <div id="dig-plan" class="plan" hidden>
         <p class="plan-legend"><span class="plan-key duration-3"></span> 3 h <span class="plan-key duration-6"></span> 6 h <span class="plan-key duration-12"></span> 12 h <span class="plan-key duration-24"></span> 24 h
-          <button type="button" class="secondary" id="dig-add" aria-expanded="false" aria-controls="dig-add-tools">Ajouter une fouille</button>
+          <button type="button" id="dig-edit" hidden>Modifier la stratégie</button>
+          <button type="button" id="dig-edit-save" hidden>Enregistrer</button>
+          <button type="button" id="dig-edit-cancel" class="secondary" hidden>Annuler</button>
+          <button type="button" hidden class="secondary" id="dig-add" aria-expanded="false" aria-controls="dig-add-tools">Ajouter une fouille</button>
           <span id="dig-add-tools" hidden><label>Durée <select id="dig-add-hours"><option value="3">3 h</option><option value="6">6 h</option><option value="12">12 h</option><option value="24">24 h</option></select></label> Cliquez sur un créneau libre de la ligne.</span>
         </p>
-        <p class="hint">Un clic droit sur une fouille à venir la supprime (au clavier : Suppr). Dans la stratégie enregistrée, glissez une fouille sur sa ligne vers un horaire libre ou sur un autre bloc pour changer leur ordre. Au clavier, utilisez les flèches gauche et droite (15 min), ou Maj + flèche pour changer de position.</p>
+        <p class="hint" id="dig-edit-help" hidden>Un clic droit sur une fouille à venir la supprime (au clavier : Suppr). Dans la stratégie enregistrée, glissez une fouille sur sa ligne vers un horaire libre ou sur un autre bloc pour changer leur ordre. Au clavier, utilisez les flèches gauche et droite (15 min), ou Maj + flèche pour changer de position.</p>
         <div id="dig-plan-axis" class="plan-axis" aria-hidden="true"></div>
         <div id="dig-plan-lanes" class="plan-lanes" role="list" aria-label="Fouilles prévues"></div>
         <p id="dig-move-msg" role="status" aria-live="polite"></p>
