@@ -22,21 +22,50 @@ CARDS = """<main>
 
 async def check_inputs(page: Page) -> None:
     await expect(page.locator("button[role=tab]")).to_have_count(6)
-    for tab, expected in (("recyclage", "45000"), ("fretpillier", "120000")):
+    for tab, expected in (("recyclage", "0,045"), ("fretpillier", "0,12")):
         await page.locator("#tab-manuel-" + tab).click()
         panel = page.locator("#panel-manuel-" + tab)
         await panel.get_by_text("Scanner et enregistrer").click()
-        inputs = panel.locator("input[type=number]")
+        inputs = panel.locator("input[inputmode=decimal]")
         await expect(inputs.first).to_have_value(expected)
-        await inputs.nth(1).fill("180001")
+        await inputs.nth(1).fill("0.180001")
         if tab == "recyclage":
             await panel.get_by_text("Calculer", exact=True).click()
             await expect(panel.get_by_text("5", exact=True)).to_be_visible()
+            await expect(panel.get_by_text("0,180001 M", exact=True)).to_be_visible()
+            await expect(panel.get_by_text("0,045 M", exact=True)).to_be_visible()
         else:
             await panel.locator("input[type=checkbox]").first.check()
             await expect(panel.get_by_text("2", exact=True)).to_be_visible()
+            await expect(panel.get_by_text("0,13500075 M", exact=True).first).to_be_visible()
+            await panel.locator("input[type=checkbox]").last.check()
+            await expect(panel.get_by_text("1", exact=True)).to_be_visible()
         await page.reload()
         await expect(inputs.first).to_have_value(expected)
+
+
+async def check_manual_millions(page: Page) -> None:
+    await page.locator("#tab-manuel-recyclage").click()
+    panel = page.locator("#panel-manuel-recyclage")
+    capacity = panel.get_by_label("Fret unitaire du Recycleur II (millions)")
+    await capacity.fill("1,5")
+    await panel.get_by_text("Enregistrer la saisie").click()
+    assert await page.evaluate("localStorage.getItem('fret:kael:recycleur-ii')") == "1500000"
+    await page.reload()
+    await expect(capacity).to_have_value("1,5")
+    await panel.get_by_label("Fer (millions)").fill("0,1")
+    await panel.get_by_label("Cristal (millions)").fill("0.2")
+    ether = panel.get_by_label("Éther (millions)")
+    await ether.fill("2,7")
+    await panel.get_by_text("Calculer", exact=True).click()
+    await expect(panel.get_by_text("3 M", exact=True)).to_be_visible()
+    await expect(panel.get_by_text("2", exact=True)).to_be_visible()
+    await ether.fill("2,700001")
+    await panel.get_by_text("Calculer", exact=True).click()
+    await expect(panel.get_by_text("3", exact=True)).to_be_visible()
+    await ether.fill("0,0000001")
+    await expect(ether).to_have_attribute("aria-invalid", "true")
+    await expect(panel.get_by_text("Recycleurs à envoyer", exact=True)).to_have_count(0)
 
 
 async def scenario() -> None:
@@ -75,7 +104,8 @@ async def scenario() -> None:
             async with bot.work:
                 await page.get_by_text("Scanner et enregistrer").click()
                 await expect(page.get_by_text("Une opération est en cours.", exact=False)).to_be_visible()
-                await expect(page.get_by_label("Fret unitaire du Grand Transporteur")).to_have_value("120000")
+                await expect(page.get_by_label("Fret unitaire du Grand Transporteur")).to_have_value("0,12")
+            await check_manual_millions(page)
             await page.locator("#tab-manuel-concepteur").click()
             await expect(page.locator("#panel-manuel-concepteur select").first).to_be_visible()
             for label in ("Optimisation par caractéristiques", "Optimisation par budget ressources",

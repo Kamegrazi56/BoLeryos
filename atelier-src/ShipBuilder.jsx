@@ -3,7 +3,7 @@ import { Calculator } from "lucide-react";
 import { inputStyle, SEED_LIBRARY_FULL } from "./data/gameData";
 import PlayerCoordinates from "./PlayerCoordinates";
 import PlanCoffres from "./PlanCoffres";
-import { useFret, ChampFret } from "./Fret";
+import { useFret, ChampFret, ChampMillions, unitesFret, afficherMillions } from "./Fret";
 
 // Formate un nombre pour l'affichage avec un séparateur de milliers (espace),
 // pour la lecture des grandes valeurs (ressources, volumes, etc.). Ne pas
@@ -2261,19 +2261,19 @@ export default function ShipBuilder({ activeTab }) {
         )}
 
         {activeTab === "recyclage" && (() => {
-          const fretUnitaire = parseFloat(recyclage.valeur) || 0;
-          const fer = parseFloat(recycleFer) || 0;
-          const cristal = parseFloat(recycleCristal) || 0;
-          const ether = parseFloat(recycleEther) || 0;
+          const fretUnitaire = unitesFret(recyclage.valeur);
+          const fer = unitesFret(recycleFer);
+          const cristal = unitesFret(recycleCristal);
+          const ether = unitesFret(recycleEther);
           const totalRessources = fer + cristal + ether;
 
           const calculerRecyclage = () => {
-            if (fretUnitaire <= 0) {
+            if (!(fretUnitaire > 0)) {
               setRecycleResult({ error: "Renseigne le fret d'un recycleur (valeur supérieure à 0)." });
               return;
             }
-            if (totalRessources <= 0) {
-              setRecycleResult({ error: "Renseigne au moins une quantité de fer, cristal ou éther." });
+            if (!Number.isSafeInteger(totalRessources) || totalRessources <= 0) {
+              setRecycleResult({ error: "Vérifie les ressources et saisis au moins une quantité supérieure à zéro." });
               return;
             }
             setRecycleResult({
@@ -2308,54 +2308,9 @@ export default function ShipBuilder({ activeTab }) {
                   Ressources à recycler
                 </h2>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-5">
-                  <div>
-                    <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                      Fer
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={recycleFer}
-                      onChange={(e) => {
-                        setRecycleFer(e.target.value);
-                        setRecycleResult(null);
-                      }}
-                      className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
-                      style={inputStyle}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                      Cristal
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={recycleCristal}
-                      onChange={(e) => {
-                        setRecycleCristal(e.target.value);
-                        setRecycleResult(null);
-                      }}
-                      className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
-                      style={inputStyle}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                      Éther
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={recycleEther}
-                      onChange={(e) => {
-                        setRecycleEther(e.target.value);
-                        setRecycleResult(null);
-                      }}
-                      className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
-                      style={inputStyle}
-                    />
-                  </div>
+                  <ChampMillions nom="Fer" valeur={recycleFer} modifier={valeur => { setRecycleFer(valeur); setRecycleResult(null); }} />
+                  <ChampMillions nom="Cristal" valeur={recycleCristal} modifier={valeur => { setRecycleCristal(valeur); setRecycleResult(null); }} />
+                  <ChampMillions nom="Éther" valeur={recycleEther} modifier={valeur => { setRecycleEther(valeur); setRecycleResult(null); }} />
                 </div>
 
                 <button
@@ -2380,11 +2335,11 @@ export default function ShipBuilder({ activeTab }) {
                   >
                     <div>
                       <p style={{ color: "var(--text-muted)" }}>Total ressources</p>
-                      <p style={{ color: "var(--text-primary)", fontSize: 15 }}>{fmtNum(recycleResult.totalRessources)}</p>
+                      <p style={{ color: "var(--text-primary)", fontSize: 15 }}>{afficherMillions(recycleResult.totalRessources)}</p>
                     </div>
                     <div>
                       <p style={{ color: "var(--text-muted)" }}>Fret par recycleur</p>
-                      <p style={{ color: "var(--text-primary)", fontSize: 15 }}>{fmtNum(recycleResult.fretUnitaire)}</p>
+                      <p style={{ color: "var(--text-primary)", fontSize: 15 }}>{afficherMillions(recycleResult.fretUnitaire)}</p>
                     </div>
                     <div>
                       <p style={{ color: "var(--text-muted)" }}>Recycleurs à envoyer</p>
@@ -2768,45 +2723,9 @@ export default function ShipBuilder({ activeTab }) {
                 Remplis une, deux ou les trois ressources selon ce que le pilier propose.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                    Fer
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={pillierFer}
-                    onChange={(e) => setPillierFer(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
-                    style={inputStyle}
-                  />
-                </div>
-                <div>
-                  <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                    Cristal
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={pillierCristal}
-                    onChange={(e) => setPillierCristal(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
-                    style={inputStyle}
-                  />
-                </div>
-                <div>
-                  <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                    Éther
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={pillierEther}
-                    onChange={(e) => setPillierEther(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
-                    style={inputStyle}
-                  />
-                </div>
+                <ChampMillions nom="Fer" valeur={pillierFer} modifier={setPillierFer} />
+                <ChampMillions nom="Cristal" valeur={pillierCristal} modifier={setPillierCristal} />
+                <ChampMillions nom="Éther" valeur={pillierEther} modifier={setPillierEther} />
               </div>
 
               <div className="flex items-center gap-6 mt-5">
@@ -2836,11 +2755,12 @@ export default function ShipBuilder({ activeTab }) {
 
               {pillierCible && (() => {
                 const taux = PILLIER_TAUX[pillierCible];
-                const pillableFer = (parseFloat(pillierFer) || 0) * taux;
-                const pillableCristal = (parseFloat(pillierCristal) || 0) * taux;
-                const pillableEther = (parseFloat(pillierEther) || 0) * taux;
+                const pillableFer = unitesFret(pillierFer) * taux;
+                const pillableCristal = unitesFret(pillierCristal) * taux;
+                const pillableEther = unitesFret(pillierEther) * taux;
                 const totalPillable = pillableFer + pillableCristal + pillableEther;
-                const fretUnitaire = parseFloat(transport.valeur) || 0;
+                const fretUnitaire = unitesFret(transport.valeur);
+                if (!Number.isFinite(totalPillable)) return null;
                 const nbCargos = fretUnitaire > 0 ? Math.ceil(totalPillable / fretUnitaire) : null;
 
                 return (
@@ -2850,19 +2770,19 @@ export default function ShipBuilder({ activeTab }) {
                   >
                     <div>
                       <p style={{ color: "var(--text-muted)" }}>Fer pillable</p>
-                      <p style={{ color: "var(--text-primary)", fontSize: 15 }}>{fmtNum(pillableFer)}</p>
+                      <p style={{ color: "var(--text-primary)", fontSize: 15 }}>{afficherMillions(pillableFer)}</p>
                     </div>
                     <div>
                       <p style={{ color: "var(--text-muted)" }}>Cristal pillable</p>
-                      <p style={{ color: "var(--text-primary)", fontSize: 15 }}>{fmtNum(pillableCristal)}</p>
+                      <p style={{ color: "var(--text-primary)", fontSize: 15 }}>{afficherMillions(pillableCristal)}</p>
                     </div>
                     <div>
                       <p style={{ color: "var(--text-muted)" }}>Éther pillable</p>
-                      <p style={{ color: "var(--text-primary)", fontSize: 15 }}>{fmtNum(pillableEther)}</p>
+                      <p style={{ color: "var(--text-primary)", fontSize: 15 }}>{afficherMillions(pillableEther)}</p>
                     </div>
                     <div>
                       <p style={{ color: "var(--text-muted)" }}>Total (fer+cristal+éther)</p>
-                      <p style={{ color: "#8AB8D6", fontSize: 15, fontWeight: 600 }}>{fmtNum(totalPillable)}</p>
+                      <p style={{ color: "#8AB8D6", fontSize: 15, fontWeight: 600 }}>{afficherMillions(totalPillable)}</p>
                     </div>
                     <div className="col-span-2 sm:col-span-4" style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
                       <p style={{ color: "var(--text-muted)" }}>Transporteurs nécessaires</p>
