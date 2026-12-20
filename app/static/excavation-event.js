@@ -67,17 +67,19 @@
   let draft = null;
   let operations = [];
   let copiedLane = null;
+  let selectedLane = 0;
   let generation = 0;
   let submitting = false;
 
   function editorControls() {
     $("dig-edit").hidden = !!draft || current?.plan?.source !== "strategy";
-    for (const id of ["dig-edit-save", "dig-edit-cancel", "dig-edit-help", "dig-add"]) $(id).hidden = !draft;
+    for (const id of ["dig-edit-save", "dig-edit-cancel", "dig-edit-help", "dig-add", "dig-copy", "dig-paste"]) $(id).hidden = !draft;
     for (const id of ["dig-strategy", "dig-strategy-clear", "dig-sched-save", "dig-sched-compute"]) $(id).disabled = !!draft;
   }
   $("dig-edit").onclick = () => {
     generation++;
     draft = current;
+    selectedLane = 0;
     operations = [];
     $("dig-move-msg").textContent = "";
     editorControls();
@@ -209,32 +211,40 @@
     };
   }
 
-  function laneControls(label, items, k, plan, ev, arrival) {
-    const key = plan.keys[k];
-    const future = items.filter(it => !it.launched && it.start > plan.now + 120);
-    const copy = el("button", {type: "button", className: "secondary", textContent: "Copier la ligne"});
-    const paste = el("button", {type: "button", className: "secondary", textContent: "Coller",
-      disabled: !copiedLane || copiedLane.index === k});
-    copy.onclick = () => {
-      copiedLane = {index: k, items: future.map(it => ({start: it.start, hours: it.hours}))};
-      renderPlan(plan, ev, arrival);
-      done("dig-move-msg", `Fouille ${k + 1} copiée. Choisissez Coller sur une autre ligne.`);
-    };
-    paste.onclick = () => {
-      const changes = future.map(it => ({...key, action: "remove", start: it.start}));
-      const share = key.mira ? 1 - (plan.cut ?? 0.1) : 1;
-      let free = 0;
-      for (const it of copiedLane.items) {
-        const duration = it.hours * 3600 * share;
-        const proposed = it.start < ev.starts_at && arrival ? Math.round(arrival - duration) : it.start;
-        const start = Math.max(proposed, free);
-        changes.push({...key, action: "add", start, hours: it.hours});
-        free = Math.round(start + duration + plan.delay_s);
-      }
-      updateDraft(changes);
-    };
-    label.append(copy, paste);
+  function futureItems() {
+    return draft.plan.lanes[selectedLane].filter(it => !it.launched && it.start > draft.plan.now + 120);
   }
+
+  function selectLane(index) {
+    selectedLane = index;
+    [...$("dig-plan-lanes").children].forEach((row, k) => {
+      row.classList.toggle("selected", k === index);
+      row.querySelector(".lane-select")?.setAttribute("aria-pressed", String(k === index));
+    });
+    $("dig-paste").disabled = !copiedLane || copiedLane.index === index;
+  }
+
+  $("dig-copy").onclick = () => {
+    copiedLane = {index: selectedLane, items: futureItems().map(it => ({start: it.start, hours: it.hours}))};
+    $("dig-paste").disabled = true;
+    done("dig-move-msg", `Fouille ${selectedLane + 1} copiée. Sélectionnez une autre ligne puis cliquez sur Coller.`);
+  };
+  $("dig-paste").onclick = () => {
+    const {plan, event: ev, arrival_at: arrival} = draft;
+    const key = plan.keys[selectedLane];
+    const future = futureItems();
+    const changes = future.map(it => ({...key, action: "remove", start: it.start}));
+    const share = key.mira ? 1 - (plan.cut ?? 0.1) : 1;
+    let free = 0;
+    for (const it of copiedLane.items) {
+      const duration = it.hours * 3600 * share;
+      const proposed = it.start < ev.starts_at && arrival ? Math.round(arrival - duration) : it.start;
+      const start = Math.max(proposed, free);
+      changes.push({...key, action: "add", start, hours: it.hours});
+      free = Math.round(start + duration + plan.delay_s);
+    }
+    updateDraft(changes);
+  };
 
   function lane(items, k, view, ev, plan, arrival) {
     const track = el("div", { className: "plan-track" });
@@ -262,8 +272,12 @@
     if (ev.starts_at > view.from) track.append(el("div", { className: "plan-line", style: `left:${view.pct(ev.starts_at)}%` }));
     const row = el("div", { className: "plan-lane" });
     row.setAttribute("role", "listitem");
-    const label = el("span", { textContent: `Fouille ${k + 1}${k === 0 && items.some((x) => x.mira) ? " · Mira" : ""}` });
-    if (draft) laneControls(label, items, k, plan, ev, arrival);
+    const label = el(draft ? "button" : "span", { textContent: `Fouille ${k + 1}${k === 0 && items.some((x) => x.mira) ? " · Mira" : ""}` });
+    if (draft) {
+      label.type = "button";
+      label.className = "lane-select";
+      row.onclick = () => selectLane(k);
+    }
     row.append(label, track);
     return row;
   }
@@ -292,6 +306,7 @@
     const view = viewOf(plan, ev);
     axis(view, ev);
     $("dig-plan-lanes").replaceChildren(...plan.lanes.map((items, k) => lane(items, k, view, ev, plan, arrival)));
+    if (draft) selectLane(selectedLane);
     $("dig-plan-goals").replaceChildren(...(plan.goals.length ? plan.goals.map(goalRow)
       : [(() => { const tr = el("tr"); tr.append(el("td", { colSpan: 4, textContent: "Objectifs pas encore lus dans le jeu : pendant l'évènement, les durées tourneront (3, 6, 12, 24 h)." })); return tr; })()]));
     $("dig-plan-hours").textContent = `Heures de Fouilles réussies prévues pendant l'évènement : environ ${plan.hours} h.`;

@@ -879,8 +879,13 @@ def test_drag_reorders_saved_excavations(ui):
         row.click(position={"x": box["x"] - left + box["width"] / 2, "y": 10})
     assert response.value.ok, response.value.text()
     page.wait_for_function("document.querySelectorAll('.plan-block.duration-3').length === 2")
-    track.get_by_role("button", name="Copier la ligne").first.click()
-    track.get_by_role("button", name="Coller").last.click()
+    track.get_by_role("button", name="Fouille 1", exact=True).click()
+    page.click("#dig-copy")
+    assert page.locator("#dig-paste").is_disabled()
+    destination = track.get_by_role("button", name="Fouille 2", exact=True)
+    destination.press("Enter")
+    assert destination.get_attribute("aria-pressed") == "true"
+    page.click("#dig-paste")
     page.wait_for_function("document.querySelectorAll('.plan-block.duration-3').length === 4")
     assert store.strategy()["lanes"][1]["items"][0]["hours"] == 12
     page.click("#dig-edit-save")

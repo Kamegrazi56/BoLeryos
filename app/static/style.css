@@ -861,6 +861,10 @@ table.quest-table label { margin: 0; }
 .plan-axis span.open { color: var(--state-warn); font-weight: 600; }
 .plan-lanes { display: grid; gap: 4px; }
 .plan-lane { display: grid; grid-template-columns: 120px 1fr; align-items: center; font-size: var(--fs-label); }
+.plan-lane .lane-select { background: transparent; color: inherit; border: 0; box-shadow: none; clip-path: none; text-align: left; padding: 5px 8px; }
+.plan-lane.selected { background: var(--bg-elevated); box-shadow: inset 3px 0 #48bdff; }
+.plan-lane.selected .plan-track { background: rgba(72, 189, 255, .09); }
+.plan-lane .lane-select:focus-visible { outline: 2px solid #48bdff; outline-offset: -2px; }
 .plan-track { position: relative; height: 22px; background: var(--bg-elevated); border-radius: 3px; overflow: hidden; }
 .plan-block { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; font-size: var(--fs-small); line-height: 18px; text-align: center; overflow: hidden; white-space: nowrap; color: var(--on-accent); }
 .plan-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--state-warn); }
