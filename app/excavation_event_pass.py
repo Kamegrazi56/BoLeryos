@@ -154,6 +154,16 @@ class ExcavationEventMixin:
         wait = self.store.night_wait()
         if wait:
             return now + wait
+        # Le bot peut préparer le premier départ deux minutes avant son heure.
+        if self.store.event_running(now) or self.store.event_running(now + EARLY_SECONDS):
+            event = self.store.event()
+            saved = self.store.strategy() or {}
+            if saved.get("event_id") == event["id"]:
+                for lane in saved["lanes"]:
+                    if lane.get("follow_list") and (lane["planet"], lane["index"]) == (slot["planet"], slot["index"]):
+                        item = next((it for it in lane["items"] if not it.get("launched")), None)
+                        due = item["start"] if item else event["ends_at"]
+                        return due if not item or now < due - EARLY_SECONDS else None
         departure = self._departure(slot)
         if departure is None or now >= departure - EARLY_SECONDS:
             return None

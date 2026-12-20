@@ -56,6 +56,48 @@
   }
 
   let moving = false;
+  function setAdding(active) {
+    $("dig-add-tools").hidden = !active;
+    $("dig-add").setAttribute("aria-expanded", String(active));
+    $("dig-add").textContent = active ? "Annuler l’ajout" : "Ajouter une fouille";
+  }
+  $("dig-add").onclick = () => setAdding($("dig-add-tools").hidden);
+
+  async function changeItem(action, plan, ev, key, start, hours) {
+    if (moving) return;
+    moving = true;
+    const payload = { event_id: ev.id, computed_at: plan.computed_at, revision: plan.revision,
+      planet: key.planet, index: key.index, start };
+    if (hours) payload.hours = hours;
+    const result = await call("POST", "/strategy/" + action, payload, "dig-move-msg", "Enregistrement…");
+    moving = false;
+    if (result) {
+      setAdding(false);
+      render(result);
+      done("dig-move-msg", result.message);
+    }
+  }
+
+  function enableAdd(track, items, view, ev, key, plan, arrival) {
+    track.onclick = e => {
+      if ($("dig-add-tools").hidden || moving || e.target !== track) return;
+      const rect = track.getBoundingClientRect();
+      const t = view.from + (e.clientX - rect.left) / rect.width * (view.to - view.from);
+      const hours = Number($("dig-add-hours").value);
+      const duration = hours * 3600 * (key.mira ? 1 - (plan.cut ?? 0.1) : 1);
+      const prev = items.filter(it => it.end <= t).at(-1);
+      const next = items.find(it => it.start > t);
+      const earliest = Math.max(Math.ceil(plan.now + 121), prev ? Math.round(prev.end + plan.delay_s) : 0);
+      const latest = next ? Math.round(next.start - duration - plan.delay_s) : view.to;
+      let start = Math.max(earliest, Math.min(latest, Math.round(t / 900) * 900));
+      if (t < ev.starts_at && hours === 24 && arrival) start = Math.round(arrival - duration);
+      if (Math.abs(t - start) > 900) {
+        $("dig-move-msg").textContent = "Choisissez un créneau assez long à l’heure voulue.";
+        return;
+      }
+      changeItem("add", plan, ev, key, start, hours);
+    };
+  }
   function enableMove(block, it, items, track, view, ev, key, plan) {
     const msg = $("dig-move-msg");
     let origin = null;
@@ -79,7 +121,7 @@
       return { target: Math.round((it.start + (x - origin) * seconds) / 900) * 900, reorder: false };
     }
     block.onpointerdown = e => {
-      if (moving || e.button !== 0) return;
+      if (moving || !$("dig-add-tools").hidden || e.button !== 0) return;
       origin = e.clientX;
       moving = true;
       block.setPointerCapture(e.pointerId);
@@ -111,8 +153,9 @@
     };
   }
 
-  function lane(items, k, view, ev, plan) {
+  function lane(items, k, view, ev, plan, arrival) {
     const track = el("div", { className: "plan-track" });
+    if (plan.source === "strategy") enableAdd(track, items, view, ev, plan.keys[k], plan, arrival);
     for (const it of items.filter((x) => x.end > view.from)) {
       const left = view.pct(Math.max(it.start, view.from));
       const block = el("div", { className: `plan-block duration-${it.hours}`,
@@ -121,6 +164,15 @@
       block.dataset.start = it.start;
       if (plan.source === "strategy" && !it.launched && it.start > plan.now && it.start >= ev.starts_at) {
         enableMove(block, it, items, track, view, ev, plan.keys[k], plan);
+      }
+      if (plan.source === "strategy" && !it.launched && it.start > plan.now + 120) {
+        block.tabIndex = 0;
+        const remove = e => {
+          e.preventDefault();
+          changeItem("remove", plan, ev, plan.keys[k], it.start);
+        };
+        block.oncontextmenu = remove;
+        block.addEventListener("keydown", e => { if (e.key === "Delete") remove(e); });
       }
       track.append(block);
     }
@@ -144,15 +196,17 @@
     return tr;
   }
 
-  function renderPlan(plan, ev) {
+  function renderPlan(plan, ev, arrival) {
     if (moving) return;
     const empty = !plan || !ev || !ev.ends_at || !plan.lanes.length;
     $("dig-plan").hidden = empty;
     $("dig-plan-empty").textContent = empty ? "Pas de plan : aucun évènement suivi en cours ou à venir, ou évènement non pris en compte." : "";
+    $("dig-add").disabled = plan?.source !== "strategy";
+    if ($("dig-add").disabled) setAdding(false);
     if (empty) return;
     const view = viewOf(plan, ev);
     axis(view, ev);
-    $("dig-plan-lanes").replaceChildren(...plan.lanes.map((items, k) => lane(items, k, view, ev, plan)));
+    $("dig-plan-lanes").replaceChildren(...plan.lanes.map((items, k) => lane(items, k, view, ev, plan, arrival)));
     $("dig-plan-goals").replaceChildren(...(plan.goals.length ? plan.goals.map(goalRow)
       : [(() => { const tr = el("tr"); tr.append(el("td", { colSpan: 4, textContent: "Objectifs pas encore lus dans le jeu : pendant l'évènement, les durées tourneront (3, 6, 12, 24 h)." })); return tr; })()]));
     $("dig-plan-hours").textContent = `Heures de Fouilles réussies prévues pendant l'évènement : environ ${plan.hours} h.`;
@@ -256,7 +310,7 @@
 
   function render(data) {
     const ev = data.event;
-    renderPlan(data.plan, ev);
+    renderPlan(data.plan, ev, data.arrival_at);
     renderStrategyState(data.plan);
     renderArrival(data);
     renderSchedule(data);

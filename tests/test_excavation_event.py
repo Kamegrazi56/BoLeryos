@@ -627,3 +627,25 @@ def test_move_refuses_night_overlap_and_event_end_without_changing_strategy():
         with pytest.raises(ValueError):
             st.move(saved, event, "P", 0, start, start + hours * 3600, False, start - 86400, 3600)
     assert items[0]["start"] == start
+
+
+def test_timeline_item_edits_preserve_other_times_and_empty_slot(game_client, monkeypatch):
+    from datetime import datetime
+    from app.planning import TIMEZONE
+
+    start = int(datetime(2026, 12, 23, 8, tzinfo=TIMEZONE).timestamp())
+    bot = _bot(game_client)
+    _follow(bot.excavations, start - 8 * 3600, start + 2 * DAY)
+    key = {"planet": "P", "index": 0}
+    bot.excavations.set_strategy({"event_id": "ev1", "computed_at": 1, "lanes": [
+        {**key, "mira": False, "items": [{"start": start, "hours": 3}]}]})
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "time", lambda: start - 5 * 3600)
+        base = "/api/excavations/event/strategy/"
+        payload = {**key, "computed_at": 1, "revision": 1, "event_id": "ev1", "hours": 3}
+        for invalid in (start + 3600, start - 3 * 3600, start + 2 * DAY):
+            assert game_client.post(base + "add", json={**payload, "start": invalid}).status_code == 422
+        assert game_client.post(base + "remove", json={**payload, "start": start}).status_code == 200
+        assert game_client.post(base + "add", json={**payload, "start": start}).status_code == 409
+        patch.setattr(time, "time", lambda: start)
+        assert bot.excavator._hold_until(key, {}) == start + 2 * DAY

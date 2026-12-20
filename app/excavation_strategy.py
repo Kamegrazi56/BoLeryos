@@ -127,6 +127,39 @@ def move(strategy: dict, event: dict, planet: str, index: int, start: int, targe
     return {**strategy, "edited": True, "lanes": [{**ln, "items": items} if ln is lane else ln for ln in strategy["lanes"]]}
 
 
+def change_item(strategy: dict, event: dict, planet: str, index: int, start: int, hours: int | None,
+                now: float, margin: float) -> dict:
+    """Modifie une seule place sans décaler les autres départs, y compris ceux déjà lancés."""
+    lane = next((ln for ln in strategy["lanes"] if (ln["planet"], ln["index"]) == (planet, index)), None)
+    if lane is None or start <= now + EARLY_SECONDS:
+        raise ValueError("Choisissez une place et un départ encore à venir.")
+    items = list(lane["items"])
+    if hours is None:
+        item = next((it for it in items if it["start"] == start), None)
+        if item is None or item.get("launched"):
+            raise ValueError("Cette fouille est partie ou a déjà été supprimée.")
+        items.remove(item)
+    else:
+        share = _share(lane["mira"], strategy.get("cut"))
+        end = start + (hours * 3600 * share) if hours in DURATIONS else None
+        if end is None:
+            raise ValueError("Choisissez 3, 6, 12 ou 24 heures.")
+        if start < event["starts_at"]:
+            if hours != 24 or abs(end - (strategy.get("arrival") or 0)) > 1:
+                raise ValueError("Avant l’ouverture, seule la première vague à l’heure choisie peut partir.")
+        if after_event_night(start, event) != start or end > event["ends_at"] - margin:
+            raise ValueError("Ce départ tombe pendant le repos nocturne ou trop près de la fin.")
+        delay = strategy.get("delay_s", 0)
+        for it in items:
+            free = round(it["start"] + it["hours"] * 3600 * share + delay)
+            if start < free and it["start"] < round(end + delay):
+                raise ValueError("La place est occupée à cet horaire.")
+        items.append({"start": start, "hours": hours, "launched": False})
+        items.sort(key=lambda it: it["start"])
+    updated = {**lane, "items": items, "follow_list": True}
+    return {**strategy, "edited": True, "lanes": [updated if ln is lane else ln for ln in strategy["lanes"]]}
+
+
 def next_item(strategy: dict | None, planet: str, index: int) -> dict | None:
     """Prochaine Fouille prévue (pas encore lancée) de cette place. None : aucune (règles habituelles)."""
     for lane in (strategy or {}).get("lanes", []):

@@ -29,13 +29,20 @@ class ExcavationEventRequest(BaseModel):
     arrival: str | None = Field(default=None, max_length=5)  # « HH:MM » : arrivée de la première vague ("" : défaut)
 
 
-class StrategyMoveRequest(BaseModel):
+class StrategyItemRequest(BaseModel):
     event_id: str
     computed_at: float
     revision: int
     planet: str
     index: int
-    start: int
+    start: int = Field(ge=0, le=253402214400)
+
+
+class StrategyAddRequest(StrategyItemRequest):
+    hours: int
+
+
+class StrategyMoveRequest(StrategyItemRequest):
     target: int = Field(ge=0, le=253402214400)
     reorder: bool = False
 
@@ -140,8 +147,7 @@ def install_excavation_event(app: FastAPI, bot, check_origin: Callable[[Request]
         bot.log("Fouilles : stratégie de l'évènement modifiée par le joueur.", event=True)
         return reply("Modifications enregistrées.")
 
-    @app.post("/api/excavations/event/strategy/move")
-    async def api_strategy_move(body: StrategyMoveRequest, request: Request):
+    def current_strategy(body: StrategyItemRequest, request: Request) -> tuple[dict, dict, dict]:
         check_origin(request)
         saved = bot.excavations.strategy() or {}
         event = bot.excavations.event() or {}
@@ -150,6 +156,34 @@ def install_excavation_event(app: FastAPI, bot, check_origin: Callable[[Request]
                 or body.computed_at != saved.get("computed_at") or body.revision != saved.get("revision", 0)
                 or not settings.get("event_auto", True)):
             raise HTTPException(409, detail=["La stratégie a changé. Rechargez la frise."])
+        return saved, event, settings
+
+    @app.post("/api/excavations/event/strategy/add")
+    async def api_strategy_add(body: StrategyAddRequest, request: Request):
+        saved, event, settings = current_strategy(body, request)
+        if body.start < event["starts_at"] and not settings.get("event_pre", True):
+            raise HTTPException(422, detail=["Les fouilles de la veille sont désactivées."])
+        try:
+            updated = strategy_rules.change_item(saved, event, body.planet, body.index, body.start,
+                                                 body.hours, time.time(), settings.get("event_margin_min", 60) * 60)
+        except ValueError as exc:
+            raise HTTPException(422, detail=[str(exc)]) from exc
+        bot.excavations.set_strategy(updated)
+        return reply("Fouille ajoutée. Recalculez le planning pour actualiser les plages.")
+
+    @app.post("/api/excavations/event/strategy/remove")
+    async def api_strategy_remove(body: StrategyItemRequest, request: Request):
+        saved, event, _ = current_strategy(body, request)
+        try:
+            updated = strategy_rules.change_item(saved, event, body.planet, body.index, body.start, None, time.time(), 0)
+        except ValueError as exc:
+            raise HTTPException(422, detail=[str(exc)]) from exc
+        bot.excavations.set_strategy(updated)
+        return reply("Fouille supprimée. Recalculez le planning pour actualiser les plages.")
+
+    @app.post("/api/excavations/event/strategy/move")
+    async def api_strategy_move(body: StrategyMoveRequest, request: Request):
+        saved, event, settings = current_strategy(body, request)
         try:
             updated = strategy_rules.move(saved, event, body.planet, body.index, body.start, body.target,
                                           body.reorder, time.time(), settings.get("event_margin_min", 60) * 60)

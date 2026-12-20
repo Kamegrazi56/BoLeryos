@@ -857,6 +857,25 @@ def test_drag_reorders_saved_excavations(ui):
     page.wait_for_function(f"document.querySelector('.plan-block.duration-3').dataset.start == {start + 6 * 3600 + 900}")
     page.reload()
     assert track.locator(".plan-block").first.inner_text() == "6 h"
+    block = track.locator(".duration-6")
+    box = block.bounding_box()
+    with page.expect_response("**/strategy/remove") as response:
+        block.click(button="right")
+    assert response.value.ok
+    page.wait_for_function("!document.querySelector('.plan-block.duration-6')")
+    assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [3]
+    page.click("#dig-add")
+    page.select_option("#dig-add-hours", "3")
+    row = track.locator(".plan-track")
+    row.scroll_into_view_if_needed()
+    # Le milieu du bloc retiré laisse la place à trois heures avant la fouille suivante.
+    left = row.bounding_box()["x"]
+    with page.expect_response("**/strategy/add") as response:
+        row.click(position={"x": box["x"] - left + box["width"] / 2, "y": 10})
+    assert response.value.ok, response.value.text()
+    page.reload()
+    page.wait_for_function("document.querySelectorAll('.plan-block.duration-3').length === 2")
+    assert [it["hours"] for it in store.strategy()["lanes"][0]["items"]] == [3, 3]
     assert not errors
 
 
