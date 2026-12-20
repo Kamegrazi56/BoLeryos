@@ -1,17 +1,29 @@
 """Scan sur un faux jeu et partage du budget entre les trois ressources."""
 
 import asyncio
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from fastapi import FastAPI
 
 from playwright.async_api import async_playwright
 
-from app.chest_calculator import SCAN, Snapshot, possible
+from app.chest_calculator import SCAN, Snapshot, Triple, install_chests, plan, possible
 
 
 def test_scan_and_shared_limits() -> None:
     scan = asyncio.run(fake_game_scan())
     assert scan.planet == "Colonie"
     assert scan.limits == {24: 0, 6: 1}
-    assert possible(scan, (11, 6, 1))
+    funded = plan(scan, (11, 6, 1))
+    assert funded["possible"] and funded["cost"] == 2
+    assert funded["uses"][1] == [0, 1, 0]
+    assert funded["buys"] == [[0, 0, 1]]
+    assert funded["missing"] == [0, 0, 0]
+    short = plan(scan, (11, 6, 2))
+    assert short["additional"] == 2 and short["missing"] == [0, 0, 1]
     assert not possible(scan, (11, 6, 2))
     assert possible(scan, (0, 0, 101)) is False
     scan.echoes = 202
@@ -51,3 +63,41 @@ async def fake_game_scan() -> Snapshot:
         for name in modules:
             await page.evaluate("name => import('/assets/' + name).then(() => null)", name)
         return Snapshot.model_validate(await page.evaluate(SCAN))
+
+
+def test_recalculate_uses_latest_read() -> None:
+    asyncio.run(check_overlapping_scans())
+
+
+async def check_overlapping_scans() -> None:
+    snapshot = await fake_game_scan()
+    readings = [snapshot.model_copy(update={"planet": name}) for name in ("A", "B")]
+    read = AsyncMock(side_effect=readings)
+    bot = SimpleNamespace(work=asyncio.Lock(), _page=SimpleNamespace(evaluate=read),
+                          supervisor=SimpleNamespace(game_blocker=lambda: None))
+    app = FastAPI()
+    install_chests(app, bot, lambda request: None)
+    started, release = Event(), Event()
+
+    def delayed_plan(scan: Snapshot, target: Triple) -> dict:
+        if scan.planet == "A":
+            started.set()
+            assert release.wait(5)
+        return plan(scan, target)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async def post(action: str) -> str:
+            result = await client.post(f"/api/tools/chests/{action}", json={"resources": [11, 6, 1]})
+            result.raise_for_status()
+            return result.json()["planet"]
+
+        with patch("app.chest_calculator.plan", delayed_plan):
+            first = asyncio.create_task(post("scan"))
+            try:
+                assert await asyncio.to_thread(started.wait, 5)
+                assert await post("scan") == "B"
+            finally:
+                release.set()
+            assert await first == "A"
+            assert await post("calculate") == "B"
+            assert read.await_count == 2

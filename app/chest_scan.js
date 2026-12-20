@@ -35,7 +35,7 @@ async () => {
       next.playerState.id !== state.id || next.playerState.activePlanetId !== planet.id) throw Error("Relevé incomplet.");
   snapshot.echoes = next.federationEchoShopEchoBalance;
   snapshot.offers = next.federationEchoShopCatalog.resources.map(({hours, echoCost}) => ({
-    cost: echoCost, gains: resources.map(key => Math.floor(daily[key] * hours / 24)),
+    hours, cost: echoCost, gains: resources.map(key => Math.floor(daily[key] * hours / 24)),
   }));
   return snapshot;
 }
