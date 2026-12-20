@@ -359,6 +359,9 @@ export default function ShipBuilder({ activeTab }) {
     }
   };
 
+  const enMillions = valeur => valeur == null || valeur === "" ? "" : String(Number(valeur) / 1_000_000);
+  const enUnites = millions => millions === "" ? "" : Math.round(Number(millions) * 1_000_000);
+
   // Ressources souhaitées : 0, 1, 2 ou 3 champs peuvent être remplis.
   const [coffreObjectifFer, setCoffreObjectifFer] = useState("");
   const [coffreObjectifCristal, setCoffreObjectifCristal] = useState("");
@@ -370,9 +373,9 @@ export default function ShipBuilder({ activeTab }) {
       const raw = localStorage.getItem("coffre-objectif-config");
       if (raw) {
         const parsed = JSON.parse(raw);
-        setCoffreObjectifFer(parsed.fer ?? "");
-        setCoffreObjectifCristal(parsed.cristal ?? "");
-        setCoffreObjectifEther(parsed.ether ?? "");
+        setCoffreObjectifFer(enMillions(parsed.fer));
+        setCoffreObjectifCristal(enMillions(parsed.cristal));
+        setCoffreObjectifEther(enMillions(parsed.ether));
       }
     } catch (err) {
       // pas de ressources souhaitées sauvegardées encore
@@ -383,7 +386,7 @@ export default function ShipBuilder({ activeTab }) {
     try {
       localStorage.setItem(
         "coffre-objectif-config",
-        JSON.stringify({ fer: coffreObjectifFer, cristal: coffreObjectifCristal, ether: coffreObjectifEther })
+        JSON.stringify({ fer: enUnites(coffreObjectifFer), cristal: enUnites(coffreObjectifCristal), ether: enUnites(coffreObjectifEther) })
       );
       setCoffreObjectifSavedAt(Date.now());
     } catch (err) {
@@ -5725,18 +5728,94 @@ export default function ShipBuilder({ activeTab }) {
 
         {activeTab === "coffres" && (
           <>
-            <p className="text-sm mb-10 leading-relaxed max-w-2xl" style={{ color: "var(--text-secondary)" }}>
-              Renseigne d'abord ce que rapporte un seul coffre de chaque durée (fer, cristal,
-              éther). Ces valeurs sont indépendantes les unes des autres et servent de base au
-              calcul du nombre de coffres nécessaires, ajouté dans un second temps.
-            </p>
+            <section
+              className="rounded-2xl p-6 mb-8 shadow-xl shadow-black/20 mt-8"
+              style={{ background: "linear-gradient(180deg, var(--bg-elevated) 0%, var(--bg-surface) 100%)", border: "1px solid rgba(255,255,255,0.06)" }}
+            >
+              <h2 className="text-xs font-bold mb-4 tracking-widest uppercase" style={{ color: "var(--accent)" }}>
+                1. Ressources souhaitées
+              </h2>
+              <p className="text-xs mb-4" style={{ color: "var(--text-muted)" }}>
+                Saisis les quantités en millions. Par exemple, 1,5 correspond à 1 500 000 unités. Laisse vides les ressources inutiles.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
+                    Fer souhaité (millions)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.000001"
+                    aria-label="Fer souhaité (millions)"
+                    value={coffreObjectifFer}
+                    onChange={(e) => setCoffreObjectifFer(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
+                    style={inputStyle}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
+                    Cristal souhaité (millions)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.000001"
+                    aria-label="Cristal souhaité (millions)"
+                    value={coffreObjectifCristal}
+                    onChange={(e) => setCoffreObjectifCristal(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
+                    style={inputStyle}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
+                    Éther souhaité (millions)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.000001"
+                    aria-label="Éther souhaité (millions)"
+                    value={coffreObjectifEther}
+                    onChange={(e) => setCoffreObjectifEther(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
+                    style={inputStyle}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 mt-4">
+                <button
+                  onClick={saveCoffreObjectif}
+                  className="px-4 py-2 rounded-lg text-sm font-medium hover:opacity-90"
+                  style={{ background: "var(--accent)", color: "var(--bg-base)" }}
+                >
+                  Enregistrer
+                </button>
+                <button
+                  onClick={resetCoffreObjectif}
+                  className="px-4 py-2 rounded-lg text-sm font-medium transition-opacity hover:opacity-90"
+                  style={{ background: "var(--border-strong)", color: "var(--state-warn)", border: "1px solid var(--border-strong)" }}
+                >
+                  Réinitialiser
+                </button>
+                {coffreObjectifSavedAt && (
+                  <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                    Enregistré à {new Date(coffreObjectifSavedAt).toLocaleTimeString()}
+                  </span>
+                )}
+              </div>
+            </section>
 
             <section
               className="rounded-2xl p-6 mb-8 shadow-xl shadow-black/20"
               style={{ background: "linear-gradient(180deg, var(--bg-elevated) 0%, var(--bg-surface) 100%)", border: "1px solid rgba(255,255,255,0.06)" }}
             >
               <h2 className="text-xs font-bold mb-4 tracking-widest uppercase" style={{ color: "var(--accent)" }}>
-                1. Rendement par coffre
+                2. Rendement par coffre
               </h2>
 
               <button type="button" disabled={lecture} onClick={scannerCoffres} className="rounded-lg px-4 py-2 mb-2" style={{background:"var(--accent)", color:"var(--on-accent)"}}>Scanner</button>
@@ -5857,83 +5936,6 @@ export default function ShipBuilder({ activeTab }) {
                 </span>
               )}
             </div>
-
-            <section
-              className="rounded-2xl p-6 mb-8 shadow-xl shadow-black/20 mt-8"
-              style={{ background: "linear-gradient(180deg, var(--bg-elevated) 0%, var(--bg-surface) 100%)", border: "1px solid rgba(255,255,255,0.06)" }}
-            >
-              <h2 className="text-xs font-bold mb-4 tracking-widest uppercase" style={{ color: "var(--accent)" }}>
-                2. Ressources souhaitées
-              </h2>
-              <p className="text-xs mb-4" style={{ color: "var(--text-muted)" }}>
-                Remplis une, deux ou les trois ressources selon ton besoin (laisse vide ce qui n'a
-                pas d'importance).
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                    Fer souhaité
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={coffreObjectifFer}
-                    onChange={(e) => setCoffreObjectifFer(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
-                    style={inputStyle}
-                  />
-                </div>
-                <div>
-                  <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                    Cristal souhaité
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={coffreObjectifCristal}
-                    onChange={(e) => setCoffreObjectifCristal(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
-                    style={inputStyle}
-                  />
-                </div>
-                <div>
-                  <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                    Éther souhaité
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={coffreObjectifEther}
-                    onChange={(e) => setCoffreObjectifEther(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
-                    style={inputStyle}
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 mt-4">
-                <button
-                  onClick={saveCoffreObjectif}
-                  className="px-4 py-2 rounded-lg text-sm font-medium hover:opacity-90"
-                  style={{ background: "var(--accent)", color: "var(--bg-base)" }}
-                >
-                  Enregistrer
-                </button>
-                <button
-                  onClick={resetCoffreObjectif}
-                  className="px-4 py-2 rounded-lg text-sm font-medium transition-opacity hover:opacity-90"
-                  style={{ background: "var(--border-strong)", color: "var(--state-warn)", border: "1px solid var(--border-strong)" }}
-                >
-                  Réinitialiser
-                </button>
-                {coffreObjectifSavedAt && (
-                  <span className="text-xs" style={{ color: "var(--text-muted)" }}>
-                    Enregistré à {new Date(coffreObjectifSavedAt).toLocaleTimeString()}
-                  </span>
-                )}
-              </div>
-            </section>
 
             <section
               className="rounded-2xl p-6 mb-8 shadow-xl shadow-black/20"
@@ -6077,7 +6079,7 @@ export default function ShipBuilder({ activeTab }) {
               </h2>
 
               <PlanCoffres
-                objectifs={[coffreObjectifFer, coffreObjectifCristal, coffreObjectifEther]}
+                objectifs={[coffreObjectifFer, coffreObjectifCristal, coffreObjectifEther].map(enUnites)}
                 stocks={[coffreStockFer, coffreStockCristal, coffreStockEther]}
                 capacites={scanCoffres?.planets.find(p => p.id === planeteChoisie)?.capacities}
                 inventaire={coffreInventaire} echos={coffreEchosDisponibles}
