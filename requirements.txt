@@ -5,3 +5,4 @@ tzdata==2026.6
 httpx==0.28.1
 cryptography==50.0.2
 websockets==17.4
+z3-solver==4.15.4.0

@@ -67,6 +67,7 @@ from .combat_recycle_routes import install_combat_recycle
 from .device_routes import install_devices
 from .points_routes import install_points
 from .foundry_routes import install_foundry
+from .chest_calculator import install_chests
 from .excavation_event_routes import install_excavation_event
 from .ruin_routes import install_ruins
 from .feature_hours import FEATURES as FEATURE_HOURS
@@ -452,6 +453,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install_discord(app, discord_store, discord, _check_origin)
     install_ruins(app, bot, _check_origin)
     install_foundry(app, bot, _check_origin)
+    install_chests(app, bot, _check_origin)
     install_combat_recycle(app, bot, _check_origin)
 
     @app.post("/api/explore/recording")

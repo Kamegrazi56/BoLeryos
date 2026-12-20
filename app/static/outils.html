@@ -30,6 +30,7 @@
     <aside class="side">
       <div class="tabs side-nav" role="tablist" aria-label="Outils" aria-orientation="vertical">
         <button type="button" role="tab" id="tab-equipage" data-tab="equipage" aria-controls="panel-equipage" aria-selected="true">Calculateur d’équipage</button>
+        <button type="button" role="tab" id="tab-coffres" data-tab="coffres" aria-controls="panel-coffres" aria-selected="false">Calculateur de coffres</button>
       </div>
     </aside>
     <div class="panels">
@@ -46,11 +47,25 @@
         <h3 id="crew-totals-title" hidden>Total d’équipage requis</h3>
         <div id="crew-totals" role="status"></div>
       </section>
+      <section hidden class="tabpanel card" id="panel-coffres" role="tabpanel" aria-labelledby="tab-coffres">
+        <header class="panel-head"><h2>Calculateur de coffres</h2></header>
+        <p>Indiquez le coût total sur votre planète active.</p>
+        <form id="chest-form">
+          <div class="row">
+            <label>Fer <input name="fer" type="number" min="0" max="9007199254740991" step="1" value="0" required></label>
+            <label>Cristal <input name="cristal" type="number" min="0" max="9007199254740991" step="1" value="0" required></label>
+            <label>Éther <input name="ether" type="number" min="0" max="9007199254740991" step="1" value="0" required></label>
+          </div>
+          <button type="submit">Scanner et calculer</button>
+        </form>
+        <p id="chest-result" role="status"></p>
+      </section>
     </div>
   </main>
   <script src="/static/instance.js"></script>
   <script src="/static/shell.js"></script>
   <script src="/static/side-tabs.js"></script>
+  <script src="/static/coffres.js"></script>
   <script src="/static/outils.js"></script>
 </body>
 </html>
