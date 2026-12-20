@@ -11,6 +11,7 @@
       tab.tabIndex = active ? 0 : -1;
       document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
     }
+    selected.dispatchEvent(new Event("outil-selectionne", { bubbles: true }));
     const hash = "#" + selected.dataset.tab;
     if (location.hash !== hash) history.replaceState(null, "", hash);
   }

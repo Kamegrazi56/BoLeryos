@@ -31,8 +31,17 @@
       <div class="tabs side-nav" role="tablist" aria-label="Outils" aria-orientation="vertical">
         <button type="button" role="tab" id="tab-equipage" data-tab="equipage" aria-controls="panel-equipage" aria-selected="true">Calculateur d’équipage</button>
         <button type="button" role="tab" id="tab-coffres" data-tab="coffres" aria-controls="panel-coffres" aria-selected="false">Calculateur de coffres</button>
+        <button type="button" role="tab" data-tab="manuel-boosts" data-atelier="boosts" id="tab-manuel-boosts" aria-controls="panel-manuel-boosts" aria-selected="false">Boosts technologiques</button>
+        <button type="button" role="tab" data-tab="manuel-concepteur" data-atelier="concepteur" id="tab-manuel-concepteur" aria-controls="panel-manuel-concepteur" aria-selected="false">Concepteur de vaisseau</button>
+        <button type="button" role="tab" data-tab="manuel-vaisseaux" data-atelier="vaisseaux" id="tab-manuel-vaisseaux" aria-controls="panel-manuel-vaisseaux" aria-selected="false">Bibliothèque de vaisseaux</button>
+        <button type="button" role="tab" data-tab="manuel-combat" data-atelier="combat" id="tab-manuel-combat" aria-controls="panel-manuel-combat" aria-selected="false">Simulateur de combat</button>
+        <button type="button" role="tab" data-tab="manuel-comparateur" data-atelier="comparateur" id="tab-manuel-comparateur" aria-controls="panel-manuel-comparateur" aria-selected="false">Comparateur de modèles</button>
+        <button type="button" role="tab" data-tab="manuel-bibliotheque" data-atelier="bibliotheque" id="tab-manuel-bibliotheque" aria-controls="panel-manuel-bibliotheque" aria-selected="false">Bibliothèque de composants</button>
+        <button type="button" role="tab" data-tab="manuel-recyclage" data-atelier="recyclage" id="tab-manuel-recyclage" aria-controls="panel-manuel-recyclage" aria-selected="false">Fret recyclage</button>
+        <button type="button" role="tab" data-tab="manuel-coffres" data-atelier="coffres" id="tab-manuel-coffres" aria-controls="panel-manuel-coffres" aria-selected="false">Calculateur coffre ressource</button>
+        <button type="button" role="tab" data-tab="manuel-fretpillier" data-atelier="fretpillier" id="tab-manuel-fretpillier" aria-controls="panel-manuel-fretpillier" aria-selected="false">Calculateur fret pillier</button>
+        <button type="button" role="tab" data-tab="manuel-coord-joueurs" data-atelier="coord-joueurs" id="tab-manuel-coord-joueurs" aria-controls="panel-manuel-coord-joueurs" aria-selected="false">Coord. Joueurs</button>
       </div>
-      <a href="/static/atelier-aleryos/index.html" target="_blank" rel="noopener">Ouvrir l’atelier Aleryos ↗</a>
     </aside>
     <div class="panels">
       <section class="tabpanel card" id="panel-equipage" role="tabpanel" aria-labelledby="tab-equipage">
@@ -66,10 +75,41 @@
         <p id="chest-result" role="status"></p>
         <div id="chest-plan"></div>
       </section>
+      <section hidden class="tabpanel card" id="panel-manuel-boosts" role="tabpanel" aria-labelledby="tab-manuel-boosts">
+        <header class="panel-head"><h2>Boosts technologiques</h2></header>
+      </section>
+      <section hidden class="tabpanel card" id="panel-manuel-concepteur" role="tabpanel" aria-labelledby="tab-manuel-concepteur">
+        <header class="panel-head"><h2>Concepteur de vaisseau</h2></header>
+      </section>
+      <section hidden class="tabpanel card" id="panel-manuel-vaisseaux" role="tabpanel" aria-labelledby="tab-manuel-vaisseaux">
+        <header class="panel-head"><h2>Bibliothèque de vaisseaux</h2></header>
+      </section>
+      <section hidden class="tabpanel card" id="panel-manuel-combat" role="tabpanel" aria-labelledby="tab-manuel-combat">
+        <header class="panel-head"><h2>Simulateur de combat</h2></header>
+      </section>
+      <section hidden class="tabpanel card" id="panel-manuel-comparateur" role="tabpanel" aria-labelledby="tab-manuel-comparateur">
+        <header class="panel-head"><h2>Comparateur de modèles</h2></header>
+      </section>
+      <section hidden class="tabpanel card" id="panel-manuel-bibliotheque" role="tabpanel" aria-labelledby="tab-manuel-bibliotheque">
+        <header class="panel-head"><h2>Bibliothèque de composants</h2></header>
+      </section>
+      <section hidden class="tabpanel card" id="panel-manuel-recyclage" role="tabpanel" aria-labelledby="tab-manuel-recyclage">
+        <header class="panel-head"><h2>Fret recyclage</h2></header>
+      </section>
+      <section hidden class="tabpanel card" id="panel-manuel-coffres" role="tabpanel" aria-labelledby="tab-manuel-coffres">
+        <header class="panel-head"><h2>Calculateur coffre ressource</h2></header>
+      </section>
+      <section hidden class="tabpanel card" id="panel-manuel-fretpillier" role="tabpanel" aria-labelledby="tab-manuel-fretpillier">
+        <header class="panel-head"><h2>Calculateur fret pillier</h2></header>
+      </section>
+      <section hidden class="tabpanel card" id="panel-manuel-coord-joueurs" role="tabpanel" aria-labelledby="tab-manuel-coord-joueurs">
+        <header class="panel-head"><h2>Coord. Joueurs</h2></header>
+      </section>
     </div>
   </main>
   <script src="/static/instance.js"></script>
   <script src="/static/shell.js"></script>
+  <script src="/static/atelier-navigation.js"></script>
   <script src="/static/side-tabs.js"></script>
   <script src="/static/coffres.js"></script>
   <script src="/static/outils.js"></script>
