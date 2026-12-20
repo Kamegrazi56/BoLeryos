@@ -67,14 +67,17 @@ async def fake_game_scan(workshop: bool = False) -> Snapshot | dict:
             from app.chest_calculator import workshop_read
             bot = SimpleNamespace(work=asyncio.Lock(), _page=page,
                                   supervisor=SimpleNamespace(game_blocker=lambda: None))
-            assert (await workshop_read(bot, "planets"))[1] == {"id": "3", "name": "Lune"}
-            return await workshop_read(bot, "atelier")
+            await page.evaluate("""async () => {
+                const store = await import('/assets/useGameStore-kxbyTCPg.js');
+                delete store.n.getState().playerState.planets;
+            }""")
+            return await workshop_read(bot)
         return Snapshot.model_validate(await page.evaluate(SCAN))
 
 
-def test_workshop_reads_all_planets_and_owned_chests() -> None:
+def test_workshop_reads_owned_chests_without_planets() -> None:
     data = asyncio.run(fake_game_scan(workshop=True))
-    assert data["active"] == "2" and data["planets"][1].stocks == (77, 42, 9)
+    assert "planets" not in data and "stocks" not in data
     assert data["limits"] == {6: 1, 24: 0}
     assert data["inventory"] == dict(h1=0, h6=20, h12=0, h24=1)
     assert data["echoes"] == 2 and data["offers"][6].gains == (6, 6, 6)
@@ -131,3 +134,21 @@ def test_workshop_minimizes_echoes_for_all_targets() -> None:
     data.resources = (18, 1, 0)
     result = workshop_plan(data)
     assert result["cost"] == 12 and result["missing"] == [0, 0, 0]
+
+
+def test_daily_limits_only_apply_to_owned_chests() -> None:
+    from app.chest_calculator import WorkshopPlan, workshop_plan
+
+    for hours, limit in ((6, 20), (24, 5)):
+        for remaining in (99, 0):
+            count = min(limit, remaining)
+            goal = (count + limit + 1) * hours
+            data = WorkshopPlan.model_validate(dict(
+                stocks=[0]*3, resources=[goal, 0, 0], capacities=[goal]*3, echoes=limit + 1,
+                offers=[dict(hours=h, cost=1, gains=[h if h == hours else 0]*3,
+                             usable=remaining if h == hours else 0) for h in (1, 6, 12, 24)],
+            ))
+            result = workshop_plan(data)
+            assert result["possible"]
+            assert sum(sum(row) for row in result["uses"]) == count
+            assert result["cost"] == limit + 1

@@ -64,7 +64,6 @@ def chest_groups(scan: Snapshot) -> list[dict]:
 def optimize(scan: "PlanningData", groups: list[dict], goal: Triple, budget: int | None) -> dict:
     ctx = z3.Context()
     solver = z3.Optimize(ctx=ctx)
-    solver.set(timeout=8000)
     stock = list(scan.stocks)
     uses, buys, costs = [], [], []
     for index, group in enumerate(groups):
@@ -124,7 +123,9 @@ class WorkshopPlan(PlanningData):
 
 
 def workshop_plan(data: WorkshopPlan) -> dict:
-    groups = [dict(usable=item.usable, gains=item.gains) for item in data.offers]
+    limits = {6: 20, 24: 5}
+    groups = [dict(usable=min(item.usable, limits.get(item.hours, item.usable)), gains=item.gains)
+              for item in data.offers]
     return funding_plan(data, data.resources, groups)
 
 
@@ -132,27 +133,20 @@ def possible(scan: Snapshot, target: Triple) -> bool | None:
     return plan(scan, target)["possible"]
 
 
-class PlanetStock(BaseModel):
-    capacities: Triple
-    id: str
-    name: str
-    stocks: Triple
+class WorkshopSnapshot(BaseModel):
+    inventory: list[Item]
+    limits: dict[int, Amount]
+    offers: Annotated[list[Offer], Field(min_length=1)]
+    echoes: Amount
 
 
-class WorkshopSnapshot(Snapshot):
-    active: str
-    planets: list[PlanetStock]
-
-
-async def workshop_read(bot, mode: str) -> list | dict:
+async def workshop_read(bot) -> dict:
     reason = bot.supervisor.game_blocker()
     if reason or bot.work.locked():
         raise HTTPException(409, detail=reason or "Une opération est en cours.")
     try:
         async with bot.work:
-            data = await asyncio.wait_for(bot._page.evaluate(SCAN, mode), 20)
-        if mode == "planets":
-            return data
+            data = await asyncio.wait_for(bot._page.evaluate(SCAN, "atelier"), 20)
         scan = WorkshopSnapshot.model_validate(data)
         offers = {item.hours: item for item in scan.offers}
         if set(offers) != {1, 6, 12, 24}:
@@ -160,7 +154,7 @@ async def workshop_read(bot, mode: str) -> list | dict:
         owned: Counter[str] = Counter()
         for item in scan.inventory:
             owned[item.type] += item.quantity
-        return dict(planets=scan.planets, active=scan.active, offers=offers, echoes=scan.echoes,
+        return dict(offers=offers, echoes=scan.echoes,
                     limits={hours: scan.limits[hours] for hours in (6, 24)},
                     inventory=dict(h1=owned["resource_chest_1h"], h6=owned["resource_chest_6h"],
                                    h12=owned["resource_chest_12h"], h24=owned["resource_chest"]))
@@ -177,15 +171,10 @@ def install_chests(app: FastAPI, bot, check_origin: Callable[[Request], None]) -
         except ValueError as exc:
             raise HTTPException(503, detail="Le coût minimal n’a pas pu être déterminé.") from exc
 
-    @app.get("/api/tools/chests/planets")
-    async def planets(request: Request) -> list:
-        check_origin(request)
-        return await workshop_read(bot, "planets")
-
     @app.post("/api/tools/chests/workshop")
     async def workshop(request: Request) -> dict:
         check_origin(request)
-        return await workshop_read(bot, "atelier")
+        return await workshop_read(bot)
 
     @app.post("/api/tools/chests/scan")
     async def scan_chests(target: Target, request: Request) -> dict:

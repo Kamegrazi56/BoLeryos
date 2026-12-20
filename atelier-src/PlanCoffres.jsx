@@ -10,7 +10,7 @@ function mouvements(quantites, offres, index) {
     : []).join(", ") || "Aucun";
 }
 
-export default function PlanCoffres({objectifs, stocks, capacites, inventaire, echos, quotas, types, base}) {
+export default function PlanCoffres({objectifs, stocks, inventaire, echos, quotas, types, base}) {
   const cible = objectifs.map(Number);
   const offres = types.map(t => ({
     hours: t.multiplier, cost: t.echo,
@@ -18,7 +18,7 @@ export default function PlanCoffres({objectifs, stocks, capacites, inventaire, e
     usable: Math.min(Number(inventaire[t.key]), quotas[t.multiplier] ?? Infinity),
   }));
   const body = cible.some(Boolean) ? JSON.stringify({
-    resources: cible, stocks: stocks.map(Number), capacities: capacites ?? cible,
+    resources: cible, stocks: stocks.map(Number), capacities: cible,
     echoes: Number(echos), offers: offres,
   }) : "";
   const [reponse, setReponse] = useState(null);

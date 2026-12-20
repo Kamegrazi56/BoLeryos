@@ -68,6 +68,7 @@ const fmtNum = (value, decimals = 0) => {
 // Les 4 durées de coffre de ressources : coût fixe en échos (non lié à la durée,
 // donc non calculable) et multiplicateur de durée (appliqué au rendement du
 // coffre 1h pour dériver le rendement des autres durées).
+const QUOTAS_COFFRES = {6: 20, 24: 5};
 const COFFRE_TYPES = [
   { key: "h1", label: "Coffre 1h", echo: 2, multiplier: 1 },
   { key: "h6", label: "Coffre 6h", echo: 8, multiplier: 6 },
@@ -275,47 +276,30 @@ export default function ShipBuilder({ activeTab }) {
   // --- Calculateur coffre ressource : seul le coffre 1h se remplit, les autres
   // durées (6h/12h/24h) sont dérivées en multipliant par la durée. ---
   const [coffreValues, setCoffreValues] = useState({ fer: "", cristal: "", ether: "" });
-  const [scanCoffres, setScanCoffres] = useState(null);
+  const [offresCoffres, setOffresCoffres] = useState(null);
   const [quotasOuverture, setQuotasOuverture] = useState(null);
-  const [planetes, setPlanetes] = useState([]);
-  const [planeteChoisie, setPlaneteChoisie] = useState("");
   const [lecture, setLecture] = useState(false);
   const [messageScan, setMessageScan] = useState("");
-  useEffect(() => {
-    if (activeTab !== "coffres") return;
-    const controller = new AbortController();
-    fetch("/api/tools/chests/planets", {signal: controller.signal})
-      .then(async response => {
-        if (response.ok) setPlanetes(await response.json());
-      }).catch(() => { /* Le scan complet fournit aussi la liste. */ });
-    return () => controller.abort();
-  }, [activeTab]);
-
-  function remplirStock(planete) {
-    setCoffreStockFer(planete.stocks[0]);
-    setCoffreStockCristal(planete.stocks[1]);
-    setCoffreStockEther(planete.stocks[2]);
-  }
 
   async function scannerCoffres() {
     setLecture(true);
-    setMessageScan("Lecture de la Fédération, de l’inventaire et des planètes…");
+    setMessageScan("Lecture de la Fédération et de l’inventaire…");
     try {
       const response = await fetch("/api/tools/chests/workshop", {method: "POST"});
       const data = await response.json();
       if (!response.ok) throw Error(data.detail || "Scan impossible.");
-      const planete = data.planets.find(p => p.id === (planeteChoisie || data.active));
-      setPlanetes(data.planets);
-      if (!planete) throw Error("Choisis une planète disponible puis relance le scan.");
       const [fer, cristal, ether] = data.offers[1].gains;
       setCoffreValues({fer, cristal, ether});
-      setScanCoffres(data);
+      setOffresCoffres(data.offers);
       setQuotasOuverture(data.limits);
-      setPlaneteChoisie(planete.id);
-      remplirStock(planete);
       setCoffreInventaire(data.inventory);
       setCoffreEchosDisponibles(data.echoes);
-      setMessageScan("Relevé de la Fédération et de l’inventaire disponible.");
+      try {
+        localStorage.setItem("coffre-config", JSON.stringify({h1: {fer, cristal, ether}, offres: data.offers}));
+        setMessageScan("Relevé disponible. Rendements enregistrés dans ce navigateur.");
+      } catch {
+        setMessageScan("Relevé disponible. Le navigateur n’a pas pu enregistrer les rendements.");
+      }
     } catch (error) {
       setMessageScan(error.message || "Scan impossible.");
     } finally {
@@ -324,10 +308,9 @@ export default function ShipBuilder({ activeTab }) {
   }
 
   const typesCoffres = useMemo(() => COFFRE_TYPES.map(type => {
-    const offre = scanCoffres?.offers[type.multiplier];
+    const offre = offresCoffres?.[type.multiplier];
     return offre ? {...type, echo: offre.cost, gains: offre.gains} : type;
-  }), [scanCoffres]);
-  const [coffresSavedAt, setCoffresSavedAt] = useState(null);
+  }), [offresCoffres]);
 
   useEffect(() => {
     try {
@@ -338,6 +321,7 @@ export default function ShipBuilder({ activeTab }) {
         // seul h1 reste pertinent désormais, les autres durées sont calculées.
         const base = parsed.h1 ?? parsed;
         setCoffreValues((prev) => ({ ...prev, ...base }));
+        setOffresCoffres(parsed.offres ?? null);
       }
     } catch (err) {
       // pas de configuration de coffres sauvegardée encore
@@ -345,18 +329,9 @@ export default function ShipBuilder({ activeTab }) {
   }, []);
 
   const updateCoffreField = (field, value) => {
-    setScanCoffres(null);
+    setOffresCoffres(null);
     setMessageScan("");
     setCoffreValues((prev) => ({ ...prev, [field]: value }));
-  };
-
-  const saveCoffreValues = () => {
-    try {
-      localStorage.setItem("coffre-config", JSON.stringify(coffreValues));
-      setCoffresSavedAt(Date.now());
-    } catch (errSave) {
-      // stockage indisponible (mode privé, quota...) — on ignore silencieusement
-    }
   };
 
   const enMillions = valeur => valeur == null || valeur === "" ? "" : String(Number(valeur) / 1_000_000);
@@ -406,7 +381,7 @@ export default function ShipBuilder({ activeTab }) {
     }
   };
 
-  // Mes données : ce que je possède déjà (ressources brutes, coffres, échos).
+  // Mes données : ce que je possède déjà (stocks en millions, coffres, échos).
   const [coffreStockFer, setCoffreStockFer] = useState("");
   const [coffreStockCristal, setCoffreStockCristal] = useState("");
   const [coffreStockEther, setCoffreStockEther] = useState("");
@@ -423,9 +398,9 @@ export default function ShipBuilder({ activeTab }) {
       const raw = localStorage.getItem("coffre-mesdonnees-config");
       if (raw) {
         const parsed = JSON.parse(raw);
-        setCoffreStockFer(parsed.stockFer ?? "");
-        setCoffreStockCristal(parsed.stockCristal ?? "");
-        setCoffreStockEther(parsed.stockEther ?? "");
+        setCoffreStockFer(enMillions(parsed.stockFer));
+        setCoffreStockCristal(enMillions(parsed.stockCristal));
+        setCoffreStockEther(enMillions(parsed.stockEther));
         setCoffreInventaire((prev) => ({ ...prev, ...parsed.inventaire }));
         setCoffreEchosDisponibles(parsed.echos ?? "");
       }
@@ -439,9 +414,9 @@ export default function ShipBuilder({ activeTab }) {
       localStorage.setItem(
         "coffre-mesdonnees-config",
         JSON.stringify({
-          stockFer: coffreStockFer,
-          stockCristal: coffreStockCristal,
-          stockEther: coffreStockEther,
+          stockFer: enUnites(coffreStockFer),
+          stockCristal: enUnites(coffreStockCristal),
+          stockEther: enUnites(coffreStockEther),
           inventaire: coffreInventaire,
           echos: coffreEchosDisponibles,
         })
@@ -466,10 +441,7 @@ export default function ShipBuilder({ activeTab }) {
     }
   };
 
-  // Limite de jeu : un joueur ne peut ouvrir que 10 coffres 24h par jour.
-  // Cette limite est partagée entre toutes les ressources (un coffre 24h
-  // utilisé pour du fer n'est plus disponible pour le cristal ou l'éther).
-  const COFFRE_24H_CAP_JOUR = 10;
+
 
   // --- Calculateur fret pillier : fret d'un Cargo + quantité par ressource ---
   const [cargoFret, setCargoFret] = useState("");
@@ -5922,21 +5894,6 @@ export default function ShipBuilder({ activeTab }) {
               </div>
             </section>
 
-            <div className="flex items-center gap-3">
-              <button
-                onClick={saveCoffreValues}
-                className="px-4 py-2 rounded-lg text-sm font-medium hover:opacity-90"
-                style={{ background: "var(--accent)", color: "var(--bg-base)" }}
-              >
-                Enregistrer
-              </button>
-              {coffresSavedAt && (
-                <span className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Enregistré à {new Date(coffresSavedAt).toLocaleTimeString()}
-                </span>
-              )}
-            </div>
-
             <section
               className="rounded-2xl p-6 mb-8 shadow-xl shadow-black/20"
               style={{ background: "linear-gradient(180deg, var(--bg-elevated) 0%, var(--bg-surface) 100%)", border: "1px solid rgba(255,255,255,0.06)" }}
@@ -5944,22 +5901,9 @@ export default function ShipBuilder({ activeTab }) {
               <h2 className="text-xs font-bold mb-4 tracking-widest uppercase" style={{ color: "var(--accent)" }}>
                 3. Mes données
               </h2>
-              <label className="block mb-4">Planète pour les ressources en stock
-                <select style={inputStyle} value={planeteChoisie} disabled={lecture} onChange={event => {
-                  const id = event.target.value;
-                  setPlaneteChoisie(id);
-                  const releve = scanCoffres?.planets.find(p => p.id === id);
-                  if (releve) remplirStock(releve);
-                  else setMessageScan("Lance le scan pour actualiser les stocks.");
-                }}>
-                  <option value="" disabled>Planète active par défaut</option>
-                  {planetes.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-              </label>
               <p className="text-xs mb-4" style={{ color: "var(--text-muted)" }}>
-                Ce que tu possèdes déjà : ressources en stock, coffres non ouverts, et échos
-                disponibles. Le plan (partie 4) utilise en priorité ton stock, puis tes coffres,
-                puis achète le reste avec tes échos.
+                Saisis tes stocks en millions. Par exemple, 1,5 correspond à 1 500 000 unités.
+                Le scan met à jour tes coffres et tes échos en conservant ta saisie.
               </p>
 
               <p className="text-[11px] uppercase tracking-wide mb-2" style={{ color: "var(--text-muted)" }}>
@@ -5968,11 +5912,13 @@ export default function ShipBuilder({ activeTab }) {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
                 <div>
                   <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                    Fer
+                    Fer en stock (millions)
                   </label>
                   <input
                     type="number"
                     min="0"
+                    step="0.000001"
+                    aria-label="Fer en stock (millions)"
                     value={coffreStockFer}
                     onChange={(e) => setCoffreStockFer(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
@@ -5981,11 +5927,13 @@ export default function ShipBuilder({ activeTab }) {
                 </div>
                 <div>
                   <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                    Cristal
+                    Cristal en stock (millions)
                   </label>
                   <input
                     type="number"
                     min="0"
+                    step="0.000001"
+                    aria-label="Cristal en stock (millions)"
                     value={coffreStockCristal}
                     onChange={(e) => setCoffreStockCristal(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
@@ -5994,11 +5942,13 @@ export default function ShipBuilder({ activeTab }) {
                 </div>
                 <div>
                   <label className="text-xs block mb-1" style={{ color: "var(--text-muted)" }}>
-                    Éther
+                    Éther en stock (millions)
                   </label>
                   <input
                     type="number"
                     min="0"
+                    step="0.000001"
+                    aria-label="Éther en stock (millions)"
                     value={coffreStockEther}
                     onChange={(e) => setCoffreStockEther(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg text-sm outline-none transition-shadow duration-150 focus:ring-2 focus:ring-[var(--accent)]/40"
@@ -6030,7 +5980,7 @@ export default function ShipBuilder({ activeTab }) {
               <p className="text-[11px] mb-5" style={{ color: "var(--text-muted)" }}>
                 {quotasOuverture
                   ? `Ouvertures restantes au dernier scan : 6 h — ${quotasOuverture[6]} ; 24 h — ${quotasOuverture[24]}.`
-                  : `Calcul manuel : limite de ${COFFRE_24H_CAP_JOUR} coffres de 24 h. Scanne pour appliquer les quotas disponibles.`}
+                  : `Coffres en stock : ${QUOTAS_COFFRES[6]} ouvertures de 6 h et ${QUOTAS_COFFRES[24]} de 24 h par jour. Scanne pour déduire les ouvertures déjà effectuées.`}
               </p>
 
               <p className="text-[11px] uppercase tracking-wide mb-2" style={{ color: "var(--text-muted)" }}>
@@ -6080,10 +6030,9 @@ export default function ShipBuilder({ activeTab }) {
 
               <PlanCoffres
                 objectifs={[coffreObjectifFer, coffreObjectifCristal, coffreObjectifEther].map(enUnites)}
-                stocks={[coffreStockFer, coffreStockCristal, coffreStockEther]}
-                capacites={scanCoffres?.planets.find(p => p.id === planeteChoisie)?.capacities}
+                stocks={[coffreStockFer, coffreStockCristal, coffreStockEther].map(enUnites)}
                 inventaire={coffreInventaire} echos={coffreEchosDisponibles}
-                quotas={quotasOuverture ?? {24: COFFRE_24H_CAP_JOUR}}
+                quotas={quotasOuverture ?? QUOTAS_COFFRES}
                 types={typesCoffres} base={coffreValues}
               />
             </section>
