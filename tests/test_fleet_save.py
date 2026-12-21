@@ -283,3 +283,46 @@ def test_refused_or_changed_cargo(game_client, game, disabled: bool) -> None:
         assert "Équipage insuffisant" in summary, summary
     else:
         assert "modifiée" in summary and "Fer 7" in summary, summary
+
+
+@pytest.mark.parametrize("mode", ["kael", "repeated", "increase"])
+def test_kael_cargo_clamped(game_client, game, mode: str) -> None:
+    """Reproduit la saisie 40/27/229 relue 23/0/229 sur Kael sans avertissement."""
+    from app.fleet_save_settings import SaveSettings
+
+    game.set_stocks(0, Fer=40, Cristal=27, Éther=229)
+    c = game_client
+    bot = c.app.state.bot
+    c.post("/api/planets/scan")
+    names = ["8-50-Concorde", "6-79-Egide"]
+    bot.fleet_save.config.replace(SaveSettings(planets=names, combat=[], carriers=[">Lentus"],
+                                              minutes=120, play={}))
+    c.portal.call(bot._page.add_init_script, """
+        document.addEventListener('input', event => {
+            const field = event.target;
+            if (field.dataset.r !== 'Éther') return;
+            if ('MODE' === 'repeated' && Number(field.value) > 20) {
+                field.value = '20';
+                window.clamped = true;
+                return;
+            }
+            if (field.value !== '229') return;
+            const fer = document.querySelector('[data-r="Fer"]');
+            const cristal = document.querySelector('[data-r="Cristal"]');
+            if (fer.value !== '40' || cristal.value !== '27') return;
+            ui.form.cargo.Fer = 'MODE' === 'increase' ? '41' : '23';
+            ui.form.cargo.Cristal = '';
+            window.clamped = true;
+        }, true);
+    """.replace("MODE", mode))
+    summary = c.portal.call(bot.fleet_save.run_pass, names[0])
+    assert c.portal.call(bot._page.evaluate, "Boolean(window.clamped)"), summary
+    if mode == "increase":
+        assert "modifiée" in summary and not game.actions(), summary
+        return
+    assert "en vol" in summary, summary
+    flight, = game.actions()
+    if mode == "repeated":
+        assert sum(flight["cargo"].values()) == 18 and flight["cargo"]["Éther"] <= 20
+    else:
+        assert flight["cargo"] == {"Fer": 20, "Cristal": 14, "Éther": 114}

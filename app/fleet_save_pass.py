@@ -48,6 +48,14 @@ class LaunchRefused(GameUiError):
     """Refus avant tout clic, sans ambiguïté sur le départ."""
 
 
+class CargoLimited(Exception):
+    """Le jeu a diminué une quantité pendant le remplissage."""
+
+    def __init__(self, wanted: dict[str, int]) -> None:
+        super().__init__("cargaison plafonnée")
+        self.wanted = wanted
+
+
 def quantities(values: dict) -> str:
     return ", ".join(f"{key} {value}" for key, value in values.items() if value) or "aucune"
 
@@ -228,8 +236,20 @@ class FleetSavePass(TransportPass):
         return await self._prepare_cargo(wanted, reason == "attaque")
 
     async def _prepare_cargo(self, wanted: dict[str, int], urgent: bool) -> dict[str, int]:
+        retries = 5
+        while True:
+            try:
+                return await self._try_cargo(wanted, urgent)
+            except CargoLimited as exc:
+                volume = sum(exc.wanted.values()) // 2
+                if not volume or not retries:
+                    raise await self._refusal("cargaison modifiée malgré la réduction", exc.wanted) from exc
+                retries -= 1
+                wanted = reduced_cargo(exc.wanted, volume)
+                self.bot.log(f"Fleet Save : cargaison plafonnée, nouvel essai avec {volume} unités.", event=True)
+
+    async def _try_cargo(self, wanted: dict[str, int], urgent: bool) -> dict[str, int]:
         await self._fill_cargo(wanted)
-        await asyncio.sleep(TARGET_CHECK_SECONDS)
         go = self.page.locator(LAUNCH_IDS["FLEET"])
         if not await self.page.evaluate(FUEL_FULL_JS):
             ready, why = await self._ready(wanted, go)
@@ -267,7 +287,7 @@ class FleetSavePass(TransportPass):
                 break
             volume = 1 if attempt == 1 and not low else (low + high) // 2
             candidate = reduced_cargo(wanted, volume)
-            await self._adjust_cargo(current, candidate)
+            await self._fill_cargo(candidate)
             current = candidate
             if await self.page.evaluate(FUEL_FULL_JS):
                 high = volume
@@ -279,20 +299,44 @@ class FleetSavePass(TransportPass):
             raise await self._refusal("soute insuffisante pour le carburant même avec une seule unité", wanted)
         best = reduced_cargo(wanted, low)
         if best != current:
-            await self._adjust_cargo(current, best)
+            await self._fill_cargo(best)
         self.bot.log(f"Fleet Save : cargaison réduite de {sum(wanted.values())} à {low} unités pour le carburant.",
                      event=True)
         return best
 
-    async def _adjust_cargo(self, previous: dict[str, int], wanted: dict[str, int]) -> None:
-        # Retirer avant d'ajouter pour éviter un plafonnement temporaire par le jeu.
-        for key in sorted(RESOURCES, key=lambda k: wanted.get(k, 0) - previous.get(k, 0)):
-            if wanted.get(key) == previous.get(key):
+    async def _read_cargo(self) -> dict[str, int]:
+        fields = self.page.locator('main input[aria-label^="Cargaison : "]:visible')
+        rows = await fields.evaluate_all(
+            "nodes => nodes.map(n => [n.getAttribute('aria-label').slice('Cargaison : '.length), n.value])")
+        if len(rows) != len(RESOURCES) or {key for key, _ in rows} != set(RESOURCES):
+            raise LaunchRefused("champs de cargaison incomplets ou ambigus")
+        try:
+            return {key: int(parse_amount(raw)) if raw.strip() else 0 for key, raw in rows}
+        except ValueError as exc:
+            raise LaunchRefused("quantité de cargaison illisible") from exc
+
+    async def _check_cargo(self, expected: dict, wanted: dict) -> None:
+        actual = await self._read_cargo()
+        if any(value < 0 or value > expected[key] for key, value in actual.items()):
+            raise await self._refusal("cargaison modifiée", wanted)
+        if actual != expected:
+            raise CargoLimited(wanted)
+
+    async def _fill_cargo(self, wanted: dict[str, int]) -> None:
+        # Repartir des valeurs réelles et libérer de la place avant les ajouts.
+        expected = await self._read_cargo()
+        for key in sorted(RESOURCES, key=lambda k: min(0, wanted.get(k, 0) - expected[k])):
+            qty = wanted.get(key, 0)
+            if qty == expected[key]:
                 continue
             await self._guard()
             field = self.page.get_by_label(f"Cargaison : {key}", exact=True)
-            await field.fill(str(wanted[key]) if key in wanted else "", timeout=3000)
+            await field.fill(str(qty) if qty else "", timeout=3000)
+            expected[key] = qty
+            # Sur Kael, une saisie peut aussi modifier les autres ressources.
+            await self._check_cargo(expected, wanted)
         await asyncio.sleep(TARGET_CHECK_SECONDS)
+        await self._check_cargo(expected, wanted)
 
     async def _verify_form(self, counts: dict, sent: dict) -> None:
         """Une sélection résiduelle ou plafonnée par le jeu ne doit pas partir."""
