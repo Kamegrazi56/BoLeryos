@@ -458,13 +458,22 @@
 
     <section class="tabpanel card" id="panel-fleet-save" role="tabpanel" aria-labelledby="tab-fleet-save" hidden>
       <header class="panel-head"><div><p class="eyebrow">Opérations</p><h2>Fleet Save</h2></div><div class="fhead-slot" data-feature-head="fleet_save"></div></header>
-      <p>Les vaisseaux sélectionnés partent dans les deux sens. En cas d’attaque détectée, le bot tente de les évacuer même pendant vos créneaux de jeu.</p>
-      <div class="row"><label>Planète A <select id="fs-a"></select></label> ⇄ <label>Planète B <select id="fs-b"></select></label><button id="fs-scan" class="secondary">Scanner les vaisseaux</button></div>
+      <div class="row"><label>Destination <select id="fs-mode"><option value="auto">Automatique selon le trajet</option><option value="fixed">Liaison fixe</option></select></label>
+        <span id="fs-pair" hidden><label>Planète A <select id="fs-a"></select></label> ⇄ <label>Planète B <select id="fs-b"></select></label></span>
+        <button id="fs-scan" class="secondary">Scanner les vaisseaux</button></div>
+      <p id="fs-info" class="muted">Toutes les colonies scannées sont prises en compte. Priorité au vol direct, sinon rappel automatique. Les contrôles et rappels peuvent avoir lieu hors planning si le bot reste sur ON.</p>
       <div id="fs-ships"></div>
       <div class="row"><label>Délai de réserve (minutes) <input type="number" min="0" max="10080" id="fs-min" value="120"></label>Si le chantier finit dans ce délai et avant le prochain arrêt.</div>
-      <h3>Garder la flotte de combat à quai</h3><p class="muted">Heure de Paris. Sans créneau, départ automatique à chaque passage. Un vol en cours peut dépasser un créneau ou un arrêt.</p>
+      <h3>Garder la flotte de combat à quai</h3><p class="muted">Heure de Paris. Sans créneau, départ automatique à chaque passage. En mode automatique, le bot vise une arrivée avant votre prochaine session. En cas d’attaque, la fuite est prioritaire.</p>
       <div id="fs-grid"></div>
-      <div class="row actions"><button id="fs-save">Enregistrer</button><button class="secondary" id="fs-go">Départ manuel A → B</button><button class="secondary" id="fs-back">Départ manuel B → A</button><p id="fs-status" role="status" class="msg"></p></div>
+      <button id="fs-save">Enregistrer</button>
+      <h3>Départ manuel</h3>
+      <div id="fs-manual"><div class="row">
+        <label>Départ <select id="fs-origin"></select></label>
+        <label>Arrivée souhaitée à Paris (facultatif) <input id="fs-arrival" type="datetime-local"></label>
+        <label><input id="fs-single" type="checkbox"> Un seul vaisseau du modèle sélectionné</label>
+      </div><p class="muted">Avec une heure souhaitée, le bot vise une arrivée à cinq minutes près. Sans trajet compatible, aucun départ.</p></div>
+      <div class="row actions"><button class="secondary" id="fs-go">Départ manuel A → B</button><button class="secondary" id="fs-back">Départ manuel B → A</button><p id="fs-status" role="status" class="msg"></p></div>
     </section>
     <section class="tabpanel card" id="panel-foundry" role="tabpanel" aria-labelledby="tab-foundry" hidden>
       <header class="panel-head">

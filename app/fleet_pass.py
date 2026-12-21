@@ -234,6 +234,8 @@ class FleetPass(ConstructionPass):
     async def run_pass(self) -> str:
         now = time.time()
         due = [r for r in self.store.pending() if (r.get("next_check") or 0) <= now]
+        if any(r.get("fleet_save") for r in due):
+            due = [r for r in due if r.get("fleet_save")]
         if not due:
             nxt = self.store.next_check()
             return "aucun retour de flotte à faire maintenant" + (f" (prochain contrôle le {when(nxt)})" if nxt else "")
@@ -266,6 +268,10 @@ class FleetPass(ConstructionPass):
             fleet = match_fleet([build_fleet(c, time.time()) for c in cards], recall["fleet"]["key"], recall["fleet"].get("arrival_at"))
         if fleet is None:
             return self._finish(recall, "failed", "flotte introuvable dans les Capteurs (déjà rentrée ou arrivée ?)")
+        if recall.get("fleet_save"):
+            same = [c for c in cards if build_fleet(c, time.time())["key"] == recall["fleet"]["key"]]
+            if len(same) != 1:
+                return self._finish(recall, "failed", "plusieurs transports sur ce trajet, rappel ambigu")
         if EXCLUDED.search(fleet["text"]) or not fleet["can_recall"]:
             return self._finish(recall, "failed", "cette flotte ne peut plus être rappelée")
         dialog = await self._open_return_dialog(fleet["index"])
@@ -398,6 +404,8 @@ class FleetPass(ConstructionPass):
         page = self.page
         button = page.locator("[role=dialog]").last.get_by_role("button", name=name, exact=True)
         await self._guard()
+        if recall.get("fleet_save") and not self.bot.scheduler.on:
+            raise Interrupted("bot arrêté")
         clicked = time.time()
         if not await self._armed_click(button):
             await self._click_retry(button)

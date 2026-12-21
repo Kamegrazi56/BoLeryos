@@ -363,7 +363,7 @@ class BotSession:
         ouvert tant qu'une fonctionnalité activée a la case « Fonctionner hors planning » : elle seule travaille alors."""
         reason = self._planning_off()
         if reason and (self.scheduler.store.any_ignores_planning() or self.errant_scan.running or self.quest_pass.scanning
-                       or self._event_keeps_game_open()):
+                       or self._event_keeps_game_open() or self.fleets.save_due(ahead=120)):
             return None  # un scan des Errants ou un relevé des quêtes en cours garde le jeu ouvert (il le rouvre s'il était fermé) puis le rend
         return reason
 

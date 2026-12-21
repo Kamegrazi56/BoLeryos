@@ -543,7 +543,7 @@ function trForm(p) {
     + `<button type="button" aria-label="Vos colonies">VOS COLONIES</button>${colonies}</div>`
     + `<div><h3>2. Composition</h3><button type="button" id="models-btn">Modèles</button>${rows}</div><button type="button">Mobilisation générale</button>`
     + `<div><h3>3. Logistique et chargement</h3><span>Capacité de soute</span><span>${int(shown)} m³</span><span>Espace libre : ${int(shown - 480 * crew)} m³</span>${cargo}`
-    + `<span>Temps de trajet</span><span>${ok && fleet ? '00:37:14' : '—'}</span>`
+    + `<span>Temps de trajet</span><span>${ok && fleet ? (state.flight_times ? fmtClock(state.flight_times[f.target]) : '00:37:14') : '—'}</span>`
     + warning + `<button type="button" ${fleet ? 'id="raid-launch-btn"' : 'id="pillars-launch-btn"'} ${ok ? '' : 'disabled'}>${label}</button></div>` + dialog;
 }
 // Fonderie (relevé du vrai jeu, Kael 08/12) : carte « Attaque groupée » dans Opérations et page Recyclage (Débris, Cible, Recycleur I / II).
@@ -1635,6 +1635,12 @@ def create_mock_game() -> FastAPI:
                 dest["stocks"][k] += v
         if body["method"] == "FLEET":
             g["exc"]["other_missions"] += 1
+            if g.get("flight_times"):
+                move = _movement("Transport", (planet["name"], planet["coords"], "KameGrazi"),
+                                 (dest["name"], dest["coords"], "KameGrazi"))
+                units = sum(int(q or 0) for q in body["units"].values())
+                move.update(start=time.time(), end=time.time() + g["flight_times"][body["target"]], units=f"{units} U")
+                g["movements"].append(move)
         g["actions"].append({"kind": "transport", "planet": planet["name"], "target": dest["name"], "method": body["method"],
                              "cargo": cargo, "units": body["units"]})
         return {"ok": True}
@@ -1877,7 +1883,7 @@ def create_mock_game() -> FastAPI:
         app.state.game = initial_state()
         patch = await request.json() if (await request.body()) else {}
         g = app.state.game
-        for key in ("close_on_select", "no_debit", "popup_after_click", "require_auth", "slow_build", "slow_tabs", "long_warning", "wipe_target", "empire_reversed", "planet_rows", "cost_labels", "route_names", "queue_seconds", "no_caps"):
+        for key in ("flight_times", "close_on_select", "no_debit", "popup_after_click", "require_auth", "slow_build", "slow_tabs", "long_warning", "wipe_target", "empire_reversed", "planet_rows", "cost_labels", "route_names", "queue_seconds", "no_caps"):
             if key in patch:
                 g[key] = patch[key]
         for index, levels in (patch.get("levels") or {}).items():  # niveaux de bâtiments imposés : {index de planète: {nom: niveau}}

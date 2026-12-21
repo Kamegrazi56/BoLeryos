@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 from datetime import datetime
 
 from playwright.async_api import Error as BrowserError
@@ -12,6 +13,9 @@ from . import human, planning
 from .attacks import incoming_attacks
 from .constructions import MODE_ORDER, mode_of
 from .fleet_save import cargo, combat_departure, new_transport, reduced_cargo, reserve_needed
+from .fleet_save_routes import LEAD, Route, allowed, choose, local
+from .fleets import MAX_RECALLS, FleetError, when
+from .transporter import TRAVEL_TIME_JS, parse_travel
 from .fleet_save_settings import SaveSettings, SaveStore
 from .numbers import norm, parse_amount
 from .planets import GameUiError, Interrupted
@@ -98,38 +102,44 @@ class FleetSavePass(TransportPass):
                                 bot_on=self.active(), threatened=threat, manual=manual)
 
     async def run_pass(self, manual: str = "", attacks: list[dict] | None = None,
-                       movements: list[dict] | None = None) -> str:
+                       movements: list[dict] | None = None, requested: float | None = None,
+                       single: bool = False) -> str:
         s = self.config.settings
         if not s:
             return self.config.error or "Choisissez les planètes et les vaisseaux dans Fleet Save."
         if not manual and not self.active():
             return "Fleet Save en pause"
         planets = self.planets()
-        if not set(s.planets) <= planets.keys() or len({planets[p] for p in s.planets}) != 2:
+        scope = s.planets or list(planets)
+        if len(scope) < 2 or len({planets.get(p) for p in scope if p in planets}) != len(scope):
+            return "Relancez le scan des planètes."
+        if not s.planets and not self._open_now():
+            return "Départ suspendu — bot arrêté ou hors planning."
+        if manual and manual not in scope:
             return "Liaison inconnue, relancez le scan des planètes."
         emergency = attacks is not None
         try:
             if movements is None:
                 movements = await self.bot.attack_alert._read()
-            if not manual and not emergency:
+            if not emergency and (not manual or not s.planets):
                 attacks = incoming_attacks(movements, set(planets.values()))
             threats = {a["destination"]["coords"] for a in attacks or []}
-            origins = [manual] if manual else sorted(s.planets, key=lambda p: planets[p] not in threats)
+            origins = [manual] if manual else sorted(scope, key=lambda p: planets[p] not in threats)
             notes = []
             for origin in origins:
-                target = next(p for p in s.planets if p != origin)
+                targets = [p for p in scope if p != origin and planets[p] not in threats]
                 threat = planets[origin] in threats
                 if emergency and not threat:
                     continue
-                if planets[target] in threats:
-                    notes.append(f"{target} sous attaque, destination écartée")
+                if not targets:
+                    notes.append(f"{origin} — aucune destination hors attaque")
                     continue
                 reason = self.reason(s, threat, bool(manual))
                 if not reason and not s.carriers:
                     notes.append(f"{origin} en créneau de jeu")
                     continue
-                detail = await self._departure(s, origin, target, reason, movements)
-                notes.append(f"{origin} → {target} : {detail}")
+                detail = await self._departure(s, origin, targets, reason, movements, requested, single)
+                notes.append(f"{origin} — {detail}")
                 if threat and not detail.endswith("(attaque)"):
                     self.bot.log(f"Fleet Save sous attaque : {notes[-1]}", "warn", event=True)
             return " · ".join(notes)
@@ -173,8 +183,8 @@ class FleetSavePass(TransportPass):
                 raise GameUiError(f"coût de {b._labels[key]} illisible") from exc
         return {}
 
-    async def _departure(self, s: SaveSettings, origin: str, target: str, reason: str | None,
-                         movements: list[dict]) -> str:
+    async def _departure(self, s: SaveSettings, origin: str, targets: list[str], reason: str | None,
+                         movements: list[dict], requested: float | None, single: bool) -> str:
         if origin in self.uncertain:
             return "départ incertain, vérifiez le jeu puis enregistrez les réglages"
         if self.config.settings != s or (reason != "manuel" and not self.active()):
@@ -198,6 +208,21 @@ class FleetSavePass(TransportPass):
         room, why = await self._room()
         if not room:
             return f"aucune place de mission ({why})"
+        if single:
+            counts = {name: 1 for name in counts}
+        route = None
+        if not s.planets:
+            route = await self._route(s, origin, targets, counts, keep, movements, requested, reason)
+            if not route:
+                return self._alert(origin, "aucun trajet ou rappel compatible, flotte à quai")
+            await self._open_transport("FLEET")
+            await self._select_planet(origin)
+            await self._settle(origin)
+        target = route.target if route else targets[0]
+        return await self._send(s, origin, target, reason, counts, keep, movements, route, requested)
+
+    async def _send(self, s: SaveSettings, origin: str, target: str, reason: str | None, counts: dict,
+                    keep: dict, movements: list[dict], route: Route | None, requested: float | None) -> str:
         coords = self.planets().get(target)
         if not coords or not await self._pick_target(target, coords):
             return "destination refusée"
@@ -209,7 +234,8 @@ class FleetSavePass(TransportPass):
             return f"lancement bloqué — {exc}"
         if await self._left_planet(origin) or not await self._target_set(coords):
             raise Interrupted("départ ou destination modifiés")
-        return await self._launch_save(s, origin, target, sent, reason, counts, movements)
+        result = await self._launch_save(s, origin, target, sent, reason, counts, movements, route, requested)
+        return f"vers {target} — {result}"
 
     async def _counts(self, names: list[str]) -> dict[str, int]:
         available = parse_available(await self.page.evaluate(SHIP_ROWS_JS))
@@ -372,7 +398,8 @@ class FleetSavePass(TransportPass):
         return True
 
     async def _launch_save(self, s: SaveSettings, origin: str, target: str, sent: dict,
-                           reason: str | None, counts: dict, movements: list[dict]) -> str:
+                           reason: str | None, counts: dict, movements: list[dict],
+                           route: Route | None, requested: float | None) -> str:
         before = await self.page.evaluate(MISSIONS_COUNT_JS)
         stocks, rates, at = await self._stocks_timed()
         await self._guard()
@@ -385,15 +412,117 @@ class FleetSavePass(TransportPass):
             raise await self._refusal("soute insuffisante pour le carburant", sent)
         if await self.page.evaluate(TARGET_FULL_JS):
             raise await self._refusal("hangars de destination pleins", sent)
+        if route:
+            await self._validate_route(route, s, counts, requested, reason)
         self.uncertain.add(origin)
         await human.click(self.page, self.page.locator(LAUNCH_IDS["FLEET"]).first, self.settings)
         await asyncio.sleep(0.7)
         after = await self.page.evaluate(MISSIONS_COUNT_JS)
-        confirmed = before and after and after[0] > before[0]
-        if (not confirmed and not await self._stock_debited(stocks, rates, at, sent)
-                and not await self._confirm_transport(movements, origin, target, sum(counts.values()))):
-            raise GameUiError(f"départ de {origin} non confirmé, vérifiez les missions avant de réenregistrer")
+        recall_note = ""
+        if route and route.recall:
+            recall_note = await self._register_return(origin, route, movements, sum(counts.values()))
+        else:
+            confirmed = before and after and after[0] > before[0]
+            if (not confirmed and not await self._stock_debited(stocks, rates, at, sent)
+                    and not await self._confirm_transport(movements, origin, target, sum(counts.values()))):
+                raise GameUiError(f"départ de {origin} non confirmé, vérifiez les missions avant de réenregistrer")
         self.uncertain.discard(origin)
-        note = f"{sum(counts.values())} vaisseau(x) en vol ({reason or 'ressources'})"
+        note = recall_note + f"{sum(counts.values())} vaisseau(x) en vol ({reason or 'ressources'})"
         self.bot.log(f"Fleet Save de {origin} vers {target} : {note}, {sent}.", event=True, kind="launch")
         return note
+
+    def _open_now(self) -> bool:
+        return self.bot.scheduler.on and planning.state(self.bot.planning.get())["active"]
+
+    def _alert(self, origin: str, message: str) -> str:
+        self.bot.log(f"Fleet Save — {origin} : {message}", "warn", event=True, kind="attention")
+        return message
+
+    def _deadline(self, s: SaveSettings, counts: dict, reason: str | None) -> float | None:
+        if reason == "attaque" or not set(counts).intersection(s.combat):
+            return None
+        start = planning.state(s.play)["next"]
+        return start.timestamp() if start else None
+
+    async def _probe(self, target: str, coords: str, counts: dict, resource: str) -> Route | None:
+        if not await self._pick_target(target, coords):
+            return None
+        for name, count in counts.items():
+            await self._set_quantity(name, count)
+        try:
+            await self._fill_cargo({resource: 1})
+            await self._verify_form(counts, {resource: 1})
+        except (CargoLimited, LaunchRefused):
+            return None
+        if await self.page.evaluate(FUEL_FULL_JS) or await self.page.evaluate(TARGET_FULL_JS):
+            return None
+        seconds = parse_travel(await self.page.evaluate(TRAVEL_TIME_JS))
+        return Route(target, seconds) if seconds and await self._target_set(coords) else None
+
+    async def _route(self, s: SaveSettings, origin: str, targets: list[str], counts: dict, keep: dict,
+                     movements: list[dict], requested: float | None, reason: str | None) -> Route | None:
+        planets = self.planets()
+        stocks = await self._stocks()
+        surplus = {key: (stocks.get(key) or 0) - keep.get(key, 0) for key in RESOURCES}
+        resource = max(surplus, key=surplus.get)
+        if surplus[resource] < 1:
+            return None
+        routes = []
+        for target in targets:
+            if not self._open_now() or self.config.settings != s or (reason != "manuel" and not self.active()):
+                raise Interrupted("bot arrêté, hors planning ou réglages modifiés")
+            route = await self._probe(target, planets[target], counts, resource)
+            if route:
+                routes.append(route)
+                if reason == "attaque" and not requested and allowed(self.bot.planning.get(), time.time() + route.seconds):
+                    break
+        # Ne jamais programmer un rappel qui pourrait viser un autre transport.
+        occupied = {name for name in targets if self._same_route(movements, origin, name)}
+        store = self.bot.fleets
+        if len(store.pending()) >= MAX_RECALLS:
+            occupied.update(targets)
+        return choose(routes, self.bot.planning.get(), time.time(), self._deadline(s, counts, reason),
+                      requested, store.margin(), occupied)
+
+    def _same_route(self, movements: list[dict], origin: str, target: str) -> list[dict]:
+        planets = self.planets()
+        return [m for m in movements if m["kind"] == "Transport"
+                and m["origin"].get("coords") == planets[origin]
+                and m["destination"].get("coords") == planets[target]]
+
+    async def _validate_route(self, route: Route, s: SaveSettings, counts: dict,
+                              requested: float | None, reason: str | None) -> None:
+        seconds = parse_travel(await self.page.evaluate(TRAVEL_TIME_JS))
+        if not seconds or not self._open_now():
+            raise Interrupted("durée illisible ou départ hors planning")
+        now = time.time()
+        store = self.bot.fleets
+        hours = self.bot.planning.get()
+        deadline = self._deadline(s, counts, reason)
+        if not route.recall:
+            final = choose([Route(route.target, seconds)], hours, now, deadline, requested, store.margin(), {route.target})
+            if final:
+                return
+        elif (now + LEAD < route.recall < now + 2 * (seconds - LEAD)
+              and allowed(hours, route.recall) and allowed(hours, route.recall - store.margin() - 10)
+              and len(store.pending()) < MAX_RECALLS and (requested or not deadline or route.recall <= deadline)):
+            return
+        raise Interrupted("durée ou planning modifié, départ annulé")
+
+    async def _register_return(self, origin: str, route: Route, before: list[dict], units: int) -> str:
+        planets = self.planets()
+        try:
+            after = await self.bot.attack_alert._read()
+            matches = self._same_route(after, origin, route.target)
+            if (not route.recall or len(matches) != 1 or not matches[0].get("arrival_at")
+                    or not new_transport(before, after, planets[origin], planets[route.target], units)
+                    or matches[0]["arrival_at"] < (route.recall + time.time()) / 2 + 60):
+                raise GameUiError("nouveau transport non identifié ou trajet trop court")
+            store = self.bot.fleets
+            store.set_snapshot(after)
+            store.add(matches[0]["id"], local(route.recall).isoformat(timespec="seconds")[:19], fleet_save=True)
+            self.bot.scheduler.wake("fleets")
+            return f"retour programmé le {when(route.recall)} — "
+        except (GameUiError, FleetError, BrowserError, Interrupted) as exc:
+            self._alert(origin, "départ possible sans rappel programmé, vérifiez les Capteurs immédiatement")
+            raise GameUiError(f"rappel non programmé après le clic, vérifiez le vol ({exc})") from exc

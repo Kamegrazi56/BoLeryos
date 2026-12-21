@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Callable
@@ -12,10 +13,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from . import planning
+from .fleets import parse_local
 
 
 class SaveSettings(BaseModel):
-    planets: list[str] = Field(min_length=2, max_length=2)
+    planets: list[str] = Field(default_factory=list, max_length=2)
     combat: list[str]
     carriers: list[str]
     minutes: int = Field(strict=True, ge=0, le=10080)
@@ -32,8 +34,8 @@ class SaveSettings(BaseModel):
     @model_validator(mode="after")
     def check_choices(self) -> SaveSettings:
         names = self.combat + self.carriers
-        if not names or len(set(names)) != len(names) or len(set(self.planets)) != 2:
-            raise ValueError("Choisissez deux planètes distinctes et au moins un vaisseau, sans doublon.")
+        if not names or len(set(names)) != len(names) or (self.planets and len(set(self.planets)) != 2):
+            raise ValueError("Choisissez au moins un vaisseau sans doublon et deux planètes distinctes en mode fixe.")
         return self
 
 
@@ -60,6 +62,8 @@ class SaveStore:
 class Departure(BaseModel):
     origin: str
     settings: SaveSettings
+    arrival: str = ""
+    single: bool = False
 
 
 def install_fleet_save(app: FastAPI, bot, check: Callable) -> None:
@@ -88,9 +92,19 @@ def install_fleet_save(app: FastAPI, bot, check: Callable) -> None:
     @app.post("/api/fleet-save/departure")
     async def depart(request: Request, body: Departure) -> dict:
         check(request)
-        if body.settings != bot.fleet_save.config.settings or body.origin not in body.settings.planets:
+        if body.settings != bot.fleet_save.config.settings or body.origin not in (body.settings.planets or bot.fleet_save.planets()):
             raise HTTPException(409, "Enregistrez d’abord ces réglages.")
+        if body.settings.planets and (body.arrival or body.single):
+            raise HTTPException(422, "Options réservées au mode automatique.")
+        if body.single and len(body.settings.combat + body.settings.carriers) != 1:
+            raise HTTPException(422, "Sélectionnez un seul modèle pour ce départ.")
+        try:
+            requested = parse_local(body.arrival) if body.arrival else None
+        except ValueError as exc:
+            raise HTTPException(422, "Heure d’arrivée illisible.") from exc
+        if requested is not None and requested <= time.time():
+            raise HTTPException(422, "L’heure d’arrivée doit être future.")
         if bot.work.locked() or bot.supervisor.game_blocker():
             raise HTTPException(409, "Jeu indisponible ou bot occupé. Réessayez dans un instant.")
         async with bot.work:
-            return {"message": await bot.fleet_save.run_pass(manual=body.origin)}
+            return {"message": await bot.fleet_save.run_pass(manual=body.origin, requested=requested, single=body.single)}

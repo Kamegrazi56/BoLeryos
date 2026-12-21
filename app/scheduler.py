@@ -161,8 +161,15 @@ class Scheduler:
         check = getattr(self.bot, "feature_pause", None)
         return check(fid) if check is not None else None
 
+    def _save_due(self) -> bool:
+        fleets = getattr(self.bot, "fleets", None)
+        return "fleets" in self._features and fleets is not None and fleets.save_due()
+
     def _due(self) -> Feature | None:
         now = self._clock()
+        # Une mission déjà partie conserve son rappel, même si les retours manuels sont désactivés.
+        if self._save_due():
+            return self._features["fleets"]
         urgent = [fid for fid in self.store.order if self._features[fid].urgent]
         for fid in urgent + [fid for fid in self.store.order if fid not in urgent]:  # les urgentes d'abord, puis l'ordre de la liste
             rt = self._runtime[fid]
@@ -198,7 +205,7 @@ class Scheduler:
             if engine is not None and not engine.supports(feature.id):  # moteur de l'instance sans cette fonctionnalité
                 return describe_unsupported(engine, feature.label), True
             claim = getattr(self.bot, "claim_bonus", None)
-            if claim is not None:  # bonus d'activité récupéré au début de chaque action, quelle que soit la planète
+            if claim is not None and not (feature.id == "fleets" and self._save_due()):  # bonus d'activité récupéré au début de chaque action, quelle que soit la planète
                 await claim()
             with log_context.for_feature(feature.id):  # les lignes écrites pendant le passage portent la fonctionnalité
                 return await feature.run(self.bot), True

@@ -5,7 +5,16 @@
   const api = "/api/fleet-save";
   const grid = window.weekGrid.create({ name: "Disponibilité de la flotte", onChange: changed });
   field("grid").append(grid.element);
-  const planets = () => [field("a").value, field("b").value];
+  const automatic = () => field("mode").value === "auto";
+  function displayMode() {
+    field("pair").hidden = automatic();
+    field("manual").hidden = !automatic();
+    field("info").hidden = !automatic();
+    field("back").hidden = automatic();
+    field("go").textContent = automatic() ? "Choisir le trajet et partir" : "Départ manuel A → B";
+  }
+  field("mode").onchange = () => { displayMode(); changed(); };
+  const planets = () => automatic() ? [] : [field("a").value, field("b").value];
   const roles = new Map();
   let busy = false;
 
@@ -62,6 +71,9 @@
   async function load() {
     const data = await request(api);
     const s = data.settings;
+    field("mode").value = s?.planets.length ? "fixed" : "auto";
+    field("origin").replaceChildren(...data.planets.map(name => new Option(name, name)));
+    displayMode();
     ["a", "b"].forEach((id, i) => {
       field(id).replaceChildren(...data.planets.map(name => new Option(name, name)));
       field(id).value = s?.planets[i] ?? data.planets[i] ?? "";
@@ -76,7 +88,7 @@
 
   field("min").oninput = changed;
   field("scan").onclick = () => perform(async () => {
-    const data = await request("/api/transport/scan", "POST", { planets: planets() });
+    const data = await request("/api/transport/scan", "POST", { planets: automatic() ? Array.from(field("origin").options, o => o.value) : planets() });
     ships(data.ships.names);
     return "Relevé effectué. Choisissez les rôles puis enregistrez.";
   });
@@ -84,9 +96,14 @@
   ["go", "back"].forEach((id, i) => {
     field(id).onclick = () => perform(async () => {
       const config = settings();
-      const origin = config.planets[i];
-      if (!confirm("Envoyer maintenant les vaisseaux sélectionnés de " + origin + " vers " + config.planets[1-i] + " ?")) return "Départ annulé.";
-      return (await request(api + "/departure", "POST", { origin, settings: config })).message;
+      const origin = automatic() ? field("origin").value : config.planets[i];
+      const arrival = automatic() ? field("arrival").value : "";
+      const single = automatic() && field("single").checked;
+      const units = single ? "un seul vaisseau" : "tous les vaisseaux sélectionnés";
+      const route = automatic() ? " avec destination automatique" : " vers " + config.planets[1-i];
+      const time = arrival ? " pour une arrivée vers " + arrival.replace("T", " ") + " (Paris)" : "";
+      if (!confirm("Envoyer " + units + " depuis " + origin + route + time + " ?")) return "Départ annulé.";
+      return (await request(api + "/departure", "POST", { origin, settings: config, arrival, single })).message;
     });
   });
   document.getElementById("tab-fleet-save").addEventListener("outil-selectionne", () => {

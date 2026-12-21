@@ -177,6 +177,10 @@ class FleetStore:
     def pending(self) -> list[dict]:
         return [r for r in self.recalls() if r["state"] == "pending"]
 
+    def save_due(self, ahead: float = 0) -> bool:
+        return any(r.get("fleet_save") and r["state"] == "pending"
+                   and (r.get("next_check") or 0) <= time.time() + ahead for r in self._recalls)
+
     def next_check(self) -> float | None:
         checks = [r.get("next_check") or 0.0 for r in self._recalls if r["state"] == "pending"]
         return min(checks) if checks else None
@@ -193,7 +197,7 @@ class FleetStore:
         self._snapshot = {"read_at": time.time() if now is None else now, "fleets": copy.deepcopy(fleets)}
         self._save()
 
-    def add(self, fleet_id, at_text, now: float | None = None) -> dict:
+    def add(self, fleet_id, at_text, now: float | None = None, *, fleet_save: bool = False) -> dict:
         """Programme le retour d'une flotte du dernier relevé. FleetError (messages en français) s'il est impossible."""
         now = time.time() if now is None else now
         fleet = next((f for f in self._snapshot["fleets"] if f["id"] == fleet_id), None)
@@ -220,6 +224,8 @@ class FleetStore:
         recall = {"id": secrets.token_hex(4), "fleet": {"key": fleet["key"], "label": label, "arrival_at": fleet["arrival_at"],
                                                         "units": fleet["units"]},
                   "at": at, "state": "pending", "note": "", "next_check": now, "click_at": None, "reads": []}
+        if fleet_save:
+            recall["fleet_save"] = True
         self._recalls.append(recall)
         self._save()
         return copy.deepcopy(recall)
