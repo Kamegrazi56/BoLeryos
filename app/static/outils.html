@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/static/tokens.css">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/icons.css">
+  <link rel="stylesheet" href="/static/fleet-calculator.css">
 </head>
 <body class="outils-page">
   <header class="top">
@@ -30,6 +31,7 @@
     <aside class="side">
       <div class="tabs side-nav" role="tablist" data-order="outils" title="Ctrl + glisser ou Ctrl + flèche haut/bas pour déplacer un outil" aria-label="Outils" aria-orientation="vertical">
         <button type="button" role="tab" id="tab-equipage" data-tab="equipage" aria-controls="panel-equipage" aria-selected="true">Calculateur d’équipage</button>
+        <button type="button" role="tab" id="tab-flotte" data-tab="flotte" aria-controls="panel-flotte" aria-selected="false">Calculateur de flotte</button>
         <button type="button" role="tab" data-tab="manuel-concepteur" data-atelier="concepteur" id="tab-manuel-concepteur" aria-controls="panel-manuel-concepteur" aria-selected="false">Concepteur de vaisseau</button>
         <button type="button" role="tab" data-tab="manuel-recyclage" data-atelier="recyclage" id="tab-manuel-recyclage" aria-controls="panel-manuel-recyclage" aria-selected="false">Fret recyclage</button>
         <button type="button" role="tab" data-tab="manuel-coffres" data-atelier="coffres" id="tab-manuel-coffres" aria-controls="panel-manuel-coffres" aria-selected="false">Calculateur coffre ressource</button>
@@ -50,6 +52,17 @@
         <div id="crew-models"></div>
         <h3 id="crew-totals-title" hidden>Total d’équipage requis</h3>
         <div id="crew-totals" role="status"></div>
+      </section>
+      <section hidden class="tabpanel card" id="panel-flotte" role="tabpanel" aria-labelledby="tab-flotte">
+        <header class="panel-head"><h2>Calculateur de flotte</h2></header>
+        <p class="hint">Scannez le chantier de la planète active, puis indiquez les quantités à construire. Aucune commande ne sera lancée.</p>
+        <div class="row">
+          <button id="fleet-scan" type="button">Scanner le chantier</button>
+          <span id="fleet-status" role="status"></span>
+        </div>
+        <div id="fleet-summary" role="status"></div>
+        <div id="fleet-models"></div>
+        <div id="fleet-parts"></div>
       </section>
       <section hidden class="tabpanel card" id="panel-manuel-concepteur" role="tabpanel" aria-labelledby="tab-manuel-concepteur">
         <header class="panel-head"><h2>Concepteur de vaisseau</h2></header>
@@ -74,5 +87,6 @@
   <script src="/static/side-tabs.js"></script>
   <script src="/static/menu-order.js"></script>
   <script src="/static/outils.js"></script>
+  <script src="/static/fleet-calculator.js"></script>
 </body>
 </html>

@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import BrowserContext, Page
 
 from .crew_report import CrewReport
+from .fleet_calculator import FleetReportStore
 from . import human, interruptions, log_context
 from .config import Settings
 from .action_log import ActionLog
@@ -195,6 +196,7 @@ class BotSession:
         self.constructions = ConstructionSettings(settings.data_dir)  # liste d'objectifs de construction
         self.builder = ConstructionPass(self)  # lancement des constructions (clic sur « Améliorer »)
         self.crew_report = CrewReport(settings.data_dir)
+        self.fleet_report = FleetReportStore(settings.data_dir)
         self.inventory = InventoryStore(settings.data_dir)  # niveaux des bâtiments de chaque planète (Empire › Inventaire)
         self.inventory_reader = InventoryReader(self, self.inventory)  # relevé de l'inventaire (lecture seule)
         self.account_points = PointsStore(settings.data_dir)  # points et classement du compte, un relevé par jour (courbe de l'Accueil)

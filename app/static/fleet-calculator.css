@@ -1,0 +1,21 @@
+/* Le coût direct reste lisible sur deux colonnes lorsque le panneau se rétrécit. */
+.fleet-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; }
+.fleet-values dt { color: var(--text-secondary); font-size: var(--fs-small); }
+.fleet-values dd { margin: 4px 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#fleet-models input[aria-invalid="true"] { border-color: var(--state-err); }
+#fleet-parts table :is(td, th):not(:first-child) { text-align: right; white-space: nowrap; }
+@media (max-width: 520px) {
+  #fleet-models table input { width: 76px; }
+  #fleet-models th { overflow-wrap: anywhere; }
+}
+@media (max-width: 700px) {
+  #fleet-parts table { display: block; }
+  #fleet-parts tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #fleet-parts tr:first-child { position: absolute; clip-path: inset(100%); }
+  #fleet-parts tr td { padding: 8px; overflow-wrap: anywhere; white-space: normal; }
+  #fleet-parts tr td:first-child { grid-column: span 2; background: var(--bg-elevated); }
+  #fleet-parts tr td:nth-child(2) { background: var(--bg-elevated); }
+  #fleet-parts tr td:nth-child(2)::before { content: "× "; }
+  #fleet-parts table td[data-resource]:not(:first-child) { white-space: normal; }
+  #fleet-parts td[data-resource]::before { content: attr(data-resource); display: block; color: var(--text-secondary); }
+}
