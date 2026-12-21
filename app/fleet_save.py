@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from datetime import datetime
 from typing import Literal
 
@@ -59,3 +61,24 @@ def reduced_cargo(wanted: dict[str, int], volume: int) -> dict[str, int]:
     for key in order[:volume - sum(amounts.values())]:
         amounts[key] += 1
     return {key: qty for key, qty in amounts.items() if qty}
+
+
+def transport_counts(fleets: list[dict], origin: str, target: str) -> Counter[int | None]:
+    """Compter par effectif sur le trajet exact, sans dépendre du compte à rebours."""
+    counts: Counter[int | None] = Counter()
+    for fleet in fleets:
+        if (fleet["kind"] != "Transport" or fleet["origin"].get("coords") != origin
+                or fleet["destination"].get("coords") != target):
+            continue
+        # Sur Kael, le nombre est parfois intégré à « TransportFlotte·1 UArrivée ».
+        units = fleet.get("units") or fleet.get("text", "")
+        match = re.search(r"(?:^|Flotte\s*·\s*)(\d[\d\s]*)\s*U", units)
+        count = int("".join(match[1].split())) if match else None
+        counts[count] += 1
+    return counts
+
+
+def new_transport(before: list[dict], after: list[dict], origin: str, target: str, units: int) -> bool:
+    expected = transport_counts(before, origin, target)
+    expected[units] += 1
+    return transport_counts(after, origin, target) == expected

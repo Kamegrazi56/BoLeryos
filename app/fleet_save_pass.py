@@ -11,7 +11,7 @@ from playwright.async_api import Error as BrowserError
 from . import human, planning
 from .attacks import incoming_attacks
 from .constructions import MODE_ORDER, mode_of
-from .fleet_save import cargo, combat_departure, reduced_cargo, reserve_needed
+from .fleet_save import cargo, combat_departure, new_transport, reduced_cargo, reserve_needed
 from .fleet_save_settings import SaveSettings, SaveStore
 from .numbers import norm, parse_amount
 from .planets import GameUiError, Interrupted
@@ -97,7 +97,8 @@ class FleetSavePass(TransportPass):
         return combat_departure(datetime.now(planning.TIMEZONE), hours, s.play,
                                 bot_on=self.active(), threatened=threat, manual=manual)
 
-    async def run_pass(self, manual: str = "", attacks: list[dict] | None = None) -> str:
+    async def run_pass(self, manual: str = "", attacks: list[dict] | None = None,
+                       movements: list[dict] | None = None) -> str:
         s = self.config.settings
         if not s:
             return self.config.error or "Choisissez les planètes et les vaisseaux dans Fleet Save."
@@ -108,8 +109,10 @@ class FleetSavePass(TransportPass):
             return "Liaison inconnue, relancez le scan des planètes."
         emergency = attacks is not None
         try:
+            if movements is None:
+                movements = await self.bot.attack_alert._read()
             if not manual and not emergency:
-                attacks = incoming_attacks(await self.bot.attack_alert._read(), set(planets.values()))
+                attacks = incoming_attacks(movements, set(planets.values()))
             threats = {a["destination"]["coords"] for a in attacks or []}
             origins = [manual] if manual else sorted(s.planets, key=lambda p: planets[p] not in threats)
             notes = []
@@ -125,7 +128,7 @@ class FleetSavePass(TransportPass):
                 if not reason and not s.carriers:
                     notes.append(f"{origin} en créneau de jeu")
                     continue
-                detail = await self._departure(s, origin, target, reason)
+                detail = await self._departure(s, origin, target, reason, movements)
                 notes.append(f"{origin} → {target} : {detail}")
                 if threat and not detail.endswith("(attaque)"):
                     self.bot.log(f"Fleet Save sous attaque : {notes[-1]}", "warn", event=True)
@@ -170,7 +173,8 @@ class FleetSavePass(TransportPass):
                 raise GameUiError(f"coût de {b._labels[key]} illisible") from exc
         return {}
 
-    async def _departure(self, s: SaveSettings, origin: str, target: str, reason: str | None) -> str:
+    async def _departure(self, s: SaveSettings, origin: str, target: str, reason: str | None,
+                         movements: list[dict]) -> str:
         if origin in self.uncertain:
             return "départ incertain, vérifiez le jeu puis enregistrez les réglages"
         if self.config.settings != s or (reason != "manuel" and not self.active()):
@@ -205,7 +209,7 @@ class FleetSavePass(TransportPass):
             return f"lancement bloqué — {exc}"
         if await self._left_planet(origin) or not await self._target_set(coords):
             raise Interrupted("départ ou destination modifiés")
-        return await self._launch_save(s, origin, target, sent, reason, counts)
+        return await self._launch_save(s, origin, target, sent, reason, counts, movements)
 
     async def _counts(self, names: list[str]) -> dict[str, int]:
         available = parse_available(await self.page.evaluate(SHIP_ROWS_JS))
@@ -352,7 +356,23 @@ class FleetSavePass(TransportPass):
         if {k: v for k, v in actual.items() if v} != expected:
             raise await self._refusal(f"composition ou cargaison modifiée (vaisseaux prévus {quantities(counts)})", sent)
 
-    async def _launch_save(self, s: SaveSettings, origin: str, target: str, sent: dict, reason: str | None, counts: dict) -> str:
+    async def _confirm_transport(self, before: list[dict], origin: str, target: str, units: int) -> bool:
+        """Dernier contrôle en lecture seule après le clic, jamais de deuxième lancement."""
+        try:
+            after = await self.bot.attack_alert._read()
+        except (GameUiError, BrowserError):
+            self.bot.log("Fleet Save : Capteurs indisponibles après le départ.", "warn", event=True)
+            return False
+        planets = self.planets()
+        if origin not in planets or target not in planets:
+            return False
+        if not new_transport(before, after, planets[origin], planets[target], units):
+            return False
+        self.bot.log(f"Fleet Save : transport de {origin} vers {target} confirmé par les Capteurs.", event=True)
+        return True
+
+    async def _launch_save(self, s: SaveSettings, origin: str, target: str, sent: dict,
+                           reason: str | None, counts: dict, movements: list[dict]) -> str:
         before = await self.page.evaluate(MISSIONS_COUNT_JS)
         stocks, rates, at = await self._stocks_timed()
         await self._guard()
@@ -370,7 +390,8 @@ class FleetSavePass(TransportPass):
         await asyncio.sleep(0.7)
         after = await self.page.evaluate(MISSIONS_COUNT_JS)
         confirmed = before and after and after[0] > before[0]
-        if not confirmed and not await self._stock_debited(stocks, rates, at, sent):
+        if (not confirmed and not await self._stock_debited(stocks, rates, at, sent)
+                and not await self._confirm_transport(movements, origin, target, sum(counts.values()))):
             raise GameUiError(f"départ de {origin} non confirmé, vérifiez les missions avant de réenregistrer")
         self.uncertain.discard(origin)
         note = f"{sum(counts.values())} vaisseau(x) en vol ({reason or 'ressources'})"

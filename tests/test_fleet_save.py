@@ -70,7 +70,8 @@ def test_manual_flight(game_client, game) -> None:
     assert "en vol" in result.json()["message"]
 
 
-def test_attack_during_play(game_client, game, monkeypatch) -> None:
+@pytest.mark.parametrize("via_alert", [True, False])
+def test_attack_during_play(game_client, game, monkeypatch, via_alert: bool) -> None:
     from tests.test_attack_alert import _attack
     from app.fleet_save_settings import SaveSettings
     from app.planning import DAYS
@@ -87,8 +88,18 @@ def test_attack_during_play(game_client, game, monkeypatch) -> None:
     assert "créneau" in c.portal.call(bot.fleet_save.run_pass)
     assert not game.actions()
     game.set_movements([_attack()])
-    summary = c.portal.call(bot.fleet_save.run_pass)
-    assert "en vol (attaque)" in summary, summary
+    if via_alert:
+        from unittest.mock import AsyncMock
+
+        read = AsyncMock(wraps=bot.attack_alert._read)
+        monkeypatch.setattr(bot.attack_alert, "_read", read)
+        monkeypatch.setattr(bot.target(), "on_alert", AsyncMock(return_value=True))
+        c.portal.call(bot.attack_alert.run_pass)
+        read.assert_awaited_once()
+        bot.on_alert.assert_awaited_once()
+    else:
+        summary = c.portal.call(bot.fleet_save.run_pass)
+        assert "en vol (attaque)" in summary, summary
     assert [a["planet"] for a in game.actions() if a["kind"] == "transport"] == ["6-79-Egide"]
 
 
@@ -326,3 +337,53 @@ def test_kael_cargo_clamped(game_client, game, mode: str) -> None:
         assert sum(flight["cargo"].values()) == 18 and flight["cargo"]["Éther"] <= 20
     else:
         assert flight["cargo"] == {"Fer": 20, "Cristal": 14, "Éther": 114}
+
+
+@pytest.mark.parametrize("new_flight", [True, False])
+def test_confirmation_by_sensors(game_client, game, monkeypatch, new_flight: bool) -> None:
+    """Compteur figé, débit invisible, transport identique déjà présent et autre destination."""
+    from app.fleet_save_settings import SaveSettings
+    from tests.mock_game import _movement
+
+    c = game_client
+    bot = c.app.state.bot
+    c.post("/api/planets/scan")
+    names = ["8-50-Concorde", "6-79-Egide"]
+    bot.fleet_save.config.replace(SaveSettings(planets=names, combat=[">Lentus"], carriers=[],
+                                              minutes=120, play={}))
+    origin = (names[0], "Z25 95 16", "KameGrazi")
+    target = (names[1], "M69 38 06", "KameGrazi")
+    existing = dict(_movement("Transport", origin, target), units="2 U")
+    other = dict(_movement("Transport", origin, ("Strate", "R59 75 43", "KameGrazi")), units="2 U")
+    game.set_movements([existing])
+    monkeypatch.setattr("app.fleet_save_pass.MISSIONS_COUNT_JS", "() => [4, 29]")
+
+    async def invisible_debit(*args) -> bool:
+        cards = [existing, other]
+        if new_flight:
+            cards.append(dict(existing, late_ms=600, countdown="13:08:10"))
+        game.set_movements(cards)
+        return False
+
+    monkeypatch.setattr(bot.fleet_save, "_stock_debited", invisible_debit)
+    summary = c.portal.call(bot.fleet_save.run_pass, names[0])
+    if new_flight:
+        assert "en vol" in summary and not bot.fleet_save.uncertain, summary
+    else:
+        assert "non confirmé" in summary, summary
+        assert "incertain" in c.portal.call(bot.fleet_save.run_pass, names[0])
+    assert len(game.actions()) == 1
+
+
+def test_kael_transport_identity() -> None:
+    from app.fleet_save import new_transport
+
+    origin, target = "K64 87 14", "O23 81 72"
+    card = {"kind": "Transport", "origin": {"coords": origin}, "destination": {"coords": target},
+            "units": "", "text": "TransportFlotte·1 UArrivée: 07:21:38"}
+    assert new_transport([], [card], origin, target, 1)
+    assert not new_transport([], [card], origin, target, 2)
+    assert not new_transport([], [card], target, origin, 1)
+    assert not new_transport([], [card, card], origin, target, 1)
+    assert not new_transport([], [dict(card, kind="Retour")], origin, target, 1)
+    assert not new_transport([], [dict(card, text="")], origin, target, 1)

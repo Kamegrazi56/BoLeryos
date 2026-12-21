@@ -41,7 +41,7 @@ class AttackAlertPass:
             return f"arrêté ({exc})"
         attacks = incoming_attacks(fleets, self._own_coords())
         if attacks and self.bot.fleet_save.active():
-            await self.bot.fleet_save.run_pass(attacks=attacks)
+            await self.bot.fleet_save.run_pass(attacks=attacks, movements=fleets)
         self.memory.forget_over()
         fresh = [a for a in attacks if self.memory.is_new(a)]
         if not fresh:
