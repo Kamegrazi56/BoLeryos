@@ -44,3 +44,18 @@ def cargo(stocks: dict[str, int], room: int, next_cost: dict[str, int], *,
     keep = next_cost if reserve else {}
     wanted = {name: qty - keep.get(name, 0) for name, qty in stocks.items() if qty > keep.get(name, 0)}
     return fit_cargo(wanted, max(0, room))
+
+
+def reduced_cargo(wanted: dict[str, int], volume: int) -> dict[str, int]:
+    """Répartit un volume réduit sans entamer les réserves, même pour une seule unité."""
+    total = sum(wanted.values())
+    if volume <= 0 or not total:
+        return {}
+    if volume >= total:
+        return dict(wanted)
+    amounts = {key: qty * volume // total for key, qty in wanted.items()}
+    # Les arrondis ne doivent pas fausser le volume testé dans le formulaire.
+    order = sorted(wanted, key=lambda key: wanted[key] * volume % total, reverse=True)
+    for key in order[:volume - sum(amounts.values())]:
+        amounts[key] += 1
+    return {key: qty for key, qty in amounts.items() if qty}

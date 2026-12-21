@@ -180,3 +180,52 @@ def test_reject_duplicate_roles_or_same_destination() -> None:
         SaveSettings(planets=["A", "A"], combat=["Lentus"], carriers=[], minutes=30, play=ON)
     with pytest.raises(ValueError):
         SaveSettings(planets=["A", "B"], combat=["Lentus"], carriers=["Lentus"], minutes=30, play=ON)
+
+
+@pytest.mark.parametrize("fuel,attack", [(27, False), (296, False), (297, False), (27, True)])
+def test_fuel_space(game_client, game, monkeypatch, fuel: int, attack: bool) -> None:
+    """Kael affiche 297 m³ libres puis bloque le départ si le carburant ne tient plus."""
+    from app.fleet_save_settings import SaveSettings
+
+    c = game_client
+    bot = c.app.state.bot
+    c.post("/api/planets/scan")
+    origin = "8-50-Concorde"
+    bot.fleet_save.config.replace(SaveSettings(planets=[origin, "6-79-Egide"], combat=[],
+                                              carriers=[">Lentus"], minutes=120, play={}))
+    # Le coût est simulé. Le message et l'espace libre viennent du relevé de Kael.
+    c.portal.call(bot._page.add_init_script, """
+        new MutationObserver(() => {
+            const go = document.querySelector('#raid-launch-btn');
+            if (!go || go.dataset.checked) return;
+            go.dataset.checked = '1';
+            const free = [...document.querySelectorAll('main span')].find(e => e.textContent.startsWith('Espace libre'));
+            if (!free) return;
+            const used = [...document.querySelectorAll('input.cargo')].reduce((n, e) => n + Number(e.value), 0);
+            free.textContent = 'Espace libre : ' + (297 - used) + ' m³';
+            if (used + FUEL > 297) {
+                go.disabled = true;
+                const msg = document.createElement('div');
+                msg.textContent = 'SOUTE INSUFFISANTE POUR LE CARBURANT.';
+                go.before(msg);
+            }
+        }).observe(document, {subtree: true, childList: true});
+    """.replace("FUEL", str(fuel)))
+    if attack:
+        from tests.test_attack_alert import _attack
+
+        bot.scheduler.store.update("fleet_save", {"enabled": True, "min_minutes": 1, "max_minutes": 2})
+        monkeypatch.setattr(bot.scheduler, "_on", True)
+        game.set_movements([_attack()])
+        summary = c.portal.call(bot.fleet_save.run_pass)
+        assert "en vol (attaque)" in summary, summary
+        flight, = game.actions()
+        assert 0 < sum(flight["cargo"].values()) <= 297 // 2
+        return
+    summary = c.portal.call(bot.fleet_save.run_pass, origin)
+    if fuel == 297:
+        assert "carburant" in summary and not game.actions(), summary
+    else:
+        assert "en vol" in summary, summary
+        flight, = game.actions()
+        assert sum(flight["cargo"].values()) == 297 - fuel

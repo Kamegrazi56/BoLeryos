@@ -11,7 +11,7 @@ from playwright.async_api import Error as BrowserError
 from . import human, planning
 from .attacks import incoming_attacks
 from .constructions import MODE_ORDER, mode_of
-from .fleet_save import cargo, combat_departure, reserve_needed
+from .fleet_save import cargo, combat_departure, reduced_cargo, reserve_needed
 from .fleet_save_settings import SaveSettings, SaveStore
 from .numbers import norm, parse_amount
 from .planets import GameUiError, Interrupted
@@ -19,9 +19,13 @@ from .queue_clock import READ_QUEUE_JS
 from .roi_reader import READ_ROI_CARDS_JS
 from .slots import MISSIONS_COUNT_JS
 from .transport_ships import HOLD_JS, SHIP_ROWS_JS, parse_available, parse_volume
-from .transporter import LAUNCH_IDS, TransportPass
+from .transporter import LAUNCH_IDS, TARGET_CHECK_SECONDS, TARGET_FULL_JS, TransportPass
 from .transports import RESOURCES
 
+
+# Kael : quand le carburant ne tient plus, le coût de transfert est remplacé par un tiret.
+FUEL_FULL_JS = r"""() => /soute\s+insuffisante\s+pour\s+le\s+carburant/i.test(
+  document.querySelector('main')?.innerText || '')"""
 
 # La liste des colonies donne les stocks sans l'arrondi du bandeau (ex. 3,919 G).
 STOCK_JS = r"""
@@ -196,9 +200,49 @@ class FleetSavePass(TransportPass):
         if not wanted:
             return {}
         await self._fill_cargo(wanted)
+        await asyncio.sleep(TARGET_CHECK_SECONDS)
+        if await self.page.evaluate(FUEL_FULL_JS):
+            wanted = await self._make_fuel_space(wanted, reason == "attaque")
         go = self.page.locator(LAUNCH_IDS["FLEET"])
         ready, _ = await self._ready(wanted, go)
         return ready if ready and await self._cargo_values(ready) == ready else {}
+
+    async def _make_fuel_space(self, wanted: dict[str, int], urgent: bool) -> dict[str, int]:
+        """Cherche un volume accepté par le jeu, sans modifier la flotte ni lancer la mission."""
+        low, high = 0, sum(wanted.values())
+        current = wanted
+        # Recherche bornée pour les grandes soutes. Sous attaque, partir dès le premier accord.
+        for attempt in range(10):
+            if high - low <= 1:
+                break
+            volume = 1 if attempt == 1 and not low else (low + high) // 2
+            candidate = reduced_cargo(wanted, volume)
+            await self._adjust_cargo(current, candidate)
+            current = candidate
+            if await self.page.evaluate(FUEL_FULL_JS):
+                high = volume
+            else:
+                low = volume
+                if urgent:
+                    break
+        if not low:
+            raise GameUiError("soute insuffisante pour le carburant même avec une seule unité")
+        best = reduced_cargo(wanted, low)
+        if best != current:
+            await self._adjust_cargo(current, best)
+        self.bot.log(f"Fleet Save : cargaison réduite de {sum(wanted.values())} à {low} unités pour le carburant.",
+                     event=True)
+        return best
+
+    async def _adjust_cargo(self, previous: dict[str, int], wanted: dict[str, int]) -> None:
+        # Retirer avant d'ajouter pour éviter un plafonnement temporaire par le jeu.
+        for key in sorted(RESOURCES, key=lambda k: wanted.get(k, 0) - previous.get(k, 0)):
+            if wanted.get(key) == previous.get(key):
+                continue
+            await self._guard()
+            field = self.page.get_by_label(f"Cargaison : {key}", exact=True)
+            await field.fill(str(wanted[key]) if key in wanted else "", timeout=3000)
+        await asyncio.sleep(TARGET_CHECK_SECONDS)
 
     async def _verify_form(self, counts: dict, sent: dict) -> None:
         """Une sélection résiduelle ou plafonnée par le jeu ne doit pas partir."""
@@ -223,6 +267,10 @@ class FleetSavePass(TransportPass):
         if reason != "manuel" and not self.active():
             raise Interrupted("bot arrêté")
         await self._verify_form(counts, sent)
+        if await self.page.evaluate(FUEL_FULL_JS):
+            raise GameUiError("soute insuffisante pour le carburant")
+        if await self.page.evaluate(TARGET_FULL_JS):
+            raise GameUiError("hangars de destination pleins")
         self.uncertain.add(origin)
         await human.click(self.page, self.page.locator(LAUNCH_IDS["FLEET"]).first, self.settings)
         await asyncio.sleep(0.7)
