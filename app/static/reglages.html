@@ -49,6 +49,7 @@
         <button role="tab" id="tab-hackings" data-tab="hackings" aria-controls="panel-hackings">Piratage<span class="dot" data-dot="hackings" aria-hidden="true"></span></button>
         <button role="tab" id="tab-minings" data-tab="minings" aria-controls="panel-minings">Forages<span class="dot" data-dot="minings" aria-hidden="true"></span></button>
         <button role="tab" id="tab-pillars" data-tab="pillars" aria-controls="panel-pillars">Piliers<span class="dot" data-dot="pillars" aria-hidden="true"></span></button>
+        <button role="tab" id="tab-fleet-save" data-tab="fleet-save" aria-controls="panel-fleet-save">Fleet Save<span class="dot" data-dot="fleet-save" aria-hidden="true"></span></button>
         <button role="tab" id="tab-fleets" data-tab="fleets" aria-controls="panel-fleets">Flottes<span class="dot" data-dot="fleets" aria-hidden="true"></span></button>
         <button role="tab" id="tab-errants" data-tab="errants" aria-controls="panel-errants">Errants</button>
         <button role="tab" id="tab-combat" data-tab="combat" aria-controls="panel-combat">Recyclage de combat<span class="dot" data-dot="combat_recycle" aria-hidden="true"></span></button>
@@ -455,6 +456,16 @@
       <ul id="ruin-rules-list" class="tracked"></ul>
     </section>
 
+    <section class="tabpanel card" id="panel-fleet-save" role="tabpanel" aria-labelledby="tab-fleet-save" hidden>
+      <header class="panel-head"><div><p class="eyebrow">Opérations</p><h2>Fleet Save</h2></div><div class="fhead-slot" data-feature-head="fleet_save"></div></header>
+      <p>Les vaisseaux sélectionnés partent dans les deux sens. En cas d’attaque détectée, le bot tente de les évacuer même pendant vos créneaux de jeu.</p>
+      <div class="row"><label>Planète A <select id="fs-a"></select></label> ⇄ <label>Planète B <select id="fs-b"></select></label><button id="fs-scan" class="secondary">Scanner les vaisseaux</button></div>
+      <div id="fs-ships"></div>
+      <div class="row"><label>Délai de réserve (minutes) <input type="number" min="0" max="10080" id="fs-min" value="120"></label>Si le chantier finit dans ce délai et avant le prochain arrêt.</div>
+      <h3>Garder la flotte de combat à quai</h3><p class="muted">Heure de Paris. Sans créneau, départ automatique à chaque passage. Un vol en cours peut dépasser un créneau ou un arrêt.</p>
+      <div id="fs-grid"></div>
+      <div class="row actions"><button id="fs-save">Enregistrer</button><button class="secondary" id="fs-go">Départ manuel A → B</button><button class="secondary" id="fs-back">Départ manuel B → A</button><p id="fs-status" role="status" class="msg"></p></div>
+    </section>
     <section class="tabpanel card" id="panel-foundry" role="tabpanel" aria-labelledby="tab-foundry" hidden>
       <header class="panel-head">
         <div><p class="eyebrow">Événement · semi-manuel</p><h2 id="fdry-title">Fonderie <span data-help-text="Faire arriver des recycleurs sur la cible quelques secondes après l&#x27;impact d&#x27;une attaque groupée.&#10;Vous saisissez les coordonnées de la cible (la Fonderie change de place à chaque événement) et le délai X. Puis trois gestes : 1. « Reconnaître l&#x27;attaque groupée » : le bot lit la page Opérations (rien n&#x27;est cliqué) et retient l&#x27;heure d&#x27;impact de la prochaine attaque sur une Fonderie. 2. « Scanner les recycleurs » : le bot passe sur chaque planète et lit son stock de recycleurs ; seules les planètes qui ont des Recycleurs II s&#x27;affichent, vous choisissez combien en envoyer (le Recycleur I n&#x27;est pas proposé). 3. « Programmer l&#x27;envoi » : le bot lit le temps de trajet de chaque planète et affiche son heure de départ = (impact + X) − trajet, donc les flottes arrivent X secondes après l&#x27;impact. Avant l&#x27;impact, le jeu refuse parfois la cible (pas encore de débris) : le trajet est alors mesuré juste après l&#x27;impact et le départ est immédiat (arrivée un peu plus tardive, écrite au journal). Le bot se prépare environ 3 minutes avant le premier départ, passe devant les autres fonctionnalités et clique « Lancer » à l&#x27;heure calculée. Le bot doit être sur ON et la fonctionnalité activée. Un envoi n&#x27;est jamais refait ; s&#x27;il est bloqué, la raison est écrite au journal." data-help-wide></span></h2></div>
@@ -772,6 +783,7 @@
   <script src="/static/errant-probe.js"></script>
   <script src="/static/week-grid.js"></script>
   <script src="/static/excavation-event.js"></script>
+  <script src="/static/fleet-save.js"></script>
   <script src="/static/planning.js"></script>
   <script src="/static/alliance.js"></script>
   <script src="/static/quests.js"></script>

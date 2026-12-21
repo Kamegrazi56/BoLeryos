@@ -75,6 +75,7 @@ from .hackings import HackingStore
 from .ruiner import RuinPass
 from .ruins import RuinStore
 from .attack_alert import AttackAlertPass
+from .fleet_save_pass import FleetSavePass
 from .fleet_pass import FleetPass
 from .fleets import FleetStore
 from .combat_recycle import CombatRecycleStore
@@ -247,6 +248,7 @@ class BotSession:
         self.fleets = FleetStore(settings.data_dir)  # retours de flottes programmés : relevé des Capteurs, rappels, marge
         self.fleet = FleetPass(self, self.fleets)  # lecture des flottes en vol et rappel à l'heure voulue
         self.attack_alert = AttackAlertPass(self)  # alerte Discord quand une attaque vise une planète (lecture des Capteurs)
+        self.fleet_save = FleetSavePass(self)
         self.pillars = PillarStore(settings.data_dir)  # Piliers programmés : changements, état lu dans le jeu, historique
         self.pillar = PillarPass(self, self.pillars)  # ouverture / fermeture des Piliers à l'heure programmée
         self.mission_state = MissionsState(settings.data_dir)  # date de la dernière récupération des missions

@@ -38,6 +38,10 @@ READ_QUEUE_JS = r"""
     if (!box || leavesOf(box).filter((e) => AT.test(text(e))).length < wanted) continue;
     const inside = leavesOf(box);
     const at = inside.findIndex((e) => AT.test(text(e)));
+    if (at >= 4 && text(inside[at - 4]) === "Construction") {
+      const match = /^Niv\.\s*(\d+)$/i.exec(text(inside[at - 2]));
+      if (match) out.building = {name: text(inside[at - 3]), level: Number(match[1])};
+    }
     out.end = AT.exec(text(inside[at]))[1];
     out.left = at > 0 ? text(inside[at - 1]) : null;
     return out;

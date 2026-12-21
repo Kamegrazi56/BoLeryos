@@ -1,6 +1,6 @@
 """Passage « Alerte d'attaque » : lit les Capteurs et prévient par Discord (message privé) de chaque attaque entrante.
 
-Alerte seulement : le bot ne fait aucune action dans le jeu (il ouvre le panneau Capteurs pour le lire, puis le referme).
+Fleet Save, si actif, peut évacuer les vaisseaux dès cette lecture.
 """
 
 from __future__ import annotations
@@ -40,6 +40,8 @@ class AttackAlertPass:
             self.bot.log(f"Alerte d'attaque : lecture des Capteurs impossible ({exc}).", "warn", event=True)
             return f"arrêté ({exc})"
         attacks = incoming_attacks(fleets, self._own_coords())
+        if attacks and self.bot.fleet_save.active():
+            await self.bot.fleet_save.run_pass(attacks=attacks)
         self.memory.forget_over()
         fresh = [a for a in attacks if self.memory.is_new(a)]
         if not fresh:

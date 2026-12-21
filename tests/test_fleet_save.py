@@ -1,0 +1,182 @@
+"""Règles de départ et de réserve de Fleet Save."""
+
+from datetime import datetime
+
+import pytest
+from tests.test_ui_pages import ui
+
+from app.fleet_save import cargo, combat_departure, reserve_needed
+from app.planning import DEFAULT_SETTINGS, TIMEZONE, validate
+
+NOW = datetime(2026, 12, 21, 21, tzinfo=TIMEZONE)
+
+
+def hours(*slots: tuple[str, str]) -> dict:
+    return validate({"enabled": True, "days": {"mon": [{"start": a, "end": b} for a, b in slots]},
+                     "offset_min": 0, "offset_max": 0})
+
+
+ON = hours(("20:00", "22:00"))
+
+
+@pytest.mark.parametrize("minutes,threshold,expected", [
+    (45, 120, True), (45, 30, False), (60, 120, False), (75, 120, False), (45, 45, True),
+])
+def test_reserve(minutes: int, threshold: int, expected: bool) -> None:
+    assert reserve_needed(NOW, ON, NOW.timestamp() + minutes * 60, threshold) is expected
+
+
+def test_continuity() -> None:
+    end = NOW.timestamp() + 4 * 3600
+    assert reserve_needed(NOW, hours(("20:00", "22:00"), ("22:00", "02:00")), end, 300)
+    assert not reserve_needed(NOW, hours(("20:00", "22:00"), ("22:01", "02:00")), end, 300)
+    assert reserve_needed(NOW, DEFAULT_SETTINGS, end, 300)
+    assert not reserve_needed(NOW, ON, None, 300)
+
+
+def test_load() -> None:
+    stocks = {"Fer": 100, "Or": 10}
+    cost = {"Fer": 40, "Or": 20}
+    assert cargo(stocks, 110, cost, reserve=True) == {"Fer": 60}
+    assert cargo(stocks, 110, cost, reserve=False) == stocks
+    assert cargo(stocks, 55, cost, reserve=False) == {"Fer": 50, "Or": 5}
+
+
+def test_departure() -> None:
+    assert combat_departure(NOW, ON, ON, bot_on=True, threatened=False, manual=False) is None
+    assert combat_departure(NOW, ON, ON, bot_on=True, threatened=True, manual=False) == "attaque"
+    assert combat_departure(NOW, ON, ON, bot_on=True, threatened=False, manual=True) == "manuel"
+    assert combat_departure(NOW, ON, DEFAULT_SETTINGS, bot_on=True, threatened=False, manual=False) == "automatique"
+    assert combat_departure(NOW, ON, DEFAULT_SETTINGS, bot_on=False, threatened=True, manual=False) is None
+
+
+def test_manual_flight(game_client, game) -> None:
+    c = game_client
+    names = ["8-50-Concorde", "6-79-Egide"]
+    planets = c.post("/api/planets/scan").json()
+    assert planets["planets"], planets
+    data = {"planets": names, "combat": [">Lentus"], "carriers": [], "minutes": 120, "play": {"days": {}}}
+    assert c.put("/api/fleet-save", json=data).status_code == 422
+    scan = c.post("/api/transport/scan", json={"planets": [names[0]]}).json()
+    assert not scan["error"], scan
+    res = c.put("/api/fleet-save", json=data)
+    assert res.status_code == 200, res.text
+    result = c.post("/api/fleet-save/departure", json={"origin": names[0], "settings": data})
+    flights = [a for a in game.actions() if a["kind"] == "transport"]
+    assert len(flights) == 1, result.text
+    assert flights[0]["target"] == names[1]
+    assert int(flights[0]["units"][">Lentus"]) == 2
+    assert sum(flights[0]["cargo"].values()) == 1
+    assert "en vol" in result.json()["message"]
+
+
+def test_attack_during_play(game_client, game, monkeypatch) -> None:
+    from tests.test_attack_alert import _attack
+    from app.fleet_save_settings import SaveSettings
+    from app.planning import DAYS
+
+    c = game_client
+    bot = c.app.state.bot
+    c.post("/api/planets/scan")
+    slots = [{"start": "00:00", "end": "12:00"}, {"start": "12:00", "end": "00:00"}]
+    bot.fleet_save.config.replace(SaveSettings(planets=["8-50-Concorde", "6-79-Egide"], combat=[">Lentus"],
+                                              carriers=[], minutes=120, play={"days": dict.fromkeys(DAYS, slots)}))
+    bot.scheduler.store.update("fleet_save", {"enabled": True, "min_minutes": 1, "max_minutes": 2})
+    monkeypatch.setattr(bot.scheduler, "_on", True)
+    game.set_movements([{**_attack(), "type": "Sonde"}])
+    assert "créneau" in c.portal.call(bot.fleet_save.run_pass)
+    assert not game.actions()
+    game.set_movements([_attack()])
+    summary = c.portal.call(bot.fleet_save.run_pass)
+    assert "en vol (attaque)" in summary, summary
+    assert [a["planet"] for a in game.actions() if a["kind"] == "transport"] == ["6-79-Egide"]
+
+
+@pytest.mark.parametrize("full_queue", [False, True])
+def test_build_then_fly(game_client, game, full_queue: bool) -> None:
+    from app.fleet_save_settings import SaveSettings
+
+    game.reset(queue_seconds=3600)
+    c = game_client
+    bot = c.app.state.bot
+    c.post("/api/planets/scan")
+    if full_queue:
+        # Sur le jeu, les coûts restent visibles quand « File pleine » remplace « Améliorer ».
+        c.portal.call(bot._page.add_init_script, """
+            new MutationObserver(() => {
+                if (!document.querySelector('.queue')) return;
+                for (const button of document.querySelectorAll('button.act')) {
+                    if (button.textContent === 'Améliorer') button.textContent = 'File pleine';
+                }
+            }).observe(document, {subtree: true, childList: true});
+        """)
+    origin = "6-79-Egide"
+    bot.fleet_save.config.replace(SaveSettings(planets=[origin, "8-50-Concorde"], combat=[],
+                                              carriers=["Testo Civil Transpo Destroy Def"], minutes=120, play={}))
+    bot.scheduler.store.update("constructions", {"enabled": True, "min_minutes": 1, "max_minutes": 2})
+    queue = [{"building": "mine-de-fer", "level": 41}, {"building": "extracteur-de-cristal", "level": 39}]
+    assert c.put("/api/constructions", json={"planets": [origin], "queue": queue}).status_code == 200
+    summary = c.portal.call(bot.fleet_save.run_pass, origin)
+    assert "en vol" in summary, summary
+    build, flight = game.actions()
+    assert build["kind"] == "building"
+    assert flight["cargo"]["Fer"] == 4121000000 - 201765000 - 71739000
+    assert flight["cargo"]["Cristal"] == 3201000000 - 50441000 - 35869000
+    assert flight["cargo"]["Éther"] == 942839000
+
+
+def test_settings_page(ui) -> None:
+    page, errors, app = ui
+    page.click("#scan-run")
+    page.wait_for_function("document.querySelectorAll('#scan-list tr').length === 4", timeout=10000)
+    page.click("#tab-fleet-save")
+    page.wait_for_selector("#fs-a option", state="attached", timeout=6000)
+    page.click("#fs-scan")
+    page.locator("#fs-ships select").first.select_option("combat", timeout=40000)
+    page.fill("#fs-min", "45")
+    page.click("#fs-save")
+    page.wait_for_function("document.querySelector('#fs-status').textContent.includes('enregistrés')", timeout=6000)
+    page.reload()
+    page.wait_for_function("document.querySelector('#fs-min').value === '45'", timeout=6000)
+    assert page.locator("#fs-ships select").first.input_value() == "combat"
+    assert not errors
+
+
+def test_auto_and_blocked_target(game_client, game, monkeypatch) -> None:
+    from app.fleet_save_settings import SaveSettings
+
+    c = game_client
+    bot = c.app.state.bot
+    c.post("/api/planets/scan")
+    names = ["8-50-Concorde", "6-79-Egide"]
+    bot.fleet_save.config.replace(SaveSettings(planets=names, combat=[">Lentus"], carriers=[], minutes=120, play={}))
+    bot.scheduler.store.update("fleet_save", {"enabled": True, "min_minutes": 1, "max_minutes": 2})
+    assert "pause" in c.portal.call(bot.fleet_save.run_pass)
+    assert not game.actions()
+    monkeypatch.setattr(bot.scheduler, "_on", True)
+    game.set_movements([])
+    game.set_room(names[0], Fer=0, Cristal=0, Éther=0)
+    summary = c.portal.call(bot.fleet_save.run_pass)
+    assert "automatique" in summary and "bloqué" in summary, summary
+    assert [a["planet"] for a in game.actions() if a["kind"] == "transport"] == [names[0]]
+
+
+def test_settings_survive_restart_and_invalid_data_stops_departures(tmp_path) -> None:
+    from app.fleet_save_settings import SaveSettings, SaveStore
+
+    store = SaveStore(str(tmp_path))
+    settings = SaveSettings(planets=["A", "B"], combat=["Lentus"], carriers=["Fret"], minutes=30, play=ON)
+    store.replace(settings)
+    assert SaveStore(str(tmp_path)).settings == settings
+    store.path.write_text("{}", encoding="utf-8")
+    restarted = SaveStore(str(tmp_path))
+    assert restarted.settings is None and restarted.error
+
+
+def test_reject_duplicate_roles_or_same_destination() -> None:
+    from app.fleet_save_settings import SaveSettings
+
+    with pytest.raises(ValueError):
+        SaveSettings(planets=["A", "A"], combat=["Lentus"], carriers=[], minutes=30, play=ON)
+    with pytest.raises(ValueError):
+        SaveSettings(planets=["A", "B"], combat=["Lentus"], carriers=["Lentus"], minutes=30, play=ON)

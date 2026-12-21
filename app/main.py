@@ -67,6 +67,7 @@ from .combat_recycle_routes import install_combat_recycle
 from .device_routes import install_devices
 from .points_routes import install_points
 from .foundry_routes import install_foundry
+from .fleet_save_settings import install_fleet_save
 from .chest_calculator import install_chests
 from .freight import install_freight
 from .fleet_calculator import install_fleet_calculator
@@ -455,6 +456,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install_discord(app, discord_store, discord, _check_origin)
     install_ruins(app, bot, _check_origin)
     install_foundry(app, bot, _check_origin)
+    install_fleet_save(app, bot, _check_origin)
     install_chests(app, bot, _check_origin)
     install_freight(app, bot, _check_origin)
     install_fleet_calculator(app, bot, _check_origin)
