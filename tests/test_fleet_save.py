@@ -158,6 +158,7 @@ def test_auto_and_blocked_target(game_client, game, monkeypatch) -> None:
     game.set_room(names[0], Fer=0, Cristal=0, Éther=0)
     summary = c.portal.call(bot.fleet_save.run_pass)
     assert "automatique" in summary and "bloqué" in summary, summary
+    assert "entrepôt plein" in summary and "saisi" in summary, summary
     assert [a["planet"] for a in game.actions() if a["kind"] == "transport"] == [names[0]]
 
 
@@ -182,7 +183,24 @@ def test_reject_duplicate_roles_or_same_destination() -> None:
         SaveSettings(planets=["A", "B"], combat=["Lentus"], carriers=["Lentus"], minutes=30, play=ON)
 
 
-@pytest.mark.parametrize("fuel,attack", [(27, False), (296, False), (297, False), (27, True)])
+def delay_first_fuel_check(bot, monkeypatch) -> None:
+    # Simuler un coût encore absent au premier contrôle, puis visible sur le bouton grisé.
+    from app.fleet_save_pass import FUEL_FULL_JS
+
+    evaluate = bot._page.evaluate
+    pending = True
+
+    async def delayed(expression: str, *args, **kwargs):
+        nonlocal pending
+        if expression == FUEL_FULL_JS and pending:
+            pending = False
+            return False
+        return await evaluate(expression, *args, **kwargs)
+
+    monkeypatch.setattr(bot._page, "evaluate", delayed)
+
+
+@pytest.mark.parametrize("fuel,attack", [(27, False), (296, False), (297, False), (27, True), (275, False)])
 def test_fuel_space(game_client, game, monkeypatch, fuel: int, attack: bool) -> None:
     """Kael affiche 297 m³ libres puis bloque le départ si le carburant ne tient plus."""
     from app.fleet_save_settings import SaveSettings
@@ -211,6 +229,8 @@ def test_fuel_space(game_client, game, monkeypatch, fuel: int, attack: bool) -> 
             }
         }).observe(document, {subtree: true, childList: true});
     """.replace("FUEL", str(fuel)))
+    if fuel == 275:
+        delay_first_fuel_check(bot, monkeypatch)
     if attack:
         from tests.test_attack_alert import _attack
 
@@ -229,3 +249,37 @@ def test_fuel_space(game_client, game, monkeypatch, fuel: int, attack: bool) -> 
         assert "en vol" in summary, summary
         flight, = game.actions()
         assert sum(flight["cargo"].values()) == 297 - fuel
+
+
+@pytest.mark.parametrize("disabled", [True, False])
+def test_refused_or_changed_cargo(game_client, game, disabled: bool) -> None:
+    """Le jeu refuse le vol ou plafonne la saisie sans désactiver le bouton."""
+    from app.fleet_save_settings import SaveSettings
+
+    c = game_client
+    bot = c.app.state.bot
+    c.post("/api/planets/scan")
+    names = ["8-50-Concorde", "6-79-Egide"]
+    bot.fleet_save.config.replace(SaveSettings(planets=names, combat=[], carriers=[">Lentus"],
+                                              minutes=120, play={}))
+    c.portal.call(bot._page.add_init_script, """
+        new MutationObserver(() => {
+            const go = document.querySelector('#raid-launch-btn');
+            if (!go || go.dataset.checked) return;
+            go.dataset.checked = '1';
+            if (DISABLED) {
+                go.disabled = true;
+                go.title = 'Équipage insuffisant';
+            } else {
+                const fer = document.querySelector('input[aria-label="Cargaison : Fer"]');
+                if (fer && Number(fer.value)) fer.value = '7';
+            }
+        }).observe(document, {subtree: true, childList: true});
+    """.replace("DISABLED", str(disabled).lower()))
+    summary = c.portal.call(bot.fleet_save.run_pass, names[0])
+    assert not game.actions(), summary
+    assert "demandé" in summary and "saisi" in summary, summary
+    if disabled:
+        assert "Équipage insuffisant" in summary, summary
+    else:
+        assert "modifiée" in summary and "Fer 7" in summary, summary

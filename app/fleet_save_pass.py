@@ -27,6 +27,31 @@ from .transports import RESOURCES
 FUEL_FULL_JS = r"""() => /soute\s+insuffisante\s+pour\s+le\s+carburant/i.test(
   document.querySelector('main')?.innerText || '')"""
 
+# Relever uniquement les champs du vol et les avertissements visibles, sans copier toute la page.
+REFUSAL_JS = r"""() => {
+  const main = document.querySelector('main');
+  if (!main) return {messages: [], fields: []};
+  const go = main.querySelector('#raid-launch-btn');
+  const alerts = [...main.querySelectorAll('[role="alert"]')].filter(e => e.getClientRects().length);
+  const warnings = main.innerText.split(/\n/).filter(t =>
+    /insuffis|manqu|impossible|dépass|refus|bloqu|ne peut|plein|indisponible|invalide/i.test(t));
+  const messages = [...alerts.map(e => e.innerText), go?.title, ...warnings]
+    .filter(Boolean).map(t => t.replace(/\s+/g, ' ').trim().slice(0, 130));
+  const fields = [...main.querySelectorAll('input[aria-label]')]
+    .filter(e => e.getClientRects().length && /^(Quantité |Cargaison : )/.test(e.getAttribute('aria-label')))
+    .map(e => [e.getAttribute('aria-label'), e.value]);
+  return {messages: [...new Set(messages)].slice(0, 3), fields};
+}"""
+
+
+class LaunchRefused(GameUiError):
+    """Refus avant tout clic, sans ambiguïté sur le départ."""
+
+
+def quantities(values: dict) -> str:
+    return ", ".join(f"{key} {value}" for key, value in values.items() if value) or "aucune"
+
+
 # La liste des colonies donne les stocks sans l'arrondi du bandeau (ex. 3,919 G).
 STOCK_JS = r"""
 (address) => {
@@ -166,9 +191,10 @@ class FleetSavePass(TransportPass):
             return "destination refusée"
         for name, count in counts.items():
             await self._set_quantity(name, count)
-        sent = await self._prepare(counts, s, keep, reason)
-        if not sent:
-            return "lancement bloqué, vérifiez les stocks, la soute et la destination"
+        try:
+            sent = await self._prepare(counts, s, keep, reason)
+        except LaunchRefused as exc:
+            return f"lancement bloqué — {exc}"
         if await self._left_planet(origin) or not await self._target_set(coords):
             raise Interrupted("départ ou destination modifiés")
         return await self._launch_save(s, origin, target, sent, reason, counts)
@@ -198,14 +224,38 @@ class FleetSavePass(TransportPass):
         if not counts.keys() & set(s.carriers) and reason != "attaque" and wanted:
             wanted = {max(wanted, key=wanted.get): 1}
         if not wanted:
-            return {}
+            raise LaunchRefused("aucune ressource disponible après réserve")
+        return await self._prepare_cargo(wanted, reason == "attaque")
+
+    async def _prepare_cargo(self, wanted: dict[str, int], urgent: bool) -> dict[str, int]:
         await self._fill_cargo(wanted)
         await asyncio.sleep(TARGET_CHECK_SECONDS)
-        if await self.page.evaluate(FUEL_FULL_JS):
-            wanted = await self._make_fuel_space(wanted, reason == "attaque")
         go = self.page.locator(LAUNCH_IDS["FLEET"])
-        ready, _ = await self._ready(wanted, go)
-        return ready if ready and await self._cargo_values(ready) == ready else {}
+        if not await self.page.evaluate(FUEL_FULL_JS):
+            ready, why = await self._ready(wanted, go)
+            # Le calcul du carburant peut arriver après le premier contrôle.
+            if ready:
+                return ready
+            if why or not await self.page.evaluate(FUEL_FULL_JS):
+                raise await self._refusal(why, wanted)
+        wanted = await self._make_fuel_space(wanted, urgent)
+        ready, why = await self._ready(wanted, go)
+        if not ready:
+            raise await self._refusal(why, wanted)
+        return ready
+
+    async def _refusal(self, why: str, wanted: dict) -> LaunchRefused:
+        state = await self.page.evaluate(REFUSAL_JS)
+        shown = {}
+        for label, raw in state["fields"]:
+            try:
+                value = int(parse_amount(raw)) if raw.strip() else 0
+            except ValueError:
+                value = "illisible"
+            shown[label.removeprefix("Cargaison : ").removeprefix("Quantité ")] = value
+        detail = " · ".join(state["messages"]) or "aucun avertissement reconnu"
+        return LaunchRefused(f"{why or 'bouton de lancement indisponible'} — {detail} "
+                             f"(demandé {quantities(wanted)}, saisi {quantities(shown)})")
 
     async def _make_fuel_space(self, wanted: dict[str, int], urgent: bool) -> dict[str, int]:
         """Cherche un volume accepté par le jeu, sans modifier la flotte ni lancer la mission."""
@@ -226,7 +276,7 @@ class FleetSavePass(TransportPass):
                 if urgent:
                     break
         if not low:
-            raise GameUiError("soute insuffisante pour le carburant même avec une seule unité")
+            raise await self._refusal("soute insuffisante pour le carburant même avec une seule unité", wanted)
         best = reduced_cargo(wanted, low)
         if best != current:
             await self._adjust_cargo(current, best)
@@ -254,9 +304,9 @@ class FleetSavePass(TransportPass):
             actual = {label: parse_amount(raw) for label, raw in fields
                       if label.startswith(("Quantité ", "Cargaison : ")) and raw.strip()}
         except ValueError as exc:
-            raise GameUiError("quantité illisible") from exc
+            raise await self._refusal("quantité illisible", sent) from exc
         if {k: v for k, v in actual.items() if v} != expected:
-            raise GameUiError("composition ou cargaison modifiée")
+            raise await self._refusal(f"composition ou cargaison modifiée (vaisseaux prévus {quantities(counts)})", sent)
 
     async def _launch_save(self, s: SaveSettings, origin: str, target: str, sent: dict, reason: str | None, counts: dict) -> str:
         before = await self.page.evaluate(MISSIONS_COUNT_JS)
@@ -268,9 +318,9 @@ class FleetSavePass(TransportPass):
             raise Interrupted("bot arrêté")
         await self._verify_form(counts, sent)
         if await self.page.evaluate(FUEL_FULL_JS):
-            raise GameUiError("soute insuffisante pour le carburant")
+            raise await self._refusal("soute insuffisante pour le carburant", sent)
         if await self.page.evaluate(TARGET_FULL_JS):
-            raise GameUiError("hangars de destination pleins")
+            raise await self._refusal("hangars de destination pleins", sent)
         self.uncertain.add(origin)
         await human.click(self.page, self.page.locator(LAUNCH_IDS["FLEET"]).first, self.settings)
         await asyncio.sleep(0.7)
