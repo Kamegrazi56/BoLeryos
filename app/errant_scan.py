@@ -470,8 +470,5 @@ class ErrantScan(Calibration):
         page = self.page
         if await page.locator("[role=dialog]:visible").count():  # une fenêtre (fiche du joueur) ouverte par erreur masquerait la liste
             await page.keyboard.press("Escape")
-        tab = page.get_by_role("tab", name="Secteurs", exact=True)
-        if not await tab.count():
-            raise GameUiError("onglet « Secteurs » introuvable")
-        await human.click(page, tab.first, self.settings, fast=True)
+        await self._click_sectors(fast=True)
         await self._list_settled()

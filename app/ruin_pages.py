@@ -18,6 +18,8 @@ import asyncio
 import re
 import time
 
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
 from . import human
 from .builder import ConstructionPass
 from .planets import GameUiError
@@ -185,13 +187,25 @@ class RuinPages(ConstructionPass):
             raise GameUiError("la page Galaxie ne s'affiche pas")
 
     # ------------------------------------------------------------------ recherche des ruines (onglet Secteurs)
+    async def _click_sectors(self, *, fast: bool = False) -> None:
+        """Sur petit écran, la Galaxie masque les onglets tant que la liste est fermée."""
+        page = self.page
+        tab = page.get_by_role("tab", name="Secteurs", exact=True).first
+        if not await tab.is_visible():
+            opener = page.locator('button.continuous-map__mobile-list[aria-expanded="false"]:visible').first
+            if await opener.is_visible():
+                await self._guard()
+                await human.click(page, opener, self.settings, fast=fast)
+            try:
+                await tab.wait_for(state="visible", timeout=PAGE_WAIT_SECONDS * 1000)
+            except PlaywrightTimeoutError as exc:
+                raise GameUiError("onglet « Secteurs » introuvable") from exc
+        await self._guard()
+        await human.click(page, tab, self.settings, fast=fast)
+
     async def _open_sectors(self) -> None:
         await self._ensure_galaxy()
-        tab = self.page.get_by_role("tab", name="Secteurs", exact=True)
-        if not await tab.count():
-            raise GameUiError("onglet « Secteurs » introuvable")
-        await self._guard()
-        await human.click(self.page, tab.first, self.settings)
+        await self._click_sectors()
         if not await self._select(SECTOR_SELECT).count():
             await asyncio.sleep(1.0)
         if not await self._select(SECTOR_SELECT).count():

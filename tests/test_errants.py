@@ -225,6 +225,37 @@ def _forbidden(game) -> list[dict]:
     return [a for a in game.actions() if a["kind"] == "forbidden"]
 
 
+def test_scan_opens_the_compact_galaxy_list_once(game_client, game, monkeypatch) -> None:
+    game.set_errants(_map())
+    _short_map(monkeypatch)
+    scan = _bot(game_client).errant_scan
+    game_client.portal.call(scan._ensure_galaxy)
+    page = scan.page
+    game_client.portal.call(page.set_viewport_size, {"width": 639, "height": 698})
+    game_client.portal.call(page.evaluate, """() => {
+        const style = document.createElement('style');
+        style.textContent = 'body.closed [role=tablist] { display: none }';
+        document.head.append(style);
+        document.body.classList.add('closed');
+        const button = document.createElement('button');
+        button.className = 'continuous-map__mobile-list';
+        button.setAttribute('aria-expanded', 'false');
+        button.textContent = 'Liste';
+        button.onclick = () => {
+            window.openings = (window.openings || 0) + 1;
+            button.setAttribute('aria-expanded', 'true');
+            setTimeout(() => document.body.classList.remove('closed'), 150);
+        };
+        document.body.prepend(button);
+    }""")
+    _start(game_client)
+    body = _wait_end(game_client)
+    assert body["status"]["complete"], body["status"]
+    assert body["status"]["points_read"] == 4
+    assert game_client.portal.call(page.evaluate, "window.openings") == 1
+    assert _forbidden(game) == []
+
+
 def test_a_scan_lists_every_errant_ranked_by_points_with_all_its_positions(game_client, game):
     game.set_errants(_map(many=30))  # 30 Errants dans une sous-zone : la liste du jeu se charge 25 par 25
     scan = _bot(game_client).errant_scan
