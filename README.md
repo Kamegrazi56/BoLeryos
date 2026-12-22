@@ -229,6 +229,8 @@ L'image `ghcr.io/kamegrazi56/boleryos:latest` est construite et publiée automat
 
 Première publication : le paquet est créé en privé. Sur GitHub, aller dans le profil > Packages > `boleryos` > Package settings > Change visibility > Public, pour que Portainer puisse le télécharger sans identifiants.
 
+**Logo de l’image Docker** — L’étiquette `net.unraid.docker.icon` indique aux interfaces compatibles où télécharger le [logo BoLeryos de 512 × 512 pixels](https://raw.githubusercontent.com/Kamegrazi56/BoLeryos/claude/bot-login-setup/design/favicon/favicon-512.png). Pour afficher ce logo dans la liste des [modèles personnalisés de Portainer](https://docs.portainer.io/user/docker/templates/custom), renseigner son adresse dans le champ du logo du modèle. Ce réglage concerne uniquement la liste des modèles.
+
 **Avec Docker en ligne de commande** :
 
 ```bash

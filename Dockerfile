@@ -35,6 +35,9 @@ ENV CHROMIUM_NO_SANDBOX=true \
     TZ=Europe/Paris \
     PYTHONUNBUFFERED=1
 
+# Les interfaces compatibles avec Unraid utilisent cette adresse pour l’icône du conteneur.
+LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/Kamegrazi56/BoLeryos/claude/bot-login-setup/design/favicon/favicon-512.png"
+
 USER pwuser
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
