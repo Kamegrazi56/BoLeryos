@@ -283,9 +283,8 @@ def test_closed_pillars_fall_back_to_the_spatial_way_and_wait_for_the_arrival(ga
     assert len(_transports(game)) == 1  # pas de deuxième envoi tant que le premier est en route
 
 
-def test_after_a_spatial_send_the_next_line_is_built_on_the_target_planet_not_on_the_donor(game_client, game):
-    """GRAZI-143 : l'envoi change la planète active du jeu (la donneuse). La ligne suivante, payable, doit être construite
-    sur la planète traitée ; avant la correction, le clic améliorait le bâtiment de la donneuse."""
+def test_spatial_reservation_prevents_spending_on_a_lower_priority_line(game_client, game):
+    """Le secours spatial garde les ressources de la mine, y compris en mode permissif."""
     _scan(game_client)
     impulse = {"building": "centrale-a-impulsion", "level": 1, "planet": CONCORDE}
     assert game_client.put("/api/constructions", json={"planets": [], "queue": [MINE_CONCORDE, impulse]}).status_code == 200
@@ -295,7 +294,8 @@ def test_after_a_spatial_send_the_next_line_is_built_on_the_target_planet_not_on
     _run(game_client)
     [sent] = _transports(game)
     assert sent["method"] == "FLEET" and sent["planet"] == EGIDE
-    assert _built(game) == [(CONCORDE, "Centrale à Impulsion", 1)]
+    assert not _built(game)
+    assert _bot(game_client).transporter.bookings[CONCORDE] == ("mine-de-fer", 41)
 
 
 def test_pillars_refused_by_the_game_also_fall_back_to_the_spatial_way(game_client, game):
@@ -408,3 +408,36 @@ def test_a_full_target_warehouse_sends_nothing_and_says_why(game_client, game):
     events = " ".join(e["msg"] for e in game_client.get("/api/events").json())
     assert "entrepôt plein" in events and "rien n'a pu être envoyé" in events
     assert _bot(game_client).transporter.cooling(CONCORDE)  # pas de nouvel essai à chaque boucle
+
+
+def _two_donors(client, game) -> None:
+    _scan(client)
+    game.set_stocks(1, Cristal=0)
+    game.set_stocks(2, Fer=0, Cristal=50_000_000)
+    assert client.put("/api/constructions", json={"planets": [], "queue": [MINE_CONCORDE]}).is_success
+    _set(client, donors=[EGIDE, STRATE], method="FLEET", ships=[LENTUS])
+
+
+def test_not_enough_missions_for_both_donors(game_client, game) -> None:
+    _two_donors(game_client, game)
+    game.set_exc(missions_max=3)
+    result = _run(game_client)
+    assert "arrêté" not in result and not _transports(game)
+    assert _bot(game_client).transporter.cooling(CONCORDE)
+
+
+def test_second_flight_refused_then_objective_removed(game_client, game) -> None:
+    _two_donors(game_client, game)
+    game.set_room(CONCORDE, Cristal=0)
+    result = _run(game_client)
+    assert "arrêté" not in result
+    [sent] = _transports(game)
+    assert sent["planet"] == EGIDE and set(sent["cargo"]) == {"Fer"}
+    transport = _bot(game_client).transporter
+    assert transport.arrival(CONCORDE) and CONCORDE in transport.bookings
+    _run(game_client)
+    assert _transports(game) == [sent]
+    assert game_client.put("/api/constructions", json={"planets": [], "queue": []}).is_success
+    _run(game_client)
+    assert not transport.bookings and not transport.cooling(CONCORDE)
+    assert _bot(game_client).builder.next_due() is None

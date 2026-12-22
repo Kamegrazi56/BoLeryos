@@ -14,6 +14,7 @@ Le bot ne touche jamais à « Mobilisation générale », « Réinitialiser » n
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import math
 import random
 import re
@@ -26,7 +27,8 @@ from .builder import UNCONFIRMED_LIMIT, debit_seen, parse_duration
 from .excavator import wait_enabled
 from .explorations import METHODS
 from .explorer import CLEAR_MARK_JS, LAUNCH_STATE_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, TARGET_VALUE_JS, ExplorationPass
-from .numbers import parse_amount
+from .numbers import norm, parse_amount
+from .fleet_funding import Offer, plan
 from .planets import GameUiError, Interrupted
 from .slots import MISSIONS_COUNT_JS, allowance
 from .transport_ships import FRET_JS, HOLD_JS, SHIP_ROWS_JS, fit_cargo, parse_available, parse_frets, parse_volume, pick_ships, transporters
@@ -97,6 +99,10 @@ class TransportPass(ExplorationPass):
 
     def __init__(self, bot) -> None:
         super().__init__(bot, bot.explorations)
+        self.bookings: dict[str, tuple[str, int]] = {}
+        self._lines: dict[str, list[dict]] = {}
+        self._offers: dict[str, Offer | None] = {}
+        self._gave: set[str] = set()
         self._until: dict[str, float] = {}  # planète destinataire → heure avant laquelle on n'envoie plus rien
         self._arrivals: dict[str, float] = {}  # planète destinataire → heure (epoch) d'arrivée du dernier envoi spatial
         self._travel: float | None = None  # temps de vol lu avant le dernier lancement spatial
@@ -114,80 +120,178 @@ class TransportPass(ExplorationPass):
         self._until[planet] = max(self._until.get(planet, 0.0), time.monotonic() + seconds)
 
     # ------------------------------------------------------------------ envoi
-    async def supply(self, target: str, missing: dict[str, float], purpose: str = "") -> dict:
-        """Envoie le manque (plus la marge) vers `target`. Retourne {"sent": {ressource: quantité}, "instant": bool, "note": str}.
-        `purpose` : le bâtiment à payer, écrit au journal pour pouvoir juger après coup si l'envoi était justifié.
-        Ne lève que `Interrupted` ; une impossibilité est dite dans `note` (et au journal)."""
+    def begin(self, lines: dict[str, list[dict]]) -> None:
+        """Les offres ne valent que pour un passage. Les réservations suivent le niveau financé."""
+        self._lines = lines
+        self._offers.clear()
+        self._gave.clear()
+        for name, (building, level) in list(self.bookings.items()):
+            if not any(row["building"] == building and row["level"] >= level for row in lines.get(name, [])):
+                self.release(name)
+
+    def release(self, name: str) -> None:
+        if self.bookings.pop(name, None):
+            self._arrivals.pop(name, None)
+            self._until.pop(name, None)
+            if (self.bot.builder._states.get(name) or {}).get("wait"):
+                self.bot.builder._states.pop(name)
+
+    async def _local_offer(self, name: str) -> Offer | None:
+        """Lire les objectifs même si la donneuse vient après la destination dans la liste."""
+        lines = self._lines.get(name, [])
+        end, cards = await self._construction_cards(name, lines)
+        if end and end > time.time():
+            return None
+        raw = await self._stocks()
+        if any(raw.get(key) is None for key in RESOURCES):
+            return None
+        stocks = Counter({key: math.floor(raw[key]) for key in RESOURCES})
+        first = None
+        for line in lines:
+            _, card = cards.get(norm(self._labels[line["building"]]), (None, None))
+            if not card or card.level is None:
+                return None
+            if card.level >= line["level"]:
+                continue
+            if not card.costs or None in card.costs.values():
+                return None
+            cost = Counter({k: math.ceil(v) for k, v in card.costs.items()})
+            if not cost - stocks or not card.disabled:
+                return Offer(stocks, cost, 0)
+            if first is None:
+                first = cost
+        return Offer(stocks, first or Counter(), 0, flexible=bool(first))
+
+    async def _fleet_offers(self, target: str, settings: dict, missing: dict) -> dict[str, Offer]:
+        offers = {}
+        for name in settings["donors"]:
+            if name == target or name in self.bookings or self.bot.builder._occupied(name):
+                continue
+            if name not in self._offers:
+                self._offers[name] = None
+                try:
+                    offer = await self._local_offer(name)
+                    self._offers[name] = offer
+                except GameUiError as exc:
+                    self.bot.log(f"Transport : {name} écartée ({exc}).", "warn", event=True)
+            offer = self._offers[name]
+            if not offer or not (offer.available(True) & Counter(missing)):
+                continue
+            if not offer.capacity:
+                try:
+                    offer.capacity = await self._fleet_capacity(name, settings["ships"])
+                except GameUiError as exc:
+                    self.bot.log(f"Transport : {name} écartée ({exc}).", "warn", event=True)
+            if offer.capacity:
+                offers[name] = offer
+        return offers
+
+    async def _fleet_capacity(self, name: str, ships: list[str]) -> int:
+        await self._open_transport("FLEET")
+        await self._select_planet(name)
+        await self._settle(name)
+        available = parse_available(await self.page.evaluate(SHIP_ROWS_JS))
+        capacity = 0
+        for ship in ships:
+            if available.get(ship):
+                hold = self.bot.transport_ships.hold_of(ship) or await self._measure(ship)
+                capacity += available[ship] * (hold or 0)
+        return capacity
+
+    async def supply(self, target: str, missing: dict[str, float], purpose: str = "",
+                     *, objective: tuple[str, int]) -> dict:
         self._purpose = purpose
         s = self.bot.transports.get()
         out = {"sent": {}, "instant": False, "note": ""}
         coords = self._coords(target)
-        if not coords:
-            out["note"] = f"adresse de {target} inconnue (lancez un scan des planètes)"
-            self.bot.log(f"Transport : {out['note']}.", "warn", event=True)
+        if not coords or target in self._gave or self.cooling(target):
+            out["note"] = "adresse inconnue, planète déjà donneuse ou en attente"
             return out
-        remaining = with_margin(missing, s["margin"])
-        reasons: list[str] = []
+        reasons = []
         try:
-            for donor in s["donors"]:
-                if not any(v > 0 for v in remaining.values()):
-                    break
-                if donor == target:
-                    continue
-                done = await self._from_donor(donor, target, coords, remaining, s, reasons)
-                if done is None:
-                    continue
-                method, sent = done
-                for name, qty in sent.items():
-                    out["sent"][name] = out["sent"].get(name, 0) + qty
-                    remaining[name] = max(0, remaining.get(name, 0) - qty)
-                out["instant"] = out["instant"] or method == "PILLARS"
-                if method == "FLEET":
-                    wait = transit_wait(self._travel)
-                    self.hold(target, wait)
-                    self._arrivals[target] = time.time() + wait
-                    self._log_transit(target, wait)
+            if s["method"] == "PILLARS":
+                await self._pillars(target, coords, missing, s, out, reasons)
+            rest = Counter(missing) - Counter(out["sent"])
+            if rest and s["ships"]:
+                await self._fleet(target, coords, rest, objective, s, out, reasons)
         except GameUiError as exc:
             reasons.append(str(exc))
             self.bot.log(f"Transport : {exc}.", "warn", event=True)
         out["note"] = " ; ".join(reasons)
-        if not out["sent"]:
+        if self.arrival(target):
+            out["instant"] = False
+        if not out["sent"] and not self.cooling(target):
             self.hold(target, RETRY_COOLDOWN_SECONDS)
         return out
+
+    async def _pillars(self, target: str, coords: str, missing: dict, s: dict, out: dict, reasons: list) -> None:
+        remaining = Counter(with_margin(missing, s["margin"]))
+        for name in s["donors"]:
+            if not remaining:
+                break
+            if name == target or name in self.bookings:
+                continue
+            if _closed_piliers(self.bot, name):
+                reasons.append(f"{name} : Piliers fermés")
+                continue
+            sent, why = await self._send(name, target, coords, remaining, "PILLARS", [])
+            if sent:
+                self._offers.pop(name, None)
+                out["instant"] = True
+                out["sent"] = dict(Counter(out["sent"]) + Counter(sent))
+                remaining -= Counter(sent)
+            else:
+                reasons.append(f"{name} : {why}")
+
+    async def _fleet(self, target: str, coords: str, missing: dict, objective: tuple[str, int],
+                     s: dict, out: dict, reasons: list) -> None:
+        offers = await self._fleet_offers(target, s, missing)
+        if not offers:
+            reasons.append("aucune donneuse disponible")
+            return
+        await self._open_transport("FLEET")
+        slots, why = await self._room(required=True)
+        orders = plan(offers, missing, s["margin"], slots)
+        if not orders:
+            reasons.append("stocks, soutes ou places insuffisants pour couvrir les trois ressources" + (f" ({why})" if why else ""))
+            return
+        for name, cargo in orders.items():
+            sent, why = await self._send(name, target, coords, cargo, "FLEET", s["ships"], objective, s)
+            if not sent:
+                reasons.append(why)
+                if target in self.bookings:
+                    self.bot.log(f"Transport vers {target} : {why}. Réserve conservée.", "warn", event=True)
+                break
+            out["instant"] = False
+            out["sent"] = dict(Counter(out["sent"]) + Counter(sent))
+
+    def _reserve_flight(self, donor: str, target: str, objective: tuple[str, int]) -> None:
+        """Un clic au résultat incertain doit lui aussi empêcher une double expédition."""
+        self._gave.add(donor)
+        self._offers.pop(donor, None)
+        self.bookings[target] = objective
+        wait = transit_wait(self._travel)
+        self.hold(target, wait)
+        self._arrivals[target] = max(self._arrivals.get(target, 0), time.time() + wait)
+        self._log_transit(target, self._arrivals[target] - time.time())
+
+    def _still_requested(self, name: str, objective: tuple[str, int]) -> bool:
+        settings = self.bot.constructions.get()
+        rows = self._lines_for(name, settings["queue"], self._targets(settings))
+        return any(row["building"] == objective[0] and row["level"] >= objective[1] for row in rows)
 
     def _log_transit(self, target: str, wait: float) -> None:
         known = "temps de vol lu" if self._travel else "temps de vol illisible, 30 min comptées"
         self.bot.log(f"Transport spatial vers {target} : prochain envoi dans {round(wait / 60)} min ({known}, plus un délai aléatoire).", event=True)
 
-    async def _from_donor(self, donor: str, target: str, coords: str, remaining: dict[str, int], s: dict,
-                          reasons: list[str]) -> tuple[str, dict[str, int]] | None:
-        """Essaie la voie choisie, puis le secours spatial si les Piliers sont fermés ou refusent. None : donneuse sautée."""
-        attempts = [(s["method"], s["ships"] if s["method"] == "FLEET" else [])]  # Piliers : transporteurs lus sur la page
-        if s["method"] == "PILLARS":
-            if _closed_piliers(self.bot, donor):
-                self.bot.log(f"Transport : Piliers fermés sur {donor}, essai en spatial.", event=True)
-                attempts = []
-            if s["ships"]:
-                attempts.append(("FLEET", s["ships"]))
-        for method, choice in attempts:
-            sent, why = await self._send(donor, target, coords, remaining, method, choice)
-            if sent:
-                return method, sent
-            reasons.append(f"{donor} ({METHODS[method]}) : {why}")
-            if method == "PILLARS":
-                self.bot.log(f"Transport : envoi par les Piliers impossible depuis {donor} ({why})"
-                             + (", essai en spatial." if s["ships"] else "."), event=True)
-        if not attempts:
-            reasons.append(f"{donor} : Piliers fermés et aucun vaisseau de secours choisi")
-        return None
-
     async def _send(self, donor: str, target: str, coords: str, remaining: dict[str, int], method: str,
-                    choice: list[str]) -> tuple[dict[str, int], str]:
+                    choice: list[str], objective: tuple[str, int] | None = None,
+                    settings: dict | None = None) -> tuple[dict[str, int], str]:
         """Prépare et lance un envoi depuis `donor`. `choice` : vaisseaux cochés (Flotte) ; vide par les Piliers.
         Retourne (quantités envoyées, raison de l'échec)."""
         page = self.page
         if method == "FLEET":
-            room, why = await self._room()
+            room, why = await self._room(required=True)
             if room <= 0:
                 return {}, f"plus de place de mission ({why})"
         frets = await self._pillar_frets() if method == "PILLARS" else {}
@@ -195,6 +299,8 @@ class TransportPass(ExplorationPass):
         await self._select_planet(donor)
         await self._settle(donor)
         wanted = _amounts(remaining, await self._stocks())
+        if method == "FLEET" and wanted != remaining:
+            return {}, "stock insuffisant pour le plan"
         if not wanted:
             return {}, "rien à envoyer (stock de la donneuse insuffisant)"
         if not await self._pick_target(target, coords):
@@ -204,10 +310,24 @@ class TransportPass(ExplorationPass):
         if not wanted:
             return {}, why
         sent = await self._cargo_values(wanted)
+        if method == "FLEET" and sent != remaining:
+            return {}, "la cargaison prévue ne tient plus"
         self._travel = parse_travel(await page.evaluate(TRAVEL_TIME_JS)) if method == "FLEET" else None
         before, rates, at = await self._stocks_timed()
+        if method == "FLEET":
+            offer = self._offers[donor]
+            current = Counter({k: v for k, v in before.items() if v is not None})
+            reserve = Counter() if offer.flexible and offer.reserve - current else offer.reserve
+            if any((before.get(k) or 0) < q + reserve[k] for k, q in sent.items()):
+                return {}, "réserve locale insuffisante"
         await self._guard()
         await human.think(self.settings)
+        if method == "FLEET":
+            if not objective or self.bot.transports.get() != settings or not self._still_requested(target, objective):
+                return {}, "réglages modifiés"
+            if norm(await self._current_planet()) != norm(donor):
+                return {}, "la planète active a changé"
+            self._reserve_flight(donor, target, objective)
         await human.click(page, go.first, self.settings)
         sentence = ", ".join(f"{qty} {name}" for name, qty in sent.items()) + f" de {donor} vers {target} ({METHODS[method]})"
         if self._purpose:
@@ -421,9 +541,11 @@ class TransportPass(ExplorationPass):
             await asyncio.sleep(0.25)
         raise GameUiError(f"la page Opérations › {METHODS[method]} › Transport ne s'affiche pas")
 
-    async def _room(self) -> tuple[int, str]:
+    async def _room(self, required: bool = False) -> tuple[int, str]:
         count = await self.page.evaluate(MISSIONS_COUNT_JS)
         if not count:
+            if required:
+                return 0, "compteur de missions illisible"
             return 999, ""  # compteur illisible : le jeu refusera de lui-même
         self.bot.slots.set_seen(count[0], count[1])
         return allowance(self.bot, self.feature_id, count[0], count[1])

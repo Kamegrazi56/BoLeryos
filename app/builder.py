@@ -441,6 +441,7 @@ class ConstructionPass:
         settings = self.bot.constructions.get()
         queue = settings["queue"]
         if not queue:
+            self.bot.transporter.begin({})
             return "aucune ligne de construction réglée, rien à faire"
         targets = self._targets(settings)
         if not targets:
@@ -451,10 +452,9 @@ class ConstructionPass:
         if ignored:
             self.bot.log(f"Constructions : planète(s) inconnue(s) du scan, lignes ignorées : {', '.join(ignored)}.", "warn", event=True)
         lines = {planet: self._lines_for(planet, queue, targets) for planet in planets}
+        self.bot.transporter.begin(lines)
         launched: list[str] = []
-        waiting = 0
-        skipped = 0
-        busy = 0
+        waiting = skipped = busy = 0
         self._reached = {}
         self._states = {p: st for p, st in self._states.items() if p in lines and lines[p]}  # planète retirée des réglages : oubliée
         try:
@@ -464,6 +464,7 @@ class ConstructionPass:
                 if not mine:  # aucune ligne ne vaut pour cette planète : on ne la visite pas
                     continue
                 if planet in satisfied:  # tout ce qui est demandé y est déjà au niveau : inutile de la visiter
+                    self.bot.transporter.release(planet)
                     self._mark_reached(planet, mine)
                     self._states.pop(planet, None)
                     skipped += 1
@@ -472,7 +473,8 @@ class ConstructionPass:
                     busy += 1
                     continue
                 outcome = await self._planet(planet, mine, strict=mode_of(settings.get("modes", {}), planet) == MODE_ORDER)
-                await self._remember(planet)
+                # Un ravitaillement peut laisser la page sur la dernière donneuse.
+                await self._remember(await self._current_planet())
                 if outcome is None:
                     waiting += 1
                 else:
@@ -597,27 +599,37 @@ class ConstructionPass:
             parts.append(stop)
         return " ; ".join(parts)
 
-    async def _planet(self, planet: str, queue: list[dict], after_transport: bool = False, strict: bool = False) -> str | None:
-        """Retourne « Mine de Fer niveau 41 sur Egide » si une construction est lancée, sinon None.
-        `strict` (mode « ordre de la liste ») : si la première ligne à faire n'est pas payable, on n'en lance pas une autre."""
-        tabs: list[str] = []
-        for line in queue:
-            tab = self._pages[line["building"]]
-            if tab not in tabs:
-                tabs.append(tab)
+    async def _construction_cards(self, planet: str, queue: list[dict]) -> tuple[float | None, dict]:
+        tabs = list(dict.fromkeys(self._pages[row["building"]] for row in queue)) or ["Industrie"]
         await self._open_page(tabs[0])
         await self._select_planet(planet)
         await self._settle(planet)
-        end = await read_queue_end(self.page)  # « FILE D'ATTENTE (heure) » : une construction tourne sur cette planète
-        cards: dict[str, tuple[str, Card]] = {}
+        end = await read_queue_end(self.page)
+        cards = {}
         for tab in tabs:
             await self._open_page(tab)
-            for key, card in (await self._read_cards()).items():
-                cards[key] = (tab, card)
+            cards.update({key: (tab, card) for key, card in (await self._read_cards()).items()})
+        return end, cards
+
+    def _pending_lines(self, planet: str, queue: list[dict], cards: dict) -> list[dict]:
         for line in queue:  # lignes déjà atteintes sur cette planète (retirées en fin de passage si c'est vrai partout)
             seen = cards.get(norm(self._labels[line["building"]]))
             if seen is not None and seen[1].level is not None and seen[1].level >= line["level"]:
                 self._mark_reached(planet, [line])
+        booking = self.bot.transporter.bookings.get(planet)
+        if booking:
+            reserved = cards.get(norm(self._labels[booking[0]]))
+            if reserved and (reserved[1].level or 0) >= booking[1]:
+                self.bot.transporter.release(planet)
+            else:
+                queue = [line for line in queue if line["building"] == booking[0]]
+        return queue
+
+    async def _planet(self, planet: str, queue: list[dict], after_transport: bool = False, strict: bool = False) -> str | None:
+        """Retourne « Mine de Fer niveau 41 sur Egide » si une construction est lancée, sinon None.
+        `strict` (mode « ordre de la liste ») : si la première ligne à faire n'est pas payable, on n'en lance pas une autre."""
+        end, cards = await self._construction_cards(planet, queue)
+        queue = self._pending_lines(planet, queue, cards)
         if end is not None and end > time.time():  # file pleine : rien à lancer avant sa fin
             self._note(planet, end=end)
             return None
@@ -643,7 +655,10 @@ class ConstructionPass:
             if card.disabled:
                 lacking = True
                 if not after_transport:
-                    arrived = await self._supplied(planet, label, card)
+                    arrived = await self._supplied(planet, label, card, line["building"])
+                    if self.bot.transporter.arrival(planet):
+                        self._note_unlaunched(planet, True, 0)
+                        return None
                     # Un envoi part d'une AUTRE planète : le bot y a changé la planète active et le jeu y reste. Les cartes lues
                     # plus haut sont celles de la planète à construire : sans retour, le clic suivant améliorerait la donneuse.
                     if arrived or await self._left_planet(planet):
@@ -668,16 +683,20 @@ class ConstructionPass:
         """Le jeu affiche-t-il une autre planète que celle qu'on traite (après un transport depuis une donneuse) ?"""
         return norm(await self._current_planet()) != norm(planet)
 
-    async def _supplied(self, planet: str, label: str, card: Card) -> bool:
+    async def _supplied(self, planet: str, label: str, card: Card, building: str) -> bool:
         """Option « transporter les ressources manquantes » : envoie ce qui manque à cet instant pour payer la carte.
         Vrai si des ressources sont arrivées tout de suite (Piliers) et que la construction peut être retentée."""
         if not self.bot.transports.get()["enabled"] or self.bot.transporter.cooling(planet):
             return False
-        missing = shortfall(card.costs, await self._stocks())
+        stocks = await self._stocks()
+        if any(v is None or stocks.get(k) is None for k, v in card.costs.items()):
+            return False
+        missing = shortfall(card.costs, stocks)
         if not missing:
             return False  # grisé pour une autre raison (construction en cours, énergie…) : rien à transporter
         self.bot.log(f"Transport : il manque {', '.join(f'{round(v)} {k}' for k, v in missing.items())} pour {label} sur {planet}.", event=True)
-        result = await self.bot.transporter.supply(planet, missing, f"{label} niveau {(card.level or 0) + 1}")
+        level = (card.level or 0) + 1
+        result = await self.bot.transporter.supply(planet, missing, f"{label} niveau {level}", objective=(building, level))
         if result["sent"] and not result["instant"]:
             self.bot.log(f"Transport en route vers {planet} : la construction sera retentée au prochain passage.", event=True)
         elif not result["sent"]:
@@ -697,6 +716,7 @@ class ConstructionPass:
         sentence = f"{label} niveau {(card.level or 0) + 1} sur {planet}"
         if await self._debited(before, card):
             self._unconfirmed = 0
+            self.bot.transporter.release(planet)
             end = await self._learn_end(planet, wait)
             self.bot.log(f"Construction lancée : {sentence} (fin à {datetime.fromtimestamp(end, TIMEZONE):%H:%M:%S}).", event=True, kind="launch")
         else:
