@@ -19,6 +19,7 @@ RUN apt-get update \
     && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
 
 COPY app ./app
+COPY design/favicon/favicon-512.png ./design/favicon/favicon-512.png
 
 # Dossier des réglages d'automatisation (JSON non secret : objectifs, plages horaires, compteurs).
 # Jamais d'identifiants ici. Monté comme volume dans docker-compose.yml.
@@ -35,6 +36,7 @@ ENV CHROMIUM_NO_SANDBOX=true \
     TZ=Europe/Paris \
     PYTHONUNBUFFERED=1
 
+LABEL grazi.icon="/logo.png"
 # Les interfaces compatibles avec Unraid utilisent cette adresse pour l’icône du conteneur.
 LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/Kamegrazi56/BoLeryos/claude/bot-login-setup/design/favicon/favicon-512.png"
 

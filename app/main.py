@@ -83,6 +83,8 @@ from .planning import state as planning_state
 from .errants import ErrantError
 
 STATIC_DIR = Path(__file__).parent / "static"
+LOGO_PATH = "/logo.png"
+LOGO_FILE = Path(__file__).parent.parent / "design" / "favicon" / "favicon-512.png"
 NO_STORE = {"Cache-Control": "no-store"}
 WS_TICK = 0.25  # délai maximal entre deux envois du statut et du journal (secondes)
 MIN_FRAME_INTERVAL = 0.04  # écart minimal entre deux images envoyées
@@ -324,7 +326,7 @@ class InstanceCreateRequest(BaseModel):
 
 
 class BasicAuthMiddleware:
-    """Protège toute l'interface (HTTP et WebSocket) si UI_USER / UI_PASSWORD sont définis."""
+    """Protège l'interface sauf la lecture du logo lorsque les identifiants sont définis."""
 
     def __init__(self, app, user: str, password: str) -> None:
         self.app = app
@@ -344,6 +346,9 @@ class BasicAuthMiddleware:
         )
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == LOGO_PATH and scope["method"] in ("GET", "HEAD"):
+            await self.app(scope, receive, send)
+            return
         if scope["type"] in ("http", "websocket") and not self._authorized(dict(scope["headers"])):
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1008})
@@ -1408,6 +1413,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             session.viewer_left()
 
     # --- Pages ---------------------------------------------------------------
+    @app.api_route(LOGO_PATH, methods=["GET", "HEAD"], include_in_schema=False)
+    async def logo() -> FileResponse:
+        return FileResponse(LOGO_FILE, media_type="image/png")
+
     def page(name: str):
         async def handler():
             return FileResponse(STATIC_DIR / name, headers=NO_STORE)

@@ -231,6 +231,8 @@ Première publication : le paquet est créé en privé. Sur GitHub, aller dans l
 
 **Logo de l’image Docker** — L’étiquette `net.unraid.docker.icon` indique aux interfaces compatibles où télécharger le [logo BoLeryos de 512 × 512 pixels](https://raw.githubusercontent.com/Kamegrazi56/BoLeryos/claude/bot-login-setup/design/favicon/favicon-512.png). Pour afficher ce logo dans la liste des [modèles personnalisés de Portainer](https://docs.portainer.io/user/docker/templates/custom), renseigner son adresse dans le champ du logo du modèle. Ce réglage concerne uniquement la liste des modèles.
 
+L’étiquette `grazi.icon="/logo.png"` indique le chemin du même PNG inclus dans l’image. Sur le réseau privé, utilisez `http://<adresse-du-serveur>:7654/logo.png` avec la configuration par défaut. Toute personne pouvant joindre le service peut lire ce logo sans identifiants (GET et HEAD), même si l’interface est protégée. Docker expose un seul port interne (8000).
+
 **Avec Docker en ligne de commande** :
 
 ```bash
