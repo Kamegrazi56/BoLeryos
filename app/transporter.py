@@ -337,7 +337,7 @@ class TransportPass(ExplorationPass):
         return total // stock if total and stock and names == [name] else None
 
     async def _set_quantity(self, name: str, count: int) -> None:
-        field = self.page.get_by_label(f"Quantité {name}", exact=True)
+        field = self.page.get_by_label(f"Quantité {name}", exact=True).filter(visible=True)
         if not await field.count():
             raise GameUiError(f"champ « Quantité {name} » introuvable")
         await self._guard()

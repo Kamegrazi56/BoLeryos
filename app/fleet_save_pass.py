@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import time
 from datetime import datetime
 
@@ -12,7 +13,7 @@ from playwright.async_api import Error as BrowserError
 from . import human, planning
 from .attacks import incoming_attacks
 from .constructions import MODE_ORDER, mode_of
-from .fleet_save import cargo, combat_departure, new_transport, reduced_cargo, reserve_needed
+from .fleet_save import cargo, combat_departure, new_deployment, reduced_cargo, reserve_needed
 from .fleet_save_routes import LEAD, Route, allowed, choose, local
 from .fleets import MAX_RECALLS, FleetError, when
 from .transporter import TRAVEL_TIME_JS, parse_travel
@@ -23,9 +24,27 @@ from .queue_clock import READ_QUEUE_JS
 from .roi_reader import READ_ROI_CARDS_JS
 from .slots import MISSIONS_COUNT_JS
 from .transport_ships import HOLD_JS, SHIP_ROWS_JS, parse_available, parse_volume
-from .transporter import LAUNCH_IDS, TARGET_CHECK_SECONDS, TARGET_FULL_JS, TransportPass
+from .transporter import PAGE_WAIT_SECONDS, TARGET_CHECK_SECONDS, TARGET_FULL_JS, TransportPass
 from .transports import RESOURCES
 
+
+# La page conserve des formulaires masqués. Vérifier la sélection et cliquer
+# dans la même exécution pour éviter un changement de mission entre les deux.
+DEPLOYMENT_JS = """launch => {
+  const visible = selector => [...document.querySelectorAll(selector)].filter(e => e.getClientRects().length);
+  const selected = (cls, label) => {
+    const buttons = visible('button.operations-' + cls + '.selected');
+    return buttons.length === 1 && buttons[0].textContent.trim().toLowerCase() === label;
+  };
+  if (!selected('vector', 'flotte') || !selected('mission', 'déploiement')) return false;
+  const buttons = visible('main #raid-launch-btn');
+  if (buttons.length !== 1) return false;
+  if (launch) {
+    if (buttons[0].matches(':disabled, [aria-disabled="true"]')) return false;
+    buttons[0].click();
+  }
+  return true;
+}"""
 
 # Kael : quand le carburant ne tient plus, le coût de transfert est remplacé par un tiret.
 FUEL_FULL_JS = r"""() => /soute\s+insuffisante\s+pour\s+le\s+carburant/i.test(
@@ -183,13 +202,32 @@ class FleetSavePass(TransportPass):
                 raise GameUiError(f"coût de {b._labels[key]} illisible") from exc
         return {}
 
+    async def _open_deployment(self) -> None:
+        await self._goto("operations?method=FLEET")
+        option = self.page.locator("button.operations-mission:visible", has_text=re.compile(r"^\s*Déploiement\s*$", re.I))
+        try:
+            await option.wait_for(timeout=PAGE_WAIT_SECONDS * 1000)
+            await self._guard()
+            if not await option.is_enabled():
+                raise GameUiError("mission Déploiement indisponible")
+            await human.click(self.page, option, self.settings)
+            await self.page.locator('main input[aria-label="Cargaison : Fer"]:visible').wait_for(
+                timeout=PAGE_WAIT_SECONDS * 1000)
+        except BrowserError as exc:
+            raise GameUiError("mission Déploiement indisponible ou ambiguë") from exc
+        await self._check_deployment()
+
+    async def _check_deployment(self, *, launch: bool = False) -> None:
+        if not await self.page.evaluate(DEPLOYMENT_JS, launch):
+            raise GameUiError("mission Flotte › Déploiement non confirmée, départ bloqué")
+
     async def _departure(self, s: SaveSettings, origin: str, targets: list[str], reason: str | None,
                          movements: list[dict], requested: float | None, single: bool) -> str:
         if origin in self.uncertain:
             return "départ incertain, vérifiez le jeu puis enregistrez les réglages"
         if self.config.settings != s or (reason != "manuel" and not self.active()):
             raise Interrupted("bot arrêté ou réglages modifiés")
-        await self._open_transport("FLEET")
+        await self._open_deployment()
         await self._select_planet(origin)
         await self._settle(origin)
         names = s.carriers + (s.combat if reason else [])
@@ -199,7 +237,7 @@ class FleetSavePass(TransportPass):
         keep = {}
         if counts.keys() & set(s.carriers) and reason != "attaque":
             keep = await self._construction(origin, s.minutes)
-            await self._open_transport("FLEET")
+            await self._open_deployment()
             await self._select_planet(origin)
             await self._settle(origin)
             counts = await self._counts(names)
@@ -215,7 +253,7 @@ class FleetSavePass(TransportPass):
             route = await self._route(s, origin, targets, counts, keep, movements, requested, reason)
             if not route:
                 return self._alert(origin, "aucun trajet ou rappel compatible, flotte à quai")
-            await self._open_transport("FLEET")
+            await self._open_deployment()
             await self._select_planet(origin)
             await self._settle(origin)
         target = route.target if route else targets[0]
@@ -280,7 +318,7 @@ class FleetSavePass(TransportPass):
 
     async def _try_cargo(self, wanted: dict[str, int], urgent: bool) -> dict[str, int]:
         await self._fill_cargo(wanted)
-        go = self.page.locator(LAUNCH_IDS["FLEET"])
+        go = self.page.locator("main #raid-launch-btn:visible")
         if not await self.page.evaluate(FUEL_FULL_JS):
             ready, why = await self._ready(wanted, go)
             # Le calcul du carburant peut arriver après le premier contrôle.
@@ -360,7 +398,7 @@ class FleetSavePass(TransportPass):
             if qty == expected[key]:
                 continue
             await self._guard()
-            field = self.page.get_by_label(f"Cargaison : {key}", exact=True)
+            field = self.page.get_by_label(f"Cargaison : {key}", exact=True).filter(visible=True)
             await field.fill(str(qty) if qty else "", timeout=3000)
             expected[key] = qty
             # Sur Kael, une saisie peut aussi modifier les autres ressources.
@@ -382,7 +420,7 @@ class FleetSavePass(TransportPass):
         if {k: v for k, v in actual.items() if v} != expected:
             raise await self._refusal(f"composition ou cargaison modifiée (vaisseaux prévus {quantities(counts)})", sent)
 
-    async def _confirm_transport(self, before: list[dict], origin: str, target: str, units: int) -> bool:
+    async def _confirm_deployment(self, before: list[dict], origin: str, target: str, units: int) -> bool:
         """Dernier contrôle en lecture seule après le clic, jamais de deuxième lancement."""
         try:
             after = await self.bot.attack_alert._read()
@@ -392,9 +430,9 @@ class FleetSavePass(TransportPass):
         planets = self.planets()
         if origin not in planets or target not in planets:
             return False
-        if not new_transport(before, after, planets[origin], planets[target], units):
+        if not new_deployment(before, after, planets[origin], planets[target], units):
             return False
-        self.bot.log(f"Fleet Save : transport de {origin} vers {target} confirmé par les Capteurs.", event=True)
+        self.bot.log(f"Fleet Save : déploiement de {origin} vers {target} confirmé par les Capteurs.", event=True)
         return True
 
     async def _launch_save(self, s: SaveSettings, origin: str, target: str, sent: dict,
@@ -415,7 +453,11 @@ class FleetSavePass(TransportPass):
         if route:
             await self._validate_route(route, s, counts, requested, reason)
         self.uncertain.add(origin)
-        await human.click(self.page, self.page.locator(LAUNCH_IDS["FLEET"]).first, self.settings)
+        try:
+            await self._check_deployment(launch=True)
+        except GameUiError:
+            self.uncertain.discard(origin)
+            raise
         await asyncio.sleep(0.7)
         after = await self.page.evaluate(MISSIONS_COUNT_JS)
         recall_note = ""
@@ -424,7 +466,7 @@ class FleetSavePass(TransportPass):
         else:
             confirmed = before and after and after[0] > before[0]
             if (not confirmed and not await self._stock_debited(stocks, rates, at, sent)
-                    and not await self._confirm_transport(movements, origin, target, sum(counts.values()))):
+                    and not await self._confirm_deployment(movements, origin, target, sum(counts.values()))):
                 raise GameUiError(f"départ de {origin} non confirmé, vérifiez les missions avant de réenregistrer")
         self.uncertain.discard(origin)
         note = recall_note + f"{sum(counts.values())} vaisseau(x) en vol ({reason or 'ressources'})"
@@ -456,6 +498,7 @@ class FleetSavePass(TransportPass):
             return None
         if await self.page.evaluate(FUEL_FULL_JS) or await self.page.evaluate(TARGET_FULL_JS):
             return None
+        await self._check_deployment()
         seconds = parse_travel(await self.page.evaluate(TRAVEL_TIME_JS))
         return Route(target, seconds) if seconds and await self._target_set(coords) else None
 
@@ -476,7 +519,7 @@ class FleetSavePass(TransportPass):
                 routes.append(route)
                 if reason == "attaque" and not requested and allowed(self.bot.planning.get(), time.time() + route.seconds):
                     break
-        # Ne jamais programmer un rappel qui pourrait viser un autre transport.
+        # Ne jamais programmer un rappel qui pourrait viser un autre déploiement.
         occupied = {name for name in targets if self._same_route(movements, origin, name)}
         store = self.bot.fleets
         if len(store.pending()) >= MAX_RECALLS:
@@ -486,12 +529,13 @@ class FleetSavePass(TransportPass):
 
     def _same_route(self, movements: list[dict], origin: str, target: str) -> list[dict]:
         planets = self.planets()
-        return [m for m in movements if m["kind"] == "Transport"
+        return [m for m in movements if m["kind"] == "Déploiement"
                 and m["origin"].get("coords") == planets[origin]
                 and m["destination"].get("coords") == planets[target]]
 
     async def _validate_route(self, route: Route, s: SaveSettings, counts: dict,
                               requested: float | None, reason: str | None) -> None:
+        await self._check_deployment()
         seconds = parse_travel(await self.page.evaluate(TRAVEL_TIME_JS))
         if not seconds or not self._open_now():
             raise Interrupted("durée illisible ou départ hors planning")
@@ -515,9 +559,9 @@ class FleetSavePass(TransportPass):
             after = await self.bot.attack_alert._read()
             matches = self._same_route(after, origin, route.target)
             if (not route.recall or len(matches) != 1 or not matches[0].get("arrival_at")
-                    or not new_transport(before, after, planets[origin], planets[route.target], units)
+                    or not new_deployment(before, after, planets[origin], planets[route.target], units)
                     or matches[0]["arrival_at"] < (route.recall + time.time()) / 2 + 60):
-                raise GameUiError("nouveau transport non identifié ou trajet trop court")
+                raise GameUiError("nouveau déploiement non identifié ou trajet trop court")
             store = self.bot.fleets
             store.set_snapshot(after)
             store.add(matches[0]["id"], local(route.recall).isoformat(timespec="seconds")[:19], fleet_save=True)

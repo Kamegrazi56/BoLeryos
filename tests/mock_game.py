@@ -702,16 +702,16 @@ const missionsCount = () => state.exc.active.length + state.exc.other_missions +
   + state.mining.active.length + state.exp.active;
 function opsMain() {
   const ex = state.exp;
-  const ways = ['Piliers', 'Flotte'].map((w) => `<button type="button" class="way" data-way="${w}">${w.toUpperCase()}</button>`).join('');
-  const missions = [['ATTAQUE', 'Attaque'], ['TRANSPORT', 'Transport'], ['EXPLORATION', 'Exploration'], ['EXCAVATION', 'Fouille'], ['HACKING', 'Piratage']]
-    .map(([m, label]) => `<button type="button" class="mission" data-m="${m}">${label}</button>`).join('');
+  const ways = ['Piliers', 'Flotte'].map((w) => `<button type="button" class="way operations-vector${ui.way === w ? ' selected' : ''}" data-way="${w}">${w.toUpperCase()}</button>`).join('');
+  const missions = [['ATTAQUE', 'Attaque'], ['TRANSPORT', 'Transport'], ['DEPLOY', 'Déploiement'], ['EXPLORATION', 'Exploration'], ['EXCAVATION', 'Fouille'], ['HACKING', 'Piratage']]
+    .map(([m, label]) => `<button type="button" class="mission operations-mission${ui.mission === m ? ' selected' : ''}" data-m="${m}">${label}</button>`).join('');
   let body = '';
   if (ui.mission === 'ATTAQUE') body = '<div><span>2. Composition de mission</span></div><button type="button">LANCEMENT BLOQUÉ</button>';
   if (ui.mission === 'EXPLORATION') body = expForm(state.planets[state.active]);
   if (ui.mission === 'EXCAVATION') body = excForm(state.planets[state.active]);
   if (ui.mission === 'HACKING') body = hackForm();
   if (ui.mission === 'MINING') body = mineForm(state.planets[state.active]);
-  if (ui.mission === 'TRANSPORT') body = trForm(state.planets[state.active]);
+  if (['TRANSPORT', 'DEPLOY'].includes(ui.mission)) body = trForm(state.planets[state.active]);
   if (ui.mission === 'RECYCLE') body = recForm(state.planets[state.active]);
   const route = state.route_names ? '<div class="route">' + state.planets.map((pl) => `<div class="endpoint"><span>${pl.name}</span><button type="button" class="route-coords">${pl.coords}</button></div>`).join('') + '</div>' : '';
   return route + `<h2>Opérations</h2><button type="button" id="gpil">Gérer les Piliers</button><div class="ops-count"><span>Missions actives : ${missionsCount()} / ${state.missions_max}</span></div><div><span>Moyen de lancement</span>` + ways + '</div><div><span>Mission</span>' + missions + '</div>' + body + pillarsDialog() + foundryCard();
@@ -884,7 +884,7 @@ function render() {
       await load();
       return;
     }
-    const r = await post('/api/transport', {method: METHOD(), target: f.target, cargo: Object.fromEntries(RES3.map((k) => [k, +f.cargo[k] || 0])),
+    const r = await post('/api/transport', {mission: ui.mission, method: METHOD(), target: f.target, cargo: Object.fromEntries(RES3.map((k) => [k, +f.cargo[k] || 0])),
                                             units: Object.fromEntries(Object.entries(f.units).map(([k, v]) => [k, +v || 0]))});
     if (r.ok) ui.form = {...ui.form, target: '', units: {}, cargo: {}};
     await load();
@@ -1636,12 +1636,12 @@ def create_mock_game() -> FastAPI:
         if body["method"] == "FLEET":
             g["exc"]["other_missions"] += 1
             if g.get("flight_times"):
-                move = _movement("Transport", (planet["name"], planet["coords"], "KameGrazi"),
+                move = _movement("Déploiement" if body.get("mission") == "DEPLOY" else "Transport", (planet["name"], planet["coords"], "KameGrazi"),
                                  (dest["name"], dest["coords"], "KameGrazi"))
                 units = sum(int(q or 0) for q in body["units"].values())
                 move.update(start=time.time(), end=time.time() + g["flight_times"][body["target"]], units=f"{units} U")
                 g["movements"].append(move)
-        g["actions"].append({"kind": "transport", "planet": planet["name"], "target": dest["name"], "method": body["method"],
+        g["actions"].append({"kind": "deployment" if body.get("mission") == "DEPLOY" else "transport", "planet": planet["name"], "target": dest["name"], "method": body["method"],
                              "cargo": cargo, "units": body["units"]})
         return {"ok": True}
 

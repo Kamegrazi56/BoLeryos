@@ -62,7 +62,7 @@ def test_manual_flight(game_client, game) -> None:
     res = c.put("/api/fleet-save", json=data)
     assert res.status_code == 200, res.text
     result = c.post("/api/fleet-save/departure", json={"origin": names[0], "settings": data})
-    flights = [a for a in game.actions() if a["kind"] == "transport"]
+    flights = [a for a in game.actions() if a["kind"] == "deployment"]
     assert len(flights) == 1, result.text
     assert flights[0]["target"] == names[1]
     assert int(flights[0]["units"][">Lentus"]) == 2
@@ -100,7 +100,7 @@ def test_attack_during_play(game_client, game, monkeypatch, via_alert: bool) -> 
     else:
         summary = c.portal.call(bot.fleet_save.run_pass)
         assert "en vol (attaque)" in summary, summary
-    assert [a["planet"] for a in game.actions() if a["kind"] == "transport"] == ["6-79-Egide"]
+    assert [a["planet"] for a in game.actions() if a["kind"] == "deployment"] == ["6-79-Egide"]
 
 
 @pytest.mark.parametrize("full_queue", [False, True])
@@ -131,6 +131,7 @@ def test_build_then_fly(game_client, game, full_queue: bool) -> None:
     assert "en vol" in summary, summary
     build, flight = game.actions()
     assert build["kind"] == "building"
+    assert flight["kind"] == "deployment"
     assert flight["cargo"]["Fer"] == 4121000000 - 201765000 - 71739000
     assert flight["cargo"]["Cristal"] == 3201000000 - 50441000 - 35869000
     assert flight["cargo"]["Éther"] == 942839000
@@ -170,7 +171,7 @@ def test_auto_and_blocked_target(game_client, game, monkeypatch) -> None:
     summary = c.portal.call(bot.fleet_save.run_pass)
     assert "automatique" in summary and "bloqué" in summary, summary
     assert "entrepôt plein" in summary and "saisi" in summary, summary
-    assert [a["planet"] for a in game.actions() if a["kind"] == "transport"] == [names[0]]
+    assert [a["planet"] for a in game.actions() if a["kind"] == "deployment"] == [names[0]]
 
 
 def test_settings_survive_restart_and_invalid_data_stops_departures(tmp_path) -> None:
@@ -341,7 +342,7 @@ def test_kael_cargo_clamped(game_client, game, mode: str) -> None:
 
 @pytest.mark.parametrize("new_flight", [True, False])
 def test_confirmation_by_sensors(game_client, game, monkeypatch, new_flight: bool) -> None:
-    """Compteur figé, débit invisible, transport identique déjà présent et autre destination."""
+    """Compteur figé, débit invisible, déploiement identique déjà présent et autre destination."""
     from app.fleet_save_settings import SaveSettings
     from tests.mock_game import _movement
 
@@ -353,8 +354,8 @@ def test_confirmation_by_sensors(game_client, game, monkeypatch, new_flight: boo
                                               minutes=120, play={}))
     origin = (names[0], "Z25 95 16", "KameGrazi")
     target = (names[1], "M69 38 06", "KameGrazi")
-    existing = dict(_movement("Transport", origin, target), units="2 U")
-    other = dict(_movement("Transport", origin, ("Strate", "R59 75 43", "KameGrazi")), units="2 U")
+    existing = dict(_movement("Déploiement", origin, target), units="2 U")
+    other = dict(_movement("Déploiement", origin, ("Strate", "R59 75 43", "KameGrazi")), units="2 U")
     game.set_movements([existing])
     monkeypatch.setattr("app.fleet_save_pass.MISSIONS_COUNT_JS", "() => [4, 29]")
 
@@ -375,15 +376,74 @@ def test_confirmation_by_sensors(game_client, game, monkeypatch, new_flight: boo
     assert len(game.actions()) == 1
 
 
-def test_kael_transport_identity() -> None:
-    from app.fleet_save import new_transport
+def test_kael_deployment_identity() -> None:
+    from app.fleet_save import new_deployment
 
     origin, target = "K64 87 14", "O23 81 72"
-    card = {"kind": "Transport", "origin": {"coords": origin}, "destination": {"coords": target},
-            "units": "", "text": "TransportFlotte·1 UArrivée: 07:21:38"}
-    assert new_transport([], [card], origin, target, 1)
-    assert not new_transport([], [card], origin, target, 2)
-    assert not new_transport([], [card], target, origin, 1)
-    assert not new_transport([], [card, card], origin, target, 1)
-    assert not new_transport([], [dict(card, kind="Retour")], origin, target, 1)
-    assert not new_transport([], [dict(card, text="")], origin, target, 1)
+    card = {"kind": "Déploiement", "origin": {"coords": origin}, "destination": {"coords": target},
+            "units": "", "text": "DéploiementFlotte·1 UArrivée: 07:21:38"}
+    assert new_deployment([], [card], origin, target, 1)
+    assert not new_deployment([], [card], origin, target, 2)
+    assert not new_deployment([], [card], target, origin, 1)
+    assert not new_deployment([], [card, card], origin, target, 1)
+    assert not new_deployment([], [dict(card, kind="Retour")], origin, target, 1)
+    assert not new_deployment([], [dict(card, kind="Transport")], origin, target, 1)
+    assert not new_deployment([], [dict(card, text="")], origin, target, 1)
+
+
+@pytest.mark.parametrize("change", ["Transport", "Piliers", "ambigu"])
+def test_mission_changed_before_launch(game_client, game, monkeypatch, change: str) -> None:
+    """Même avec une cible et une soute valides, le dernier contrôle doit bloquer le clic."""
+    from app.fleet_save_settings import SaveSettings
+
+    c = game_client
+    bot = c.app.state.bot
+    c.post("/api/planets/scan")
+    names = ["8-50-Concorde", "6-79-Egide"]
+    bot.fleet_save.config.replace(SaveSettings(planets=names, combat=[">Lentus"], carriers=[],
+                                              minutes=120, play={}))
+    verify = bot.fleet_save._verify_form
+
+    async def switch(counts: dict, sent: dict) -> None:
+        await verify(counts, sent)
+        await bot._page.evaluate("""change => {
+            const cls = change === 'Piliers' ? '.operations-vector' : '.operations-mission';
+            if (change !== 'ambigu') document.querySelector(cls + '.selected').classList.remove('selected');
+            const target = change === 'Piliers' ? '.way[data-way="Piliers"]' : '.mission[data-m="TRANSPORT"]';
+            document.querySelector(target).classList.add('selected');
+        }""", change)
+
+    monkeypatch.setattr(bot.fleet_save, "_verify_form", switch)
+    summary = c.portal.call(bot.fleet_save.run_pass, names[0])
+    assert "Déploiement non confirmée" in summary, summary
+    assert not game.actions() and not bot.fleet_save.uncertain
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+def test_deployment_toolbar(game_client, game, blocked: bool) -> None:
+    """Kael garde le formulaire Transport masqué avant celui du déploiement."""
+    from app.fleet_save_settings import SaveSettings
+
+    c = game_client
+    bot = c.app.state.bot
+    c.post("/api/planets/scan")
+    names = ["8-50-Concorde", "6-79-Egide"]
+    bot.fleet_save.config.replace(SaveSettings(planets=names, combat=[">Lentus"], carriers=[],
+                                              minutes=120, play={}))
+    c.portal.call(bot._page.add_init_script, """
+        new MutationObserver(() => {
+            const option = document.querySelector('.mission[data-m="DEPLOY"]');
+            if (!option) return;
+            if (BLOCKED) option.disabled = true;
+            const main = document.querySelector('main');
+            if (!option.classList.contains('selected') || main.querySelector('.hidden-transport')) return;
+            main.insertAdjacentHTML('afterbegin', '<div hidden class="hidden-transport">' +
+                '<input aria-label="Quantité >Lentus"><input aria-label="Cargaison : Fer">' +
+                '<button id="raid-launch-btn">Transport</button></div>');
+        }).observe(document, {subtree: true, childList: true});
+    """.replace("BLOCKED", str(blocked).lower()))
+    summary = c.portal.call(bot.fleet_save.run_pass, names[0])
+    if blocked:
+        assert "Déploiement indisponible" in summary and not game.actions(), summary
+    else:
+        assert [a["kind"] for a in game.actions()] == ["deployment"], summary

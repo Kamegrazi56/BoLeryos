@@ -102,7 +102,7 @@
       const units = single ? "un seul vaisseau" : "tous les vaisseaux sélectionnés";
       const route = automatic() ? " avec destination automatique" : " vers " + config.planets[1-i];
       const time = arrival ? " pour une arrivée vers " + arrival.replace("T", " ") + " (Paris)" : "";
-      if (!confirm("Envoyer " + units + " depuis " + origin + route + time + " ?")) return "Départ annulé.";
+      if (!confirm("Envoyer en mission Déploiement " + units + " depuis " + origin + route + time + " ?")) return "Départ annulé.";
       return (await request(api + "/departure", "POST", { origin, settings: config, arrival, single })).message;
     });
   });

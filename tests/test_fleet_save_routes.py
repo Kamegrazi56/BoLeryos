@@ -48,6 +48,7 @@ def test_one_ship(game_client, game, monkeypatch, delay: int) -> None:
         return
     assert "en vol" in info["message"], info
     flight, = game.actions()
+    assert flight["kind"] == "deployment"
     assert flight["target"] == "9-169-Strate" and int(flight["units"][">Lentus"]) == 1
     if delay == 1500:
         assert not bot.fleets.pending()
@@ -63,5 +64,5 @@ def test_one_ship(game_client, game, monkeypatch, delay: int) -> None:
     game.set_recall(mode="constant", return_seconds=100)
     bot.fleets.update(recall["id"], at=time.time() + 104)
     assert c.portal.call(bot.scheduler.step)
-    assert [a["kind"] for a in game.actions()] == ["transport", "recall"]
+    assert [a["kind"] for a in game.actions()] == ["deployment", "recall"]
     assert bot.planning_pause()

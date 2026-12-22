@@ -63,14 +63,14 @@ def reduced_cargo(wanted: dict[str, int], volume: int) -> dict[str, int]:
     return {key: qty for key, qty in amounts.items() if qty}
 
 
-def transport_counts(fleets: list[dict], origin: str, target: str) -> Counter[int | None]:
+def deployment_counts(fleets: list[dict], origin: str, target: str) -> Counter[int | None]:
     """Compter par effectif sur le trajet exact, sans dépendre du compte à rebours."""
     counts: Counter[int | None] = Counter()
     for fleet in fleets:
-        if (fleet["kind"] != "Transport" or fleet["origin"].get("coords") != origin
+        if (fleet["kind"] != "Déploiement" or fleet["origin"].get("coords") != origin
                 or fleet["destination"].get("coords") != target):
             continue
-        # Sur Kael, le nombre est parfois intégré à « TransportFlotte·1 UArrivée ».
+        # Sur Kael, le nombre est parfois intégré à « DéploiementFlotte·1 UArrivée ».
         units = fleet.get("units") or fleet.get("text", "")
         match = re.search(r"(?:^|Flotte\s*·\s*)(\d[\d\s]*)\s*U", units)
         count = int("".join(match[1].split())) if match else None
@@ -78,7 +78,7 @@ def transport_counts(fleets: list[dict], origin: str, target: str) -> Counter[in
     return counts
 
 
-def new_transport(before: list[dict], after: list[dict], origin: str, target: str, units: int) -> bool:
-    expected = transport_counts(before, origin, target)
+def new_deployment(before: list[dict], after: list[dict], origin: str, target: str, units: int) -> bool:
+    expected = deployment_counts(before, origin, target)
     expected[units] += 1
-    return transport_counts(after, origin, target) == expected
+    return deployment_counts(after, origin, target) == expected
