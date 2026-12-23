@@ -454,7 +454,8 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         """Parcourt les Fouilles réglées : lance les libres, laisse attendre celles d'un groupe pas encore relançable."""
         stuck: set[str] = set()  # planètes sans site libre ou dont un lancement a échoué : leurs autres Fouilles attendent
         cut = self.store.mira_cut()
-        sync = s["sync"] and self._event is None and self._pre is None  # durées différentes : chaque Fouille repart seule
+        # Une lecture manquée des objectifs ne doit pas réactiver les départs groupés.
+        sync = s["sync"] and self._pre is None and not self.store.event_running()
         reserve = site_reserve(wanted, tracked, cut, sync)  # emplacements gardés pour Mira, qui part après les autres
         late = {(w["planet"], w["index"]) for w in late_mira(wanted, cut, sync)}
         for slot in serving_order(wanted, cut, sync):

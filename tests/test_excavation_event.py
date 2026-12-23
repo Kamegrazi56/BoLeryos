@@ -367,6 +367,27 @@ def _follow(store, starts: float, ends: float) -> None:
     store.set_event({"id": "ev1", "title": "Appel des profondeurs", "starts_at": starts, "ends_at": ends, "fetched_at": None, "goals": []})
 
 
+def test_event_relaunch_without_fresh_progress(game_client, game, monkeypatch):
+    """Une lecture manquée ne doit pas regrouper la place libre avec la Fouille longue."""
+    from unittest.mock import AsyncMock
+
+    _scan(game_client)
+    _set(game_client, duration=3, mira="", sync=True)
+    bot = _bot(game_client)
+    store = bot.excavations
+    now = time.time()
+    _follow(store, now - DAY, now + DAY)
+    monkeypatch.setattr(bot.excavator, "_read_event", AsyncMock(return_value=None))
+    monkeypatch.setattr(store, "night_wait", lambda slot=None: 0)
+    game.set_exc(active=[{"origin": EGIDE, "site": "M58 80 21", "hours": 12, "end_in": 7200}])
+    store.set_tracked([
+        {"planet": EGIDE, "slot": 0, "site": "M58 80 21", "duration": 12, "end": now + 7200, "ready": now + 7300},
+        {"planet": EGIDE, "slot": 1, "site": "M68 75 95", "duration": 3, "end": now - 600, "ready": now - 300},
+    ])
+    result = _run(game_client)
+    assert [a["target"] for a in _launched(game)] == ["M68 75 95"], result
+
+
 def test_the_event_schedule_applies_to_excavations_only_and_only_around_the_event(game_client):
     bot = _bot(game_client)
     store = bot.excavations
