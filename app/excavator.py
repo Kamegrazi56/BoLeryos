@@ -250,11 +250,44 @@ def draw_delay(settings: dict) -> float:
     return random.uniform(settings["delay_min"], settings["delay_max"]) * 60
 
 
+def _event_tracking(entry: dict, left: float | None, now: float) -> dict:
+    """Une autre place peut provoquer une lecture avant le retour. Conserver alors la marge déjà tirée."""
+    due = entry.get("return_at", entry["end"])
+    end = now + left if left is not None else entry["end"]
+    if due <= now:
+        end = max(now, end)
+        ready = end + random.uniform(5, 10)
+    else:
+        ready = end + (due - entry["end"])
+    return {**entry, "end": end, "ready": ready, "return_at": ready}
+
+
+def _sync_entry(entry: dict, mission: dict | None, now: float, complete: bool, by_return: bool) -> dict | None:
+    """Ne libérer une place que sur une liste complète et après la marge éventuelle."""
+    left = mission["left"] if mission is not None else None
+    if by_return and entry.get("slot") is not None:
+        if mission is not None or not complete:
+            return _event_tracking(entry, left, now)
+        if entry.get("return_at", 0) > now and entry["end"] <= now:
+            return entry
+        return None
+    entry = entry.copy()
+    entry.pop("return_at", None)
+    if mission is None and not complete:
+        return entry
+    end = now + left if left is not None else entry["end"]
+    if mission is None:
+        end = min(end, now)
+    ready = end + (entry["ready"] - entry["end"])
+    return {**entry, "end": end, "ready": ready} if mission is not None or now < ready else None
+
+
 def sync_tracked(tracked: list[dict], missions: list[dict], settings: dict, now: float, complete: bool = True,
-                 wanted: list[dict] | None = None) -> list[dict]:
+                 wanted: list[dict] | None = None, by_return: bool = False) -> list[dict]:
     """Met à jour les Fouilles suivies d'après « Missions en cours ».
 
-    - une Fouille encore en cours : sa fin est celle que le jeu affiche (retards compris) et le délai tiré reste le même ;
+    - en mode retour, une place encore occupée à son échéance est revue 5 à 10 s après la nouvelle fin ;
+    - sinon, une Fouille encore en cours : sa fin est celle que le jeu affiche (retards compris) et le délai tiré reste le même ;
     - une Fouille terminée (absente de la liste) : sa place reste occupée jusqu'à sa fin + délai, puis elle est oubliée (la place
       est libre) ; si la liste lue ne compte pas autant de Fouilles que le compteur du jeu (`complete` faux), rien n'est oublié ;
     - une Fouille du jeu que le bot ne suivait pas (lancée à la main, bot redémarré…) est adoptée par une Fouille réglée libre
@@ -267,16 +300,10 @@ def sync_tracked(tracked: list[dict], missions: list[dict], settings: dict, now:
         index = next((i for i, m in enumerate(missions) if i not in matched and m["origin"] == entry["planet"] and m["site"] == entry["site"]), None)
         if index is not None:
             matched.add(index)
-            left = missions[index]["left"]
-            end = now + left if left is not None else entry["end"]
-            out.append({**entry, "end": end, "ready": end + (entry["ready"] - entry["end"])})
-        elif not complete:
-            out.append(entry)
-        else:
-            end = min(entry["end"], now)  # absente de la liste : terminée au plus tard maintenant
-            ready = end + (entry["ready"] - entry["end"])
-            if now < ready:
-                out.append({**entry, "end": end, "ready": ready})
+        mission = missions[index] if index is not None else None
+        updated = _sync_entry(entry, mission, now, complete, by_return)
+        if updated is not None:
+            out.append(updated)
     taken = {(t["planet"], t["slot"]) for t in out if t.get("slot") is not None}
 
     def free_slot(planet: str, duration) -> int | None:
@@ -392,6 +419,9 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         (l'ordonnanceur repasse à la vérification de secours)."""
         # Une heure déjà passée = place libre que ce passage n'a pas pu remplir : on ne repasse pas toutes les minutes.
         now, s, tracked = time.time(), self.store.get(), self.store.tracked()
+        due = self.store.event_return_at(now)
+        if due is not None:
+            return due
         upcoming = [t["ready"] for t in tracked if t["ready"] > now]
         sync = s["sync"] and not self.store.event_running(now)  # pendant l'évènement, chaque Fouille repart seule
         late = next_wake(slots(s, self._all_planets()), tracked, now, self.store.mira_cut(), sync)  # départ retardé de Mira
@@ -430,6 +460,8 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         except GameUiError as exc:
             self.bot.log(f"Fouilles : {exc}.", "warn", event=True)
             state.stop = f"arrêté ({exc})"
+        finally:
+            self.store.returning_slots.clear()
         return self._report(state)
 
     async def _read_tracked(self, s: dict, wanted: list[dict]) -> tuple[list[dict], set[str]]:
@@ -446,7 +478,11 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         if cut is not None:
             self.store.set_mira_cut(cut)
             self.bot.log(f"Fouilles : réduction de durée de Mira Venn mesurée sur le jeu : {cut * 100:.1f} %.", event=True)
-        tracked = sync_tracked(measured, missions, s, now, complete, wanted)
+        by_return = self.store.follows_returns(now)
+        if by_return:
+            self.store.returning_slots = {(t["planet"], t["slot"]) for t in measured
+                                          if t.get("slot") is not None and t.get("return_at", t["end"]) <= now}
+        tracked = sync_tracked(measured, missions, s, now, complete, wanted, by_return)
         self.store.set_tracked(tracked)
         return tracked, {m["site"] for m in missions} | {t["site"] for t in tracked}
 
@@ -513,7 +549,8 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         now = time.time()
         end = now + slot["duration"] * 3600
         # `cycle` : début du départ groupé ; `hero` + `launched_at` : de quoi mesurer la réduction de Mira à la lecture suivante.
-        tracked.append({"planet": planet, "slot": slot["index"], "duration": slot["duration"], "site": site, "end": end, "ready": end + draw_delay(s),
+        ready = end if self.store.follows_returns(now) else end + draw_delay(s)
+        tracked.append({"planet": planet, "slot": slot["index"], "duration": slot["duration"], "site": site, "end": end, "ready": ready,
                         "launched_at": now, "cycle": new_cycle(slot, wanted, tracked, now), "hero": ", avec Mira Venn" in sentence,
                         "event": (self._event or self._pre or {}).get("id")})
         self.store.set_tracked(tracked)

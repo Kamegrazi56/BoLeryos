@@ -311,6 +311,7 @@ class ExcavationStore:
         self._settings = copy.deepcopy(DEFAULT_SETTINGS)
         self._daily = copy.deepcopy(EMPTY_DAILY)
         self._tracked: list[dict] = []
+        self.returning_slots: set[tuple[str, int]] = set()
         self._mira_cut: float | None = None
         self._event: dict | None = None
         self._strategy: dict | None = None  # stratégie de l'évènement calculée puis éventuellement modifiée par le joueur
@@ -403,11 +404,28 @@ class ExcavationStore:
         """Dernier état lu de l'évènement de Fouilles (voir excavation_event.summary), None : aucun."""
         return copy.deepcopy(self._event)
 
+    def follows_returns(self, now: float) -> bool:
+        """Après l'ouverture, les retours remplacent la grille si elle est décochée."""
+        ev = self._event or {}
+        return bool(self.event_running(now) and ev.get("starts_at") and ev["starts_at"] <= now
+                    and not self._settings["event_schedule"]["enabled"])
+
+    def event_return_at(self, now: float) -> float | None:
+        """Une échéance passée reste due tant que le jeu n'a pas confirmé le retour."""
+        if not self.follows_returns(now):
+            return None
+        return min((t.get("return_at", t["end"]) for t in self._tracked if t.get("slot") is not None), default=None)
+
     def night_wait(self, slot: dict | None = None) -> float:
         """Temps avant la reprise des Fouilles de l'évènement, zéro hors du repos nocturne."""
         now = time.time()
         if not self._settings.get("event_auto", True) or not self._event:
             return 0
+        if self.follows_returns(now):
+            if slot is None and (self.returning_slots or self.event_return_at(now) is not None):
+                return 0
+            if slot and (slot["planet"], slot["index"]) in self.returning_slots:
+                return 0
         wait = after_event_night(now, self._event) - now
         if not wait:
             return 0

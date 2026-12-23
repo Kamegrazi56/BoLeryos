@@ -388,7 +388,8 @@ class ConnectionSupervisor:
                 self._note("connection", f"Connexion automatique : {problem}.", event=True)
             else:
                 self._last_notes.pop("connection", None)
-            await asyncio.sleep(poll)
+            # En veille, vérifier localement les retours sans ouvrir le jeu ni interroger le site.
+            await asyncio.sleep(min(poll, 1.0) if self._paused else poll)
         self.connection = ""  # plus d'identifiants en mémoire : plus rien à maintenir
 
     async def _pick_universe(self) -> str | None:

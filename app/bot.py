@@ -304,8 +304,12 @@ class BotSession:
     def feature_pause(self, feature_id: str) -> str | None:
         """Pourquoi une fonctionnalité ne doit rien lancer maintenant : hors du planning général (sauf si sa case
         « Fonctionner hors planning » est cochée), ou hors de ses horaires propres (Piratage, Exploration)."""
-        if feature_id == "excavations" and self.excavations.night_wait():
-            return "repos nocturne des Fouilles de l’évènement"
+        if feature_id == "excavations":
+            if self.excavations.night_wait():
+                return "repos nocturne des Fouilles de l’évènement"
+            now = time.time()
+            if self.excavations.follows_returns(now) and self.excavations.event_return_at(now) is None:
+                return self._planning_off()
         own = self._event_schedule(feature_id)
         if own is not None:  # évènement de Fouilles : son planning propre remplace le planning général (GRAZI-289)
             reason = self._own_planning_off(own)
@@ -355,6 +359,8 @@ class BotSession:
 
     def _event_keeps_game_open(self) -> bool:
         """Les Fouilles sont activées et leur planning d'évènement est dans une plage : le jeu reste ouvert pour elles."""
+        if self.excavations.follows_returns(time.time()):
+            return self.scheduler.excavation_return_due()
         own = self._event_schedule("excavations")
         return own is not None and not self.excavations.night_wait() and self.scheduler.store.get("excavations")["enabled"] and self._own_planning_off(own) is None
 
@@ -362,7 +368,8 @@ class BotSession:
         """Hors planning : rien ne tourne et la page du jeu est fermée (None : le jeu reste ouvert). Le jeu reste aussi
         ouvert tant qu'une fonctionnalité activée a la case « Fonctionner hors planning » : elle seule travaille alors."""
         reason = self._planning_off()
-        if reason and (self.scheduler.store.any_ignores_planning() or self.errant_scan.running or self.quest_pass.scanning
+        exclude = "excavations" if reason and self.excavations.follows_returns(time.time()) else None
+        if reason and (self.scheduler.store.any_ignores_planning(exclude) or self.errant_scan.running or self.quest_pass.scanning
                        or self._event_keeps_game_open() or self.fleets.save_due(ahead=120)):
             return None  # un scan des Errants ou un relevé des quêtes en cours garde le jeu ouvert (il le rouvre s'il était fermé) puis le rend
         return reason

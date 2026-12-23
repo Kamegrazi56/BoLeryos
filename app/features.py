@@ -254,8 +254,8 @@ class FeatureStore:
         entry = self._entries[fid]
         return bool(entry["enabled"] and entry["ignore_planning"])
 
-    def any_ignores_planning(self) -> bool:
-        return any(self.ignores_planning(fid) for fid in self._ids)
+    def any_ignores_planning(self, exclude: str | None = None) -> bool:
+        return any(self.ignores_planning(fid) for fid in self._ids if fid != exclude)
 
     def update(self, fid: str, patch: dict) -> dict:
         if fid not in self._entries:

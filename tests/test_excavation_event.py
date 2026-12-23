@@ -746,3 +746,70 @@ def test_chain_closes_gap_after_mira_and_reflows_old_position():
     assert [it["hours"] for it in result] == [6, 12, 3]
     assert result[1]["start"] == start + 6 * 3240 + 60
     assert result[2]["start"] == result[1]["start"] + 12 * 3240 + 60
+
+
+def test_event_return_rechecks_then_relaunches_outside_planning(game_client, game, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    _scan(game_client)
+    _set(game_client, duration=3, mira="", planets=[{"name": EGIDE, "copies": 1}], delay_min=5, delay_max=5)
+    bot = _bot(game_client)
+    store, scheduler = bot.excavations, bot.scheduler
+    bot.planning.replace({"enabled": True, "days": {}, "offset_min": 0, "offset_max": 0})
+    now = time.time()
+    _follow(store, now - DAY, now + DAY)
+    monkeypatch.setattr(bot.excavator, "_read_event", AsyncMock(return_value=None))
+    monkeypatch.setattr(bot.supervisor, "_startup_reads", AsyncMock())
+    monkeypatch.setattr(scheduler, "_on", True)
+    scheduler.update("excavations", {"enabled": True, "ignore_planning": True})
+    mission = {"planet": EGIDE, "slot": 0, "site": "M58 80 21", "duration": 3, "end": now + 7200, "ready": now + 7500}
+    store.set_tracked([mission])
+    feature = scheduler._features["excavations"]
+    assert bot.planning_pause() and scheduler._due() is None
+    assert scheduler._self_timed_delay(feature) > 7100
+    store.set_tracked([{**mission, "end": now - 1, "ready": now + 299}])
+    game.set_exc(active=[{"origin": EGIDE, "site": mission["site"], "hours": 3, "end_in": 4}])
+    assert bot.planning_pause() is None and scheduler._due() == feature
+    assert "hors planning" in bot.feature_pause("constructions")
+    assert game_client.portal.call(scheduler.step)
+    assert not _launched(game)
+    updated, = store.tracked()
+    assert 5 <= updated["ready"] - updated["end"] <= 10
+    assert 0 < scheduler._self_timed_delay(feature) < 40
+    assert bot.planning_pause() and scheduler._due() is None
+    assert game_client.portal.call(bot.supervisor.ensure_ready)
+    assert bot._page.url == "about:blank"
+    game.set_exc(active=[])
+    time.sleep(max(0, updated["ready"] - time.time()) + 0.1)
+    assert bot.planning_pause() is None and scheduler._due() == feature
+    assert game_client.portal.call(bot.supervisor.ensure_ready) is None
+    assert "/game/" in bot._page.url
+    assert game_client.portal.call(scheduler.step)
+    assert len(_launched(game)) == 1, scheduler._runtime["excavations"].last_result
+    assert bot.planning_pause() and scheduler._due() is None
+
+
+def test_event_return_at_night_preserves_other_slots_and_incomplete_reads(game_client, monkeypatch):
+    from datetime import datetime
+    from app.excavator import sync_tracked
+    from app.planning import TIMEZONE
+
+    now = datetime(2026, 12, 24, 2, tzinfo=TIMEZONE).timestamp()
+    store = _bot(game_client).excavations
+    _follow(store, now - DAY, now + DAY)
+    monkeypatch.setattr(time, "time", lambda: now)
+    first = {"planet": EGIDE, "slot": 0, "site": "A", "duration": 3, "end": now, "ready": now + 600}
+    second = {**first, "slot": 1, "site": "B", "end": now + 120}
+    store.set_tracked([first, second])
+    assert store.event_return_at(now) == now and store.night_wait() == 0
+    store.returning_slots = {(EGIDE, 0)}
+    assert store.night_wait({"planet": EGIDE, "index": 0}) == 0
+    assert store.night_wait({"planet": EGIDE, "index": 1}) > 0
+    pending = sync_tracked(store.tracked(), [], store.get(), now, complete=False, by_return=True)
+    assert len(pending) == 2 and 5 <= pending[0]["ready"] - now <= 10
+    assert pending[1]["ready"] == now + 120
+    missions = [{"origin": EGIDE, "site": "A", "left": 35}, {"origin": EGIDE, "site": "B", "left": 110}]
+    updated = sync_tracked(pending, missions, store.get(), now + 11, by_return=True)
+    assert 5 <= updated[0]["ready"] - (now + 46) <= 10
+    assert updated[1]["ready"] == now + 121
+    assert store.event_return_at(now + DAY) is None

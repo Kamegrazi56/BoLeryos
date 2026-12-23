@@ -39,6 +39,7 @@ RECOVERY_ATTEMPTS = 3  # au bout de 3 passages tombés sur cet écran, on passe 
 class _Runtime:
     next_at: float | None = None  # horloge monotone ; None : pas de passage prévu
     last_at: float | None = None  # heure réelle du dernier passage
+    last_start: float | None = None
     last_result: str = ""
     last_ok: bool = True
     running: bool = False
@@ -166,7 +167,26 @@ class Scheduler:
         fleets = getattr(self.bot, "fleets", None)
         return "fleets" in self._features and fleets is not None and fleets.save_due()
 
+    def excavation_return_due(self) -> bool:
+        """Recaler aussi au redémarrage ou si le planning spécifique vient d'être décoché."""
+        rt = self._runtime.get("excavations")
+        store = getattr(self.bot, "excavations", None)
+        if not rt or not store or not self.store.get("excavations")["enabled"]:
+            return False
+        if rt.running:
+            return True
+        now = time.time()
+        due = store.event_return_at(now)
+        if due is None:
+            return False
+        # Une erreur avant la lecture laisse l'ancienne échéance dans le fichier.
+        if rt.last_at and rt.last_start and due <= rt.last_start:
+            due = rt.last_at + SELF_TIMED_MIN_SECONDS
+        rt.next_at = self._clock() + (due - now)
+        return due <= now
+
     def _due(self) -> Feature | None:
+        self.excavation_return_due()
         now = self._clock()
         # Une mission déjà partie conserve son rappel, même si les retours manuels sont désactivés.
         if self._save_due():
@@ -225,7 +245,7 @@ class Scheduler:
         """Passage d'une fonctionnalité. Si le jeu affiche « Récupération interrompue » à la fin, le bot attend 2 min,
         clique sur « Réessayer » et retente ; au bout de 3 essais tombés sur cet écran, il passe à la suite."""
         rt = self._runtime[feature.id]
-        self.started_at = time.time()
+        rt.last_start = self.started_at = time.time()
         rt.running = True
         try:
             for attempt in range(1, RECOVERY_ATTEMPTS + 1):
@@ -271,6 +291,10 @@ class Scheduler:
             due = feature.next_due(self.bot) if feature.next_due else None
         except Exception:  # noqa: BLE001 - heure illisible : vérification de secours
             due = None
+        if feature.id == "excavations" and due is not None:
+            store = getattr(self.bot, "excavations", None)
+            if store and store.event_return_at(time.time()) is not None:
+                return max(0, due - time.time())
         fallback = self._recheck_seconds(feature)
         if due is None:
             # Sans heure attendue, ne jamais repasser serait définitif : on garde au moins la vérification par défaut.
