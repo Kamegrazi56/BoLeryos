@@ -54,6 +54,8 @@ class MiningSearch:
         self.preferred = preferred
         self.exhausted: set[str] = set()
         self.remaining = ZONE_LIMIT
+        self.retry_available = True
+        self.incomplete = False
 
     async def find(self, planets: list[str]) -> tuple[str, dict] | None:
         for planet in planets:
@@ -65,6 +67,16 @@ class MiningSearch:
             self.exhausted.add(planet)
         if not self.remaining:
             return None
+        # Une seule reprise, choisie avant de découvrir les nouvelles zones du passage.
+        if self.retry_available:
+            self.retry_available = False
+            pending = next((z for z in self.miner.store.pending_zones if z[0] in planets), None)
+            if pending:
+                planet, index = pending
+                async with self.miner._map_responses(planet) as (windows, pages):
+                    site = await self._neighbors(planet, windows, pages, retry_index=index)
+                if site:
+                    return planet, site
         # Les départs tournent par groupes de quatre zones, même après un redémarrage.
         starts = self.settings["planets"]
         turn = self.miner.store.zone // ZONE_LIMIT % len(starts)
@@ -106,37 +118,41 @@ class MiningSearch:
         await asyncio.sleep(0.35)
         return await self.miner._next_window(windows, before) or {}
 
-    async def _neighbors(self, planet: str, windows: list, pages: list) -> dict | None:
+    def _next_index(self) -> int:
+        cursor = self.miner.store.zone
+        group = cursor // (ZONE_LIMIT * len(self.settings["planets"]))
+        return group * ZONE_LIMIT + cursor % ZONE_LIMIT
+
+    async def _neighbors(self, planet: str, windows: list, pages: list, retry_index: int | None = None) -> dict | None:
         miner = self.miner
         origin = await self._detail(windows)
-        has_origin = center(origin) is not None
+        retry = retry_index is not None
         x = y = 0
-        while self.remaining and has_origin:
-            cursor = miner.store.zone
-            index = cursor // (ZONE_LIMIT * len(self.settings["planets"])) * ZONE_LIMIT + cursor % ZONE_LIMIT
+        while self.remaining and center(origin) is not None:
+            index = retry_index if retry_index is not None else self._next_index()
             nx, ny = offset(index)
             view = await self._move(nx - x, ny - y, windows)
-            if not reached(origin, view, nx, ny):
+            if not reached(origin, view, nx, ny) or not isinstance(view.get("objects"), list):
                 break
             x, y = nx, ny
-            objects = view.get("objects")
-            if not isinstance(objects, list):
-                break
+            objects = view["objects"]
             miner.map_view = miner._view_of(view, objects, 1)
             if (view.get("pagination") or {}).get("nextAfterRef"):
                 objects = objects + await miner._more_objects(view, pages)
             partial = miner.map_view["truncated"]
+            self.incomplete |= partial
             label = f"Forages depuis {planet} · zone {index + 1} ({x:+d}, {y:+d})"
-            miner.bot.log(label + (" · lecture incomplète." if partial else " examinée."), event=True)
+            if retry:
+                label += " · reprise"
+            miner.bot.log(label + (" · lecture incomplète, à reprendre." if partial else " examinée."), event=True)
             site = miner.choose_site(objects, planet, origin["boundsMilli"], self.settings, self.busy, self.preferred)
             self.remaining -= 1
-            if partial and not site:
-                return None
-            miner.store.advance_zone(self.settings)
-            if site:
+            miner.store.record_zone(self.settings, planet, index, partial=partial, retry=retry)
+            if site or retry:
                 return site
-            if miner.store.zone % ZONE_LIMIT == 0:
+            if len(self.settings["planets"]) > 1 and miner.store.zone % ZONE_LIMIT == 0:
                 return None
         if self.remaining:
+            self.incomplete = True
             miner.bot.log(f"Forages depuis {planet} · lecture incomplète de la carte, zone à reprendre.", "warn", event=True)
         return None

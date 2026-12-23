@@ -90,6 +90,7 @@ class MiningStore:
         self._settings = copy.deepcopy(DEFAULT_SETTINGS)
         self._tracked: list[dict] = []
         self.zone = 0
+        self.pending_zones: list[tuple[str, int]] = []
         if self._path is not None:
             try:
                 saved = json.loads(self._path.read_text(encoding="utf8"))
@@ -103,6 +104,14 @@ class MiningStore:
                 zone = saved.get("zone")
                 if type(zone) is int and zone >= 0:
                     self.zone = zone
+                pending = saved.get("pending_zones")
+                if isinstance(pending, list):
+                    for entry in pending:
+                        if not isinstance(entry, list) or len(entry) != 2:
+                            continue
+                        planet, index = entry
+                        if planet in self._settings["planets"] and type(index) is int and 0 <= index < self.zone:
+                            self.pending_zones.append((planet, index))
                 tracked = saved.get("tracked")
                 if isinstance(tracked, list):
                     self._tracked = [t for t in tracked if isinstance(t, dict) and {"planet", "site", "phase"} <= t.keys()]
@@ -118,14 +127,23 @@ class MiningStore:
         settings = validate(data, known_planets)
         if any(settings[key] != self._settings[key] for key in ("planets", "resources")):
             self.zone = 0
+            self.pending_zones.clear()
         self._settings = settings
         self._save()
         return self.get()
 
-    def advance_zone(self, settings: dict) -> None:
-        if all(settings[key] == self._settings[key] for key in ("planets", "resources")):
+    def record_zone(self, settings: dict, planet: str, index: int, *, partial: bool, retry: bool) -> None:
+        """Sauvegarde ensemble la progression et les lectures à reprendre, même après redémarrage."""
+        if any(settings[key] != self._settings[key] for key in ("planets", "resources")):
+            return
+        zone = (planet, index)
+        if zone in self.pending_zones:
+            self.pending_zones.remove(zone)
+        if partial:
+            self.pending_zones.append(zone)
+        if not retry:
             self.zone += 1
-            self._save()
+        self._save()
 
     def tracked(self) -> list[dict]:
         return copy.deepcopy(self._tracked)
@@ -140,7 +158,9 @@ class MiningStore:
         try:
             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".minings-")
             with os.fdopen(fd, "w", encoding="utf8") as f:
-                json.dump({"settings": self._settings, "tracked": self._tracked, "zone": self.zone}, f, ensure_ascii=False, indent=2)
+                data = {"settings": self._settings, "tracked": self._tracked, "zone": self.zone,
+                        "pending_zones": self.pending_zones}
+                json.dump(data, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self._path)
         except OSError:
             pass

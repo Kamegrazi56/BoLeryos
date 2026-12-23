@@ -207,6 +207,8 @@ class MiningPass(ExplorationPass):
                 free.sort(key=lambda p: sum(1 for t in tracked if t["planet"] == p))
                 result = await search.find(free)
                 if not result:
+                    if search.incomplete:
+                        return self._summary(launched, "aucune cible trouvée dans les données lues, recherche incomplète")
                     return self._summary(launched, "aucune cible libre trouvée pour les ressources choisies")
                 planet, site = result
                 drill = await self._launch(planet, site["address"], s)

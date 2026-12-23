@@ -98,14 +98,15 @@ def test_the_api_saves_and_refuses(client):
 def test_zone_survives_restart_and_resets_on_new_search(tmp_path):
     store = MiningStore(str(tmp_path))
     settings = store.replace(SETTINGS)
-    store.advance_zone(settings)
+    store.record_zone(settings, EGIDE, 0, partial=True, retry=False)
     again = MiningStore(str(tmp_path))
-    assert again.zone == 1
+    assert again.zone == 1 and again.pending_zones == [(EGIDE, 0)]
     again.replace({**settings, "slots": 1})
     assert again.zone == 1
     again.replace({**settings, "resources": ["ether"]})
-    again.advance_zone(settings)
-    assert MiningStore(str(tmp_path)).zone == 0
+    again.record_zone(settings, EGIDE, 0, partial=True, retry=False)
+    refreshed = MiningStore(str(tmp_path))
+    assert refreshed.zone == 0 and not refreshed.pending_zones
 
 
 def test_neighbor_spiral_has_no_duplicates():

@@ -171,3 +171,47 @@ def test_four_zone_limit_shared_by_all_starts_and_slots(game_client, game):
     summary = _run(game_client)
     assert _sent(game) == [("M68 18 22", 150000)], (summary, _logs(game_client))
     assert _bot(game_client).minings.zone == 4, _logs(game_client)
+
+
+def test_partial_zone_does_not_block_spiral_and_is_retried(game_client, game):
+    _scan(game_client)
+    _set(game_client, slots=1, resources=["cristal"])
+    game.set_exp(map_page_size=1, map_list_dead=True)
+    game.set_mine(mines=[["M68 18 22", "fer", 17970, 1544], ["M70 00 01", "cristal", 17980, 1544]])
+    assert _run(game_client).startswith("0 forage") and not _sent(game)
+    assert _bot(game_client).minings.zone == 4, _logs(game_client)
+    assert any("zone 1 " in msg and "incomplète" in msg for msg in _logs(game_client))
+    game.set_exp(map_list_dead=False, map_page_size=None)
+    summary = _run(game_client)
+    assert _sent(game) == [("M70 00 01", 150000)], (summary, _logs(game_client))
+    assert _bot(game_client).minings.zone == 4
+    assert any("zone 1 " in msg and "reprise" in msg for msg in _logs(game_client))
+
+
+def test_repeated_partial_list_still_allows_three_new_zones(game_client, game):
+    _scan(game_client)
+    _set(game_client, slots=1, resources=["cristal"])
+    store = _bot(game_client).minings
+    for index in range(4):
+        store.record_zone(store.get(), EGIDE, index, partial=index < 2, retry=False)
+    game.set_exp(map_page_size=1, map_list_dead=True)
+    game.set_mine(mines=[["M68 18 22", "fer", 17970, 1544], ["M70 00 01", "cristal", 17980, 1544]])
+    summary = _run(game_client)
+    assert "recherche incomplète" in summary and not _sent(game), summary
+    assert store.zone == 7 and store.pending_zones == [(EGIDE, 1), (EGIDE, 0)], _logs(game_client)
+    zones = [line.split(" · zone ")[1].split()[0] for line in _logs(game_client) if " · zone " in line]
+    assert zones == ["1", "5", "6", "7"]
+
+
+def test_crystal_in_second_zone_after_incomplete_first_zone(game_client, game):
+    _scan(game_client)
+    _set(game_client, slots=1, resources=["cristal"], drills=["navette"])
+    game.set_exp(map_page_size=1, map_list_dead=True)
+    game.set_mine(drills={"foreuse": 0, "navette": 1}, mines=[
+        ["M68 18 22", "fer", 17970, 1544], ["M78 16 44", "fer", 17980, 1544],
+        ["M70 00 01", "cristal", 17970, 7944],
+    ])
+    summary = _run(game_client)
+    assert _sent(game) == [("M70 00 01", 0)] and _drills(game) == ["navette"], (summary, _logs(game_client))
+    store = _bot(game_client).minings
+    assert store.zone == 2 and store.pending_zones == [(EGIDE, 0)]
