@@ -30,7 +30,7 @@ from .ruin_pages import MARK as RUIN_MARK
 from .ruin_pages import RuinPages
 from .spy import CLOSED_RE, read_amount
 from .spy_clicks import (CLICK_ACK_SECONDS, CLICK_RETRIES, CLICK_RETRY_PAUSE, COUNT_ACCEPTED_JS, COUNT_MESSAGES_JS, DIALOG_OPEN_JS, LEAVES_JS,
-                        OUTCOME_JS, REPORT_JS, SpyClicks)
+                        FUEL_WARNING_JS, OUTCOME_JS, REPORT_JS, SpyClicks)
 from .spying import RESOURCES
 from .step_clock import StepClock, lap
 
@@ -90,7 +90,7 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
     _used = 0  # Drones ou Sondes lancés pendant la séance
     _room: int | None = None  # places de mission libres lues (Sondes seulement)
     _batch_cap = BATCH_SIZE  # Sondes à lancer avant de lire leurs rapports (borné par les places libres)
-    _end_note = ""  # raison d'une fin de séance voulue (plus de stock) : remplace « terminé »
+    _end_note = ""  # raison de l'arrêt des envois (stock ou carburant)
     fast_clicks = True  # GRAZI-176 : le sondage clique plus vite (moins de pas de souris, pas de défilement inutile)
 
     def __init__(self, bot, store: ProbeStore) -> None:
@@ -191,6 +191,8 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
             self._status["message"] = f"erreur ({type(exc).__name__})"
             self.bot.log(f"Sondage des Errants : erreur imprévue ({type(exc).__name__}).", "error", event=True)
         finally:
+            if self._end_note and not self._status["message"].startswith(self._end_note):
+                self._status["message"] = f"{self._end_note} — {self._status['message']}"
             self._finish()
 
     def _finish(self) -> None:
@@ -221,11 +223,29 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
                 self.bot.log(f"Sondage des Errants : {self._end_note}.", "warn", event=True)
                 break
             await self._guard()
+            sent_before = self._status["sent"]
             await self._one(target, settings)
+            if self._end_note:
+                break
             await human.think(self.settings)
+            if self._status["sent"] > sent_before and await self._late_fuel_warning():
+                break
         pending.extend(self._batch)
         self._batch.clear()
         await self._collect(pending, settings)
+
+    async def _late_fuel_warning(self) -> bool:
+        """Un refus tardif peut encore être affiché entre deux cibles ou juste avant la lecture des rapports."""
+        if not self._batch:
+            return False
+        warning = await self.page.evaluate(FUEL_WARNING_JS)
+        if not warning:
+            return False
+        target, _ = self._batch.pop()
+        self._used -= 1
+        self._status["sent"] -= 1
+        self._refused(target, "sonde", warning)
+        return True
 
     async def _check_capacity(self, settings: dict) -> None:
         """GRAZI-211 : lit le stock de Drones (ou de Sondes) de la planète de départ avant le premier lancement. Illisible : aucune limite."""
@@ -308,6 +328,8 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
             self._unusable(target, method, state)
             return
         before = await self.page.evaluate(COUNT_MESSAGES_JS)
+        if before and await self._late_fuel_warning():
+            return
         accepted_before = await self.page.evaluate(COUNT_ACCEPTED_JS)
         self._leaves_before = await self.page.evaluate(LEAVES_JS) if method == "pilier" else None
         launched = _now()  # avant le clic : le jeu date le rapport à la minute, une heure prise après l'attente serait trop tardive
@@ -422,6 +444,12 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
         self._batch.append((target, launched))
 
     def _refused(self, target: dict, method: str, text: str) -> None:
+        if "carburant insuffisant" in text.casefold():
+            # Le manque de carburant concerne le départ. La cible reste disponible après ravitaillement.
+            self._end_note = "arrêté (carburant insuffisant)"
+            self._status["message"] = self._end_note
+            self.bot.log(f"Sondage des Errants : {self._end_note} avant l'envoi vers {target['address']}.", "warn", event=True)
+            return
         if CLOSED_RE.search(text):
             self._refusals = 0
             self._status["skipped"] += 1
@@ -472,7 +500,8 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
         history = True
         end = time.monotonic() + FINAL_WAIT_SECONDS
         while pending:
-            self._status["message"] = f"attente de {len(pending)} rapport(s) de sonde"
+            prefix = f"{self._end_note} — " if self._end_note else ""
+            self._status["message"] = f"{prefix}attente de {len(pending)} rapport(s) de sonde"
             pending = await self._read_mail(pending, settings, history=history)
             history = False
             if not pending or time.monotonic() >= end:

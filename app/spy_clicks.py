@@ -22,20 +22,24 @@ DIALOG_GONE_SECONDS = 3.0
 MESSAGE_GONE_SECONDS = 8.0  # un message du jeu reste environ 3 s
 
 _MESSAGES_JS = """const messages = () => [...document.querySelectorAll('body *')]
-  .filter((e) => !e.children.length && /^Impossible d/i.test((e.textContent || '').trim()))
+  .filter((e) => !e.children.length && (/^Impossible d/i.test((e.textContent || '').trim()) ||
+    (/carburant\\s+insuffisant/i.test(e.textContent) && e.getClientRects().length)))
   .map((e) => e.textContent.replace(/\\s+/g, ' ').trim());"""
 
-# Messages « Impossible … » à l'écran avant le clic (un message encore affiché, même redessiné, n'est pas une réponse).
+# Un refus déjà affiché avant le clic ne concerne pas la nouvelle cible.
 COUNT_MESSAGES_JS = "() => {" + _MESSAGES_JS + " return messages().length; }"
+FUEL_WARNING_JS = "() => {" + _MESSAGES_JS + " return messages().find(t => /carburant insuffisant/i.test(t)) || ''; }"
 
-# Réponse au clic : rapport ouvert, ou un message « Impossible … » de plus qu'avant le clic.
+# Le manque de carburant est prioritaire si plusieurs alertes s'affichent ensemble.
 OUTCOME_JS = (
     "(before) => {"
     + _MESSAGES_JS
     + """
+  const now = messages();
+  const fuel = now.find(t => /carburant insuffisant/i.test(t));
+  if (fuel) return { kind: 'refused', text: fuel };
   const dialog = document.querySelector('[role=dialog][aria-label="Espionnage"]');
   if (dialog && dialog.getClientRects().length) return { kind: 'report' };
-  const now = messages();
   return now.length > before ? { kind: 'refused', text: now[now.length - 1] } : null;
 }"""
 )

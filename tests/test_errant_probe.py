@@ -615,12 +615,49 @@ def test_sonde_100_targets_share_one_final_wait(monkeypatch) -> None:
     for method in ("_guard", "_open_start", "_check_capacity", "_refresh_capacity"):
         monkeypatch.setattr(campaign, method, AsyncMock())
     monkeypatch.setattr(campaign, "_one", launch)
+    monkeypatch.setattr(campaign, "_late_fuel_warning", AsyncMock(return_value=False))
     monkeypatch.setattr(campaign, "_read_mail", missing)
     settings = {**SETTINGS, "method": "sonde", "count": 100}
     asyncio.run(campaign._session(settings, [_entry(n) for n in range(1, 101)]))
     assert reads[:10] == [(n, 0) for n in range(10, 101, 10)]
     assert reads[-1] == (100, 60)
     assert campaign.status()["errors"] == campaign.status()["sent"] == 100
+
+
+@pytest.mark.parametrize("prior", [0, 1])
+def test_sonde_stops_on_first_fuel_warning(game_client, game, monkeypatch, prior: int) -> None:
+    _stock(monkeypatch, [{"stock": 10, "room": 10}])
+    rows = [_row(1)] if prior else []
+    rows.extend([_row(2, refuse="Envoi impossible : carburant insuffisant."), _row(3)])
+    _prepare(game_client, game, rows)
+    _put(game_client, method="sonde", count=100)
+    _start(game_client)
+    body = _wait_end(game_client)
+    status = body["status"]
+    assert [a["planet"] for a in _of(game, "sonde")] == [r["planet"] for r in rows[:-1]]
+    assert status["sent"] == status["probed"] == prior
+    assert status["errors"] == 0 and body["counts"]["available"] == 2
+    assert status["message"] == body["sessions"][0]["message"] == "arrêté (carburant insuffisant)"
+    assert any("carburant insuffisant" in e["msg"] for e in game_client.app.state.bot.logs(300))
+
+
+def test_sonde_late_fuel_warning_stops_before_next_click(game_client, game, monkeypatch) -> None:
+    import asyncio
+
+    async def pause(_settings) -> None:
+        await asyncio.sleep(0.5)
+
+    # La réponse du faux jeu arrive après la fenêtre de contrôle du clic.
+    monkeypatch.setattr(errant_probe, "ACK_SECONDS", 0)
+    monkeypatch.setattr(errant_probe.human, "think", pause)
+    _stock(monkeypatch, [{"stock": 10, "room": 10}])
+    _prepare(game_client, game, [_row(1, refuse="Envoi impossible : carburant insuffisant."), _row(2)])
+    _put(game_client, method="sonde")
+    _start(game_client)
+    body = _wait_end(game_client)
+    assert len(_of(game, "sonde")) == 1
+    assert body["status"]["sent"] == body["status"]["errors"] == 0
+    assert body["sessions"][0]["message"] == "arrêté (carburant insuffisant)"
 
 
 def test_sonde_final_check_loads_older_pages_without_retrying_refusals(game_client, game, monkeypatch) -> None:
