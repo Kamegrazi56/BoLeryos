@@ -192,7 +192,7 @@ def _prepare(client, game, rows: list[dict]) -> None:
 
 @pytest.fixture(autouse=True)
 def quick_mailbox(monkeypatch):
-    """Le faux jeu livre ses rapports de sonde en quelques secondes : on relit la Messagerie chaque seconde, pas toutes les 15 s."""
+    """Le faux jeu livre ses rapports de sonde en quelques secondes : on relit la Messagerie chaque seconde, pas toutes les 5 s."""
     monkeypatch.setattr(errant_probe, "POLL_SECONDS", 1)
 
 
@@ -558,3 +558,65 @@ def test_completed_sessions_label_their_own_retained_reports(game_client, game):
         reports = [r for r in body["retained"] if r["session_id"] == session["session_id"]]
         assert len(reports) == 2
         assert all(r["session_label"] == f"session {EGIDE} - {session['started'][:5]}" for r in reports)
+
+
+def test_sonde_missing_report_does_not_block_next_batch(game_client, game, monkeypatch) -> None:
+    """Le premier rapport devient lisible au lot suivant, le deuxième manque encore à la fin."""
+    asked = _stock(monkeypatch, [{"stock": 4, "room": 2}])
+    monkeypatch.setattr(errant_probe, "FINAL_WAIT_SECONDS", 0)
+    take = errant_probe.ProbeCampaign._take
+    attempts = []
+
+    async def delayed(self, target: dict, launched: datetime, rows: list[dict], settings: dict) -> bool:
+        if target["name"] == "Errant-1":
+            attempts.append(self.status()["sent"])
+            if len(attempts) == 1:
+                return False
+        return await take(self, target, launched, rows, settings)
+
+    monkeypatch.setattr(errant_probe.ProbeCampaign, "_take", delayed)
+    _prepare(game_client, game, [_row(1), _row(2, sonde_delay=3600), _row(3), _row(4), _row(5)])
+    _put(game_client, method="sonde", count=4)
+    _start(game_client)
+    status = _wait_end(game_client)["status"]
+    assert attempts == [2, 4], status
+    assert asked == ["sonde", "sonde"]
+    assert [a["planet"] for a in _of(game, "sonde")] == [f"Errant-{n} 1" for n in range(1, 5)]
+    assert status["probed"] == 3 and status["errors"] == 1 and status["message"] == "terminé", status
+    assert game_client.get("/api/errants/probe").json()["counts"]["available"] == 2
+
+
+def test_sonde_100_targets_share_one_final_wait(monkeypatch) -> None:
+    """Même sans aucun rapport, les dix lots partagent une seule minute d'attente."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    bot = SimpleNamespace(_settings=SimpleNamespace(human_mode=False), log=Mock())
+    campaign = errant_probe.ProbeCampaign(bot, ProbeStore(None))
+    elapsed = 0.0
+    reads = []
+
+    async def advance(seconds: float) -> None:
+        nonlocal elapsed
+        elapsed += seconds
+
+    async def launch(target: dict, settings: dict) -> None:
+        campaign._batch.append((target, NOW))
+        campaign._status["sent"] += 1
+
+    async def missing(pending: list, settings: dict) -> list:
+        reads.append((len(pending), elapsed))
+        return pending
+
+    monkeypatch.setattr(errant_probe, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    monkeypatch.setattr(errant_probe, "asyncio", SimpleNamespace(sleep=advance))
+    for method in ("_guard", "_open_start", "_check_capacity", "_refresh_capacity"):
+        monkeypatch.setattr(campaign, method, AsyncMock())
+    monkeypatch.setattr(campaign, "_one", launch)
+    monkeypatch.setattr(campaign, "_read_mail", missing)
+    settings = {**SETTINGS, "method": "sonde", "count": 100}
+    asyncio.run(campaign._session(settings, [_entry(n) for n in range(1, 101)]))
+    assert reads[:10] == [(n, 0) for n in range(10, 101, 10)]
+    assert reads[-1] == (100, 60)
+    assert campaign.status()["errors"] == campaign.status()["sent"] == 100

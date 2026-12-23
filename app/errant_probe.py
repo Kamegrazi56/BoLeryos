@@ -35,8 +35,8 @@ from .spying import RESOURCES
 from .step_clock import StepClock, lap
 
 BATCH_SIZE = 10  # Sondes lancées avant d'aller lire leurs rapports (la Messagerie n'est ouverte qu'une fois par lot)
-COLLECT_SECONDS = 900.0  # temps laissé à un lot de Sondes pour arriver (le trajet dépend de la distance)
-POLL_SECONDS = 15
+FINAL_WAIT_SECONDS = 60.0  # une seule attente par séance, après le dernier lot
+POLL_SECONDS = 5
 ROW_WAIT_SECONDS = 6.0
 ACK_SECONDS = 2.5  # un refus du jeu (« Impossible … ») apparaît en moins de 2 s
 MAIL_WAIT_SECONDS = 6.0
@@ -204,9 +204,17 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
         await self._open_start(settings["planet"])
         await self._check_capacity(settings)
         self._status["message"] = "sondage en cours"
+        pending: list[tuple[dict, datetime]] = []
         for target in targets:
             if self._status["sent"] >= settings["count"]:
                 break
+            if len(self._batch) >= self._batch_cap:
+                pending.extend(self._batch)
+                self._batch.clear()
+                pending = await self._read_mail(pending, settings)
+                if pending:
+                    self.bot.log(f"Sondage des Errants : {len(pending)} rapport(s) en attente, nouvelle lecture au prochain lot.")
+                await self._refresh_capacity(settings)
             if self._stock is not None and self._used >= self._stock:
                 label = UNIT_LABELS[settings["method"]]
                 self._end_note = f"terminé : plus de {label} sur {settings['planet']} ({self._used} lancé(s))"
@@ -214,11 +222,10 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
                 break
             await self._guard()
             await self._one(target, settings)
-            if len(self._batch) >= self._batch_cap:
-                await self._collect(settings)
-                await self._refresh_capacity(settings)
             await human.think(self.settings)
-        await self._collect(settings)
+        pending.extend(self._batch)
+        self._batch.clear()
+        await self._collect(pending, settings)
 
     async def _check_capacity(self, settings: dict) -> None:
         """GRAZI-211 : lit le stock de Drones (ou de Sondes) de la planète de départ avant le premier lancement. Illisible : aucune limite."""
@@ -460,10 +467,9 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
             self.bot.log(f"Sondage des Errants : {target['name']} ({target['address']}) retenu — {details}.", event=True, kind="launch")
 
     # ------------------------------------------------------------------ rapports de sonde (Messagerie)
-    async def _collect(self, settings: dict) -> None:
-        """Lit dans la Messagerie les rapports des Sondes en vol ; ceux qui n'arrivent pas dans le délai sont comptés en erreur."""
-        pending, self._batch = list(self._batch), []
-        end = time.monotonic() + COLLECT_SECONDS
+    async def _collect(self, pending: list[tuple[dict, datetime]], settings: dict) -> None:
+        """Dernière chance pour tous les rapports, y compris ceux des lots précédents."""
+        end = time.monotonic() + FINAL_WAIT_SECONDS
         while pending:
             self._status["message"] = f"attente de {len(pending)} rapport(s) de sonde"
             pending = await self._read_mail(pending, settings)
@@ -471,7 +477,10 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
                 break
             for _ in range(POLL_SECONDS):
                 await self._guard()
-                await asyncio.sleep(1)
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(min(1, remaining))
         for target, _launched in pending:
             self._status["errors"] += 1
             self.bot.log(f"Sondage des Errants : pas de rapport reçu de {target['name']} ({target['address']}) à temps.", "warn", event=True)
