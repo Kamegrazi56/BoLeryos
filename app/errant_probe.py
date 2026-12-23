@@ -22,8 +22,8 @@ from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
 from .probe_capacity import LABELS as UNIT_LABELS
 from .probe_capacity import ProbeCapacity, room_for_batch
-from .probe_reports import (INBOX_JS, MAIL_BUTTON, MAIL_TAB, MARK_MAIL_CLOSE_JS, MARK_ROW_JS, READER_JS, fresh_rows, parse_full_time,
-                            read_resources, subject_planet)
+from .probe_reports import (INBOX_JS, MAIL_BUTTON, MAIL_TAB, MARK_MAIL_CLOSE_JS, MARK_MORE_JS, MARK_ROW_JS, READER_JS,
+                            fresh_rows, is_new, parse_full_time, read_resources, subject_planet)
 from .probe_store import (CLOSED, DONE, ENCRYPTED, METHODS, OUT_OF_RANGE, REFUSED, ProbeStore, exceeds, idle_session, pick_targets,
                           wanted_faction)
 from .ruin_pages import MARK as RUIN_MARK
@@ -469,10 +469,12 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
     # ------------------------------------------------------------------ rapports de sonde (Messagerie)
     async def _collect(self, pending: list[tuple[dict, datetime]], settings: dict) -> None:
         """Dernière chance pour tous les rapports, y compris ceux des lots précédents."""
+        history = True
         end = time.monotonic() + FINAL_WAIT_SECONDS
         while pending:
             self._status["message"] = f"attente de {len(pending)} rapport(s) de sonde"
-            pending = await self._read_mail(pending, settings)
+            pending = await self._read_mail(pending, settings, history=history)
+            history = False
             if not pending or time.monotonic() >= end:
                 break
             for _ in range(POLL_SECONDS):
@@ -486,10 +488,42 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
             self.bot.log(f"Sondage des Errants : pas de rapport reçu de {target['name']} ({target['address']}) à temps.", "warn", event=True)
         self._status["message"] = "sondage en cours"
 
-    async def _read_mail(self, pending: list[tuple[dict, datetime]], settings: dict) -> list[tuple[dict, datetime]]:
+    async def _recent_rows(self, rows: list[dict], pending: list[tuple[dict, datetime]]) -> list[dict]:
+        """Remonte une seule fois aux premiers envois encore sans rapport, sans parcourir les anciennes séances."""
+        earliest = min(launched for _, launched in pending)
+        initial = len(rows)
+        launches = {target["address"]: launched for target, launched in pending}
+        for _ in range(150):  # garde-fou pour 2 000 cibles et des pages de 15 messages
+            now = _now()
+            if not rows or not is_new(rows[-1], earliest, now):
+                break
+            found = {row["address"] for row in rows if row["address"] in launches and is_new(row, launches[row["address"]], now)}
+            if len(found) == len(launches):
+                break
+            await self._guard()
+            if not await self._mark_click(MARK_MORE_JS, RUIN_MARK):
+                break
+            end = time.monotonic() + MAIL_WAIT_SECONDS
+            while time.monotonic() < end:
+                await self._guard()
+                await asyncio.sleep(0.2)
+                updated = await self.page.evaluate(INBOX_JS)
+                if len(updated) > len(rows):
+                    rows = updated
+                    break
+            else:
+                self.bot.log("Sondage des Errants : la liste des rapports ne s’allonge plus.")
+                break
+        self.bot.log(f"Sondage des Errants : contrôle final de {len(pending)} envoi(s), "
+                     f"{len(rows)} messages consultés dont {len(rows) - initial} supplémentaires.")
+        return rows
+
+    async def _read_mail(self, pending: list[tuple[dict, datetime]], settings: dict, *, history: bool = False) -> list[tuple[dict, datetime]]:
         await self._open_mail()
         try:
             rows = await self.page.evaluate(INBOX_JS)
+            if history:
+                rows = await self._recent_rows(rows, pending)
             left = []
             for target, launched in pending:
                 if not await self._take(target, launched, rows, settings):
@@ -498,14 +532,28 @@ class ProbeCampaign(ProbeCapacity, SpyClicks, RuinPages):
         finally:
             await self._close_mail()
 
+    async def _wait_report(self, planet: str) -> dict | None:
+        """Le lecteur peut encore afficher le rapport précédent pendant le chargement."""
+        end = time.monotonic() + 2.5
+        while time.monotonic() < end:
+            await self._guard()
+            await asyncio.sleep(0.2)
+            report = await self.page.evaluate(READER_JS)
+            if not report or subject_planet(report["subject"]) != planet:
+                continue
+            if not report["report"] or report["report"] in self._seen:
+                continue
+            if report.get("noAccess") or len(report["lines"]) >= 3:
+                return report
+        return None
+
     async def _take(self, target: dict, launched: datetime, rows: list[dict], settings: dict) -> bool:
         for index in fresh_rows(rows, target["address"], launched, _now()):
             await self._guard()
-            if not await self._mark_click(MARK_ROW_JS, [index, RUIN_MARK]):  # la marque de RuinPages : c'est elle que `_mark_click` clique
+            if not await self._mark_click(MARK_ROW_JS, [rows[index], RUIN_MARK]):  # la marque de RuinPages : c'est elle que `_mark_click` clique
                 continue
-            await asyncio.sleep(0.6)
-            report = await self.page.evaluate(READER_JS)
-            if not report or report["report"] in self._seen or subject_planet(report["subject"]) != target["planet"]:
+            report = await self._wait_report(target["planet"])
+            if not report:
                 continue
             resources = read_resources(report["lines"], read_amount)
             self._seen.add(report["report"])

@@ -1080,7 +1080,9 @@ function parisParts(ms) {
 function mailModal() {
   if (!ui.mailOpen) return '';
   const msgs = (state.messages || []).filter((m) => m.ready_at <= Date.now() / 1000).sort((a, b) => b.ready_at - a.ready_at);
-  const rows = msgs.map((m) => `<div class="message-inbox-row"><div class="message-inbox-line"><button type="button" class="message-inbox-open" data-id="${m.id}">${m.owner}</button>`
+  const limit = ui.mailLimit || state.mail_limit || msgs.length;
+  const more = msgs.length > limit ? '<button id="mail-more">Charger plus</button>' : '';
+  const rows = msgs.slice(0, limit).map((m) => `<div class="message-inbox-row"><div class="message-inbox-line"><button type="button" class="message-inbox-open" data-id="${m.id}">${m.owner}</button>`
     + `<span class="message-inbox-target">${m.planet}</span><span class="message-inbox-coordinates"><button type="button">${m.address}</button></span>`
     + `<time>${parisParts(m.ready_at * 1000).short}</time><span class="sr-only">Espionnage : ${m.planet} ${m.address}</span></div></div>`).join('');
   const sel = msgs.find((m) => m.id === ui.mailSel);
@@ -1089,7 +1091,7 @@ function mailModal() {
     + `<div class="message-reader-identifiers"><span><span>Message</span><code>m-${sel.id}</code></span><span><span>Rapport</span><code>r-${sel.id}</code></span></div>`
     + `<div class="message-reader-date"><time>${parisParts(sel.ready_at * 1000).full}</time></div></header><dl class="message-report-resources">${lines}</dl>` : '';
   return '<div class="mail"><h2 class="message-banner-title"><span>Communication</span><button type="button" aria-label="Fermer" id="mail-close">x</button></h2>'
-    + `<div role="tablist">${['Tout', 'Espionnage'].map((t) => `<button type="button" role="tab" class="mtab" aria-selected="${(ui.mailTab || 'Tout') === t}">${t}</button>`).join('')}</div>${rows}${reader}</div>`;
+    + `<div role="tablist">${['Tout', 'Espionnage'].map((t) => `<button type="button" role="tab" class="mtab" aria-selected="${(ui.mailTab || 'Tout') === t}">${t}</button>`).join('')}</div>${rows}${more}${reader}</div>`;
 }
 function wireProbes() {
   const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -1110,9 +1112,11 @@ function wireProbes() {
     render();
   });
   const mb = document.getElementById('mail-btn'); if (mb) mb.onclick = async () => { await load(); ui.mailOpen = true; render(); };
+  const more = document.getElementById('mail-more');
+  if (more) more.onclick = () => { ui.mailLimit = (ui.mailLimit || state.mail_limit) + state.mail_limit; render(); };
   const mc = document.getElementById('mail-close'); if (mc) mc.onclick = () => { ui.mailOpen = false; render(); };
   document.querySelectorAll('.mtab').forEach((t) => t.onclick = () => { ui.mailTab = t.textContent; render(); });
-  document.querySelectorAll('.message-inbox-open').forEach((b) => b.onclick = () => { ui.mailSel = +b.dataset.id; render(); });
+  document.querySelectorAll('.message-inbox-open').forEach((b) => b.onclick = () => { setTimeout(() => { ui.mailSel = +b.dataset.id; render(); }, state.mail_delay_ms || 0); });
 }
 function ruinPanel() {
   if (!state.ruins_on) return '';
@@ -1883,7 +1887,7 @@ def create_mock_game() -> FastAPI:
         app.state.game = initial_state()
         patch = await request.json() if (await request.body()) else {}
         g = app.state.game
-        for key in ("flight_times", "close_on_select", "no_debit", "popup_after_click", "require_auth", "slow_build", "slow_tabs", "long_warning", "wipe_target", "empire_reversed", "planet_rows", "cost_labels", "route_names", "queue_seconds", "no_caps"):
+        for key in ("mail_limit", "mail_delay_ms", "flight_times", "close_on_select", "no_debit", "popup_after_click", "require_auth", "slow_build", "slow_tabs", "long_warning", "wipe_target", "empire_reversed", "planet_rows", "cost_labels", "route_names", "queue_seconds", "no_caps"):
             if key in patch:
                 g[key] = patch[key]
         for index, levels in (patch.get("levels") or {}).items():  # niveaux de bâtiments imposés : {index de planète: {nom: niveau}}

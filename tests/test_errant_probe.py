@@ -605,7 +605,8 @@ def test_sonde_100_targets_share_one_final_wait(monkeypatch) -> None:
         campaign._batch.append((target, NOW))
         campaign._status["sent"] += 1
 
-    async def missing(pending: list, settings: dict) -> list:
+    async def missing(pending: list, settings: dict, *, history: bool = False) -> list:
+        assert history == (len(reads) == 9)
         reads.append((len(pending), elapsed))
         return pending
 
@@ -620,3 +621,18 @@ def test_sonde_100_targets_share_one_final_wait(monkeypatch) -> None:
     assert reads[:10] == [(n, 0) for n in range(10, 101, 10)]
     assert reads[-1] == (100, 60)
     assert campaign.status()["errors"] == campaign.status()["sent"] == 100
+
+
+def test_sonde_final_check_loads_older_pages_without_retrying_refusals(game_client, game, monkeypatch) -> None:
+    game.reset(mail_limit=1, mail_delay_ms=850)
+    _stock(monkeypatch, [{"stock": 10, "room": 10}])
+    monkeypatch.setattr(errant_probe, "FINAL_WAIT_SECONDS", 0)
+    _prepare(game_client, game, [_row(1), _row(2, refuse="Impossible de lancer la sonde."), _row(3), _row(4)])
+    _put(game_client, method="sonde", count=4)
+    _start(game_client)
+    status = _wait_end(game_client)["status"]
+    assert status["sent"] == status["probed"] == 3 and status["errors"] == 1, status
+    logs = [e["msg"] for e in game_client.app.state.bot.logs(300)]
+    assert any("contrôle final de 3 envoi(s), 3 messages consultés dont 2 supplémentaires" in m for m in logs)
+    assert not any("pas de rapport reçu" in m for m in logs)
+    assert len(_of(game, "sonde")) == 4 and not _of(game, "spy_delete")

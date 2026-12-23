@@ -30,10 +30,30 @@ INBOX_JS = r"""() => {
     time: text(r.querySelector('time')), label: text(r.querySelector('.sr-only')) }));
 }"""
 
-# Marque le bouton d'ouverture de la ligne d'indice donné.
-MARK_ROW_JS = r"""([index, attribute]) => {
+# Kael n'affiche initialement que quinze rapports. Limiter le clic à la messagerie ouverte.
+MARK_MORE_JS = r"""(attribute) => {
+  let box = document.querySelector('.message-inbox-row');
+  while (box && box !== document.body) {
+    const more = [...box.querySelectorAll('button')].find(b => b.getClientRects().length &&
+      !b.disabled && /^charger plus$/i.test(b.textContent.trim()));
+    if (more) {
+      more.setAttribute(attribute, '1');
+      return true;
+    }
+    if (box.querySelector('.message-banner-title')) break;
+    box = box.parentElement;
+  }
+  return false;
+}"""
+
+# Un nouveau courrier peut avoir décalé les lignes depuis la lecture de la liste.
+MARK_ROW_JS = r"""([expected, attribute]) => {
   document.querySelectorAll('[' + attribute + ']').forEach((e) => e.removeAttribute(attribute));
-  const row = [...document.querySelectorAll('.message-inbox-row')].filter((r) => r.getClientRects().length)[index];
+  const text = e => (e?.textContent || '').replace(/\s+/g, ' ').trim();
+  const row = [...document.querySelectorAll('.message-inbox-row')].find(r => r.getClientRects().length &&
+    text(r.querySelector('.message-inbox-coordinates')) === expected.address &&
+    text(r.querySelector('.message-inbox-target')) === expected.planet &&
+    text(r.querySelector('time')) === expected.time);
   const button = row && row.querySelector('.message-inbox-open');
   if (!button) return false;
   button.setAttribute(attribute, '1');
@@ -47,9 +67,10 @@ READER_JS = r"""() => {
   if (!subject || !subject.getClientRects().length) return null;
   const ids = [...document.querySelectorAll('.message-reader-identifiers > span')].map((s) => [text(s.querySelector('span')), text(s.querySelector('code'))]);
   const report = ids.find(([label]) => /^Rapport$/i.test(label));
+  const message = ids.find(([label]) => /^Message$/i.test(label));
   const lines = [...document.querySelectorAll('dl.message-report-resources > div')].map((d) => ({ label: text(d.querySelector('dt')), value: text(d.querySelector('dd')) }));
   const noAccess = [...document.querySelectorAll('body *')].some((e) => e.getClientRects().length && text(e).length < 60 && /Acc[èe]s\s*:\s*0\s*\/\s*\d+/i.test(text(e)));
-  return { subject: text(subject), date: text(document.querySelector('.message-reader-date time')), report: report ? report[1] : '', lines, noAccess };
+  return { subject: text(subject), date: text(document.querySelector('.message-reader-date time')), report: report?.[1] || (message?.[1] ? 'message:' + message[1] : ''), lines, noAccess };
 }"""
 
 # Croix « Fermer » de la fenêtre « Communication » (cherchée à partir de son titre).
