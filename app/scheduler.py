@@ -167,34 +167,46 @@ class Scheduler:
         fleets = getattr(self.bot, "fleets", None)
         return "fleets" in self._features and fleets is not None and fleets.save_due()
 
-    def excavation_return_due(self) -> bool:
-        """Recaler aussi au redémarrage ou si le planning spécifique vient d'être décoché."""
-        rt = self._runtime.get("excavations")
+    def _excavation_return_in(self) -> float | None:
+        """Le retour est prioritaire sans écraser le minuteur ordinaire des Fouilles."""
         store = getattr(self.bot, "excavations", None)
-        if not rt or not store or not self.store.get("excavations")["enabled"]:
-            return False
-        if rt.running:
-            return True
+        if store is None:
+            return None
         now = time.time()
         due = store.event_return_at(now)
         if due is None:
-            return False
+            return None
+        rt = self._runtime["excavations"]
         # Une erreur avant la lecture laisse l'ancienne échéance dans le fichier.
         if rt.last_at and rt.last_start and due <= rt.last_start:
             due = rt.last_at + SELF_TIMED_MIN_SECONDS
-        rt.next_at = self._clock() + (due - now)
-        return due <= now
+        return max(0.0, due - now)
+
+    def excavation_return_due(self) -> bool:
+        rt = self._runtime.get("excavations")
+        if not rt or not self.store.get("excavations")["enabled"]:
+            return False
+        return rt.running or self._excavation_return_in() == 0
+
+    def _timer_in(self, fid: str, now: float) -> float | None:
+        """Même échéance pour le lancement, le compte à rebours et la prochaine activité."""
+        rt = self._runtime[fid]
+        if rt.next_at is None:
+            return None
+        if fid == "excavations" and not rt.running:
+            remaining = self._excavation_return_in()
+            if remaining is not None:
+                return remaining
+        return max(0.0, rt.next_at - now)
 
     def _due(self) -> Feature | None:
-        self.excavation_return_due()
         now = self._clock()
         # Une mission déjà partie conserve son rappel, même si les retours manuels sont désactivés.
         if self._save_due():
             return self._features["fleets"]
         urgent = [fid for fid in self.store.order if self._features[fid].urgent]
         for fid in urgent + [fid for fid in self.store.order if fid not in urgent]:  # les urgentes d'abord, puis l'ordre de la liste
-            rt = self._runtime[fid]
-            if self.store.get(fid)["enabled"] and rt.next_at is not None and rt.next_at <= now and not self._paused(fid):
+            if self.store.get(fid)["enabled"] and self._timer_in(fid, now) == 0 and not self._paused(fid):
                 return self._features[fid]  # hors de ses horaires : reste due, et passe dès le début de sa plage
         return None
 
@@ -291,10 +303,6 @@ class Scheduler:
             due = feature.next_due(self.bot) if feature.next_due else None
         except Exception:  # noqa: BLE001 - heure illisible : vérification de secours
             due = None
-        if feature.id == "excavations" and due is not None:
-            store = getattr(self.bot, "excavations", None)
-            if store and store.event_return_at(time.time()) is not None:
-                return max(0, due - time.time())
         fallback = self._recheck_seconds(feature)
         if due is None:
             # Sans heure attendue, ne jamais repasser serait définitif : on garde au moins la vérification par défaut.
@@ -379,10 +387,9 @@ class Scheduler:
         now = self._clock()
         best: tuple[float, str, str | None] | None = None
         for fid in self.store.order:  # à égalité, l'ordre de priorité départage
-            rt = self._runtime[fid]
-            if not self.store.get(fid)["enabled"] or rt.next_at is None:
+            timer = self._timer_in(fid, now)
+            if timer is None or not self.store.get(fid)["enabled"]:
                 continue
-            timer = max(0.0, rt.next_at - now)
             paused = self._paused(fid)
             resume = self._resume_in(fid, paused)
             wait = timer if resume is None else max(timer, resume)
@@ -410,7 +417,7 @@ class Scheduler:
                 "game_timed": not f.self_timed and f.next_due is not None,  # repasse à l'heure du jeu ; le minuteur sert de contrôle
                 **entry,
                 "running": rt.running,
-                "next_in_s": None if rt.next_at is None else max(0.0, rt.next_at - now),
+                "next_in_s": self._timer_in(fid, now),
                 "last_at": rt.last_at,
                 "last_result": rt.last_result,
                 "last_ok": rt.last_ok,

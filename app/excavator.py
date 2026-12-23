@@ -415,13 +415,9 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         return raw
 
     def next_due(self) -> float | None:
-        """Heure (epoch) où une place se libère : la plus proche fin de Fouille + délai. None : pas de Fouille suivie
-        (l'ordonnanceur repasse à la vérification de secours)."""
+        """Minuteur ordinaire, conservé pendant que les retours de l’évènement ont priorité."""
         # Une heure déjà passée = place libre que ce passage n'a pas pu remplir : on ne repasse pas toutes les minutes.
         now, s, tracked = time.time(), self.store.get(), self.store.tracked()
-        due = self.store.event_return_at(now)
-        if due is not None:
-            return due
         upcoming = [t["ready"] for t in tracked if t["ready"] > now]
         sync = s["sync"] and not self.store.event_running(now)  # pendant l'évènement, chaque Fouille repart seule
         late = next_wake(slots(s, self._all_planets()), tracked, now, self.store.mira_cut(), sync)  # départ retardé de Mira

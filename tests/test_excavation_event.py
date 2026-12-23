@@ -766,7 +766,7 @@ def test_event_return_rechecks_then_relaunches_outside_planning(game_client, gam
     store.set_tracked([mission])
     feature = scheduler._features["excavations"]
     assert bot.planning_pause() and scheduler._due() is None
-    assert scheduler._self_timed_delay(feature) > 7100
+    assert _excavation_timer(game_client) > 7100
     store.set_tracked([{**mission, "end": now - 1, "ready": now + 299}])
     game.set_exc(active=[{"origin": EGIDE, "site": mission["site"], "hours": 3, "end_in": 4}])
     assert bot.planning_pause() is None and scheduler._due() == feature
@@ -775,7 +775,7 @@ def test_event_return_rechecks_then_relaunches_outside_planning(game_client, gam
     assert not _launched(game)
     updated, = store.tracked()
     assert 5 <= updated["ready"] - updated["end"] <= 10
-    assert 0 < scheduler._self_timed_delay(feature) < 40
+    assert 0 < _excavation_timer(game_client) < 40
     assert bot.planning_pause() and scheduler._due() is None
     assert game_client.portal.call(bot.supervisor.ensure_ready)
     assert bot._page.url == "about:blank"
@@ -787,6 +787,9 @@ def test_event_return_rechecks_then_relaunches_outside_planning(game_client, gam
     assert game_client.portal.call(scheduler.step)
     assert len(_launched(game)) == 1, scheduler._runtime["excavations"].last_result
     assert bot.planning_pause() and scheduler._due() is None
+    assert _excavation_timer(game_client) > 7200
+    store.set_event_settings({"event_auto": False})
+    assert 0 < _excavation_timer(game_client) <= store.get()["recheck_min"] * 60
 
 
 def test_event_return_at_night_preserves_other_slots_and_incomplete_reads(game_client, monkeypatch):
@@ -813,3 +816,43 @@ def test_event_return_at_night_preserves_other_slots_and_incomplete_reads(game_c
     assert 5 <= updated[0]["ready"] - (now + 46) <= 10
     assert updated[1]["ready"] == now + 121
     assert store.event_return_at(now + DAY) is None
+
+
+def _excavation_timer(client) -> float | None:
+    items = client.get("/api/features").json()["features"]
+    return next(item["next_in_s"] for item in items if item["id"] == "excavations")
+
+
+def test_event_return_restores_normal_timer(game_client, monkeypatch):
+    """Kael : réactiver la grille doit rendre le contrôle déjà dû, sans éteindre les Fouilles."""
+    from datetime import datetime
+    from app.planning import TIMEZONE
+
+    bot = _bot(game_client)
+    scheduler = bot.scheduler
+    now = datetime(2026, 12, 23, 12, tzinfo=TIMEZONE).timestamp()
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(scheduler, "_clock", lambda: now - 1000)
+    monkeypatch.setattr(scheduler, "_on", True)
+    _follow(bot.excavations, now - 3600, now + 600)
+    bot.excavations.set_tracked([{"planet": EGIDE, "slot": 0, "site": "A", "duration": 3,
+                                  "end": now + 3600, "ready": now + 3900}])
+    scheduler.update("excavations", {"enabled": True})
+    assert scheduler._due() is None
+    assert _excavation_timer(game_client) == 3600
+    schedule = {"enabled": True, "days": ALL_DAY, "offset_min": 0, "offset_max": 0}
+    assert game_client.put("/api/excavations/event", json={"schedule": schedule}).is_success
+    assert scheduler._due() == scheduler._features["excavations"]
+    assert _excavation_timer(game_client) == 0
+
+    # Un contrôle futur conserve le temps déjà écoulé même si l'évènement se termine sans clic.
+    scheduler._runtime["excavations"].next_at = scheduler._clock() + 900
+    schedule["enabled"] = False
+    assert game_client.put("/api/excavations/event", json={"schedule": schedule}).is_success
+    assert scheduler._due() is None
+    assert _excavation_timer(game_client) == 3600
+    now += 600
+    assert scheduler._due() is None
+    assert _excavation_timer(game_client) == 300
+    now += 300
+    assert scheduler._due() == scheduler._features["excavations"]
