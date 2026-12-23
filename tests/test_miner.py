@@ -123,3 +123,51 @@ def test_no_drill_on_the_planet_launches_nothing_and_says_why(game_client, game)
     assert _run(game_client).startswith("0 forage(s) lancé(s)") and _sent(game) == []
     logs = [e["msg"] for e in game_client.get("/api/status?limit=50").json()["logs"]]
     assert any("aucun engin de forage (Navette de forage) sur 6-79-Egide" in line for line in logs), logs
+
+
+def _logs(client):
+    return [e["msg"] for e in client.get("/api/status?limit=100").json()["logs"]]
+
+
+def test_other_start_before_neighbor_zones(game_client, game):
+    _scan(game_client)
+    _set(game_client, planets=[EGIDE, "8-50-Concorde"], resources=["ether"], slots=1)
+    summary = _run(game_client)
+    assert _sent(game) == [("Z25 50 50", 150000)], summary
+    assert _bot(game_client).minings.tracked()[0]["planet"] == "8-50-Concorde"
+    assert _bot(game_client).minings.zone == 0
+    assert any(EGIDE in msg and "locale" in msg for msg in _logs(game_client))
+
+
+def test_resume_at_fifth_zone_and_keep_resource_filter(game_client, game):
+    _scan(game_client)
+    _set(game_client, slots=1)
+    game.set_mine(mines=[["M70 00 01", "cristal", 17970, 1544], ["M68 18 22", "fer", 5170, 1544]])
+    assert _run(game_client).startswith("0 forage") and not _sent(game)
+    assert _bot(game_client).minings.zone == 4, _logs(game_client)
+    summary = _run(game_client)
+    assert _sent(game) == [("M68 18 22", 150000)], (summary, _logs(game_client))
+    assert _bot(game_client).minings.zone == 5
+    assert any("zone 5 " in msg for msg in _logs(game_client))
+
+
+def test_incomplete_map_and_next_attempt_logged(game_client, game):
+    _scan(game_client)
+    _set(game_client, slots=1)
+    game.set_exp(map_api=False)
+    bot = _bot(game_client)
+    assert game_client.put("/api/features/minings", json={"enabled": True}).is_success
+    game_client.portal.call(bot.scheduler._run, bot.scheduler._features["minings"])
+    logs = _logs(game_client)
+    assert bot.minings.zone == 0 and not _sent(game)
+    assert any("lecture incomplète" in msg for msg in logs), logs
+    assert any("prochain essai prévu" in msg and "(Paris)" in msg for msg in logs), logs
+
+
+def test_four_zone_limit_shared_by_all_starts_and_slots(game_client, game):
+    _scan(game_client)
+    _set(game_client, planets=[EGIDE, "8-50-Concorde"], slots=2)
+    game.set_mine(mines=[["M68 18 22", "fer", 17970, 1544], ["M78 16 44", "fer", 5170, 1544]])
+    summary = _run(game_client)
+    assert _sent(game) == [("M68 18 22", 150000)], (summary, _logs(game_client))
+    assert _bot(game_client).minings.zone == 4, _logs(game_client)

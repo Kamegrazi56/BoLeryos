@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 
 from . import builder, human, interruptions
 from .builder import UNCONFIRMED_LIMIT, ConstructionPass
@@ -358,6 +360,12 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
 
         Le serveur ne livre que 25 objets par réponse, les emplacements libres en dernier : si `pick` ne trouve rien, la liste
         est descendue (comme le ferait un joueur) pour charger les portions suivantes, puis `pick` regarde l'ensemble."""
+        async with self._map_responses(planet) as (pending, portions):
+            return await self._read_map(pick, pending, portions)
+
+    @asynccontextmanager
+    async def _map_responses(self, planet: str) -> AsyncIterator[tuple[list, list]]:
+        """Écoute les fenêtres et les pages de liste pendant une recherche sur la carte."""
         page = self.page
         self.map_view = {}
         if page.url.split("?")[0].rstrip("/").rsplit("/", 1)[-1] != "galaxy":
@@ -378,33 +386,40 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
 
         page.on("response", on_response)
         try:
-            action, seen_detail, views = "Recentrer la carte", False, 0
-            for _ in range(ZOOM_STEPS + 2):
-                before = len(pending)
-                await self._click_named(action)
-                projection = await self._next_window(pending, before)
-                if projection is None:  # pas de nouvelle fenêtre (déjà centrée) : on élargit
-                    action = "Dézoomer"
-                    continue
-                objects = projection.get("objects") or []
-                if projection.get("mode") == "DETAIL" or objects:
-                    seen_detail = True
-                    views += 1
-                    self.map_view = self._view_of(projection, objects, views)
-                    found = pick(objects, projection.get("boundsMilli"))
-                    if not found and (projection.get("pagination") or {}).get("nextAfterRef"):
-                        objects = objects + await self._more_objects(projection, portions)
-                        found = pick(objects, projection.get("boundsMilli"))
-                    if found:
-                        return found
-                    action = "Dézoomer"
-                    continue
-                if not seen_detail and action != "Zoomer":  # vue d'ensemble trop éloignée : on se rapproche une fois
-                    action = "Zoomer"
-                    continue
-                break
+            yield pending, portions
         finally:
             page.remove_listener("response", on_response)
+
+    async def _read_map(self, pick: Callable, pending: list, portions: list, issues: list[str] | None = None) -> dict | None:
+        action, seen_detail, views = "Recentrer la carte", False, 0
+        for _ in range(ZOOM_STEPS + 2):
+            before = len(pending)
+            await self._click_named(action)
+            projection = await self._next_window(pending, before)
+            if projection is None:  # pas de nouvelle fenêtre (déjà centrée) : on élargit
+                if issues is not None and action != "Recentrer la carte":
+                    issues.append(action)
+                action = "Dézoomer"
+                continue
+            objects = projection.get("objects") or []
+            if projection.get("mode") == "DETAIL" or objects:
+                seen_detail = True
+                views += 1
+                self.map_view = self._view_of(projection, objects, views)
+                found = pick(objects, projection.get("boundsMilli"))
+                if not found and (projection.get("pagination") or {}).get("nextAfterRef"):
+                    objects = objects + await self._more_objects(projection, portions)
+                    if issues is not None and self.map_view["truncated"]:
+                        issues.append("liste")
+                    found = pick(objects, projection.get("boundsMilli"))
+                if found:
+                    return found
+                action = "Dézoomer"
+                continue
+            if not seen_detail and action != "Zoomer":  # vue d'ensemble trop éloignée : on se rapproche une fois
+                action = "Zoomer"
+                continue
+            break
         return None
 
     def _view_of(self, projection: dict, objects: list, views: int) -> dict:

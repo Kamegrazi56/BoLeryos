@@ -93,3 +93,49 @@ def test_the_api_saves_and_refuses(client):
     assert saved.status_code == 200 and saved.json()["settings"]["drills"] == ["navette"]
     assert client.put("/api/minings", json={**SETTINGS, "planets": []}).status_code == 422
     assert client.put("/api/minings", json=SETTINGS, headers={"Origin": "https://ailleurs.example"}).status_code == 403
+
+
+def test_zone_survives_restart_and_resets_on_new_search(tmp_path):
+    store = MiningStore(str(tmp_path))
+    settings = store.replace(SETTINGS)
+    store.advance_zone(settings)
+    again = MiningStore(str(tmp_path))
+    assert again.zone == 1
+    again.replace({**settings, "slots": 1})
+    assert again.zone == 1
+    again.replace({**settings, "resources": ["ether"]})
+    again.advance_zone(settings)
+    assert MiningStore(str(tmp_path)).zone == 0
+
+
+def test_neighbor_spiral_has_no_duplicates():
+    from app.mining_search import offset
+
+    positions = [offset(i) for i in range(80)]
+    assert set(positions) == {(x, y) for x in range(-4, 5) for y in range(-4, 5)} - {(0, 0)}
+    assert all(abs(x - a) + abs(y - b) == 1 for (x, y), (a, b) in zip(positions, positions[1:]))
+
+
+def test_partial_or_stale_camera_move_does_not_count_as_a_zone():
+    from app.mining_search import reached
+
+    origin = {"mode": "DETAIL", "boundsMilli": [[-500, -500], [500, 500]]}
+    east = {"mode": "DETAIL", "boundsMilli": [[300, -500], [1300, 500]]}
+    assert reached(origin, east, 1, 0)
+    assert not reached(origin, origin, 1, 0)
+    assert not reached(origin, east, 2, 0)
+    assert not reached(origin, {**east, "mode": "SUMMARY"}, 1, 0)
+
+
+def test_already_centered_summary_without_response_zooms_in():
+    import asyncio
+    from unittest.mock import AsyncMock, call
+
+    from app.mining_search import MiningSearch
+
+    miner = AsyncMock()
+    detail = {"mode": "DETAIL", "boundsMilli": [[0, 0], [100, 100]]}
+    miner._next_window.side_effect = [None, detail]
+    search = MiningSearch(miner, SETTINGS, set(), [])
+    assert asyncio.run(search._detail([])) == detail
+    assert miner._click_named.await_args_list == [call("Recentrer la carte"), call("Zoomer")]

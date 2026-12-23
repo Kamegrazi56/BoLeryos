@@ -27,6 +27,7 @@ from . import human
 from .builder import UNCONFIRMED_LIMIT
 from .excavator import stable_read, wait_enabled, wait_missions_loaded
 from .explorer import CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass
+from .mining_search import MiningSearch
 from .minings import DRILLS, RESOURCES
 from .planets import GameUiError, Interrupted
 
@@ -175,20 +176,25 @@ class MiningPass(ExplorationPass):
         cards, _ok = await stable_read(read, lambda value: True)
         return cards
 
+    async def _current_sites(self, s: dict) -> tuple[list[dict], set[str], list[str]]:
+        await self._open_mining()
+        cards = await self._cards()
+        tracked, finished = sync_minings(self.store.tracked(), cards, s, time.time())
+        self.store.set_tracked(tracked)
+        busy = {t["site"] for t in tracked}
+        busy |= {c["destination"]["address"] if c["kind"] == "Forage" else c["origin"]["address"] for c in cards}
+        preferred = [f["site"] for f in finished]  # relancer sur la même planète minière si elle existe encore
+        return tracked, busy, preferred
+
     async def run_pass(self) -> str:
         s = self.store.get()
         if not s["planets"] or not s["resources"]:
             return "aucune planète de départ ou ressource réglée (onglet Forages), rien à lancer"
         launched: list[str] = []
         try:
-            await self._open_mining()
-            cards = await self._cards()
-            tracked, finished = sync_minings(self.store.tracked(), cards, s, time.time())
-            self.store.set_tracked(tracked)
-            busy = {t["site"] for t in tracked}
-            busy |= {c["destination"]["address"] if c["kind"] == "Forage" else c["origin"]["address"] for c in cards}
-            preferred = [f["site"] for f in finished]  # relancer sur la même planète minière si elle existe encore
+            tracked, busy, preferred = await self._current_sites(s)
             need, empty = max(0, s["slots"] - len(tracked)), set()  # empty : planètes sans engin de forage permis
+            search = MiningSearch(self, s, busy, preferred)
             while need > 0:
                 room, why = await self._mission_room()  # places gardées libres et priorités (onglet Places de mission)
                 if room <= 0:
@@ -198,11 +204,11 @@ class MiningPass(ExplorationPass):
                 if not free:
                     self.bot.log(f"Forages : aucun engin de forage ({_drill_names(s)}) sur les planètes de départ.", "warn", event=True)
                     return self._summary(launched, "aucun engin de forage disponible")
-                planet = min(free, key=lambda p: sum(1 for t in tracked if t["planet"] == p))
-                site = await self._find_site(planet, s, busy, preferred)
-                if site is None:
-                    self.bot.log(f"Forages : aucune planète minière ({', '.join(RESOURCES[r] for r in s['resources'])}) libre autour de {planet}.", event=True)
-                    break
+                free.sort(key=lambda p: sum(1 for t in tracked if t["planet"] == p))
+                result = await search.find(free)
+                if not result:
+                    return self._summary(launched, "aucune cible libre trouvée pour les ressources choisies")
+                planet, site = result
                 drill = await self._launch(planet, site["address"], s)
                 if drill == NO_DRILL:
                     empty.add(planet)
@@ -231,8 +237,19 @@ class MiningPass(ExplorationPass):
         return " ; ".join(parts)
 
     async def _find_site(self, planet: str, s: dict, busy: set[str], preferred: list[str]) -> dict | None:
-        coords = self._coords(planet)
-        return await self._search_map(planet, lambda objects, bounds: pick_site(objects, coords, bounds, s["resources"], busy, preferred))
+        def choose(objects: list, bounds: list) -> dict | None:
+            return self.choose_site(objects, planet, bounds, s, busy, preferred)
+
+        issues: list[str] = []
+        async with self._map_responses(planet) as (windows, pages):
+            site = await self._read_map(choose, windows, pages, issues)
+        views = self.map_view.get("views", 0)
+        warning = " · lecture incomplète" if issues or not views else ""
+        self.bot.log(f"Forages depuis {planet} · {views} vue(s) locale(s){warning}.", event=True)
+        return site
+
+    def choose_site(self, objects: list, planet: str, bounds: list, s: dict, busy: set[str], preferred: list[str]) -> dict | None:
+        return pick_site(objects, self._coords(planet), bounds, s["resources"], busy, preferred)
 
     async def _launch(self, planet: str, site: str, s: dict) -> str | None:
         """Lance un forage. Renvoie l'engin envoyé, NO_DRILL si la planète n'a aucun engin permis, None en cas d'échec."""

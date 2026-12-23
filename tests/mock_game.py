@@ -284,7 +284,7 @@ function card(p, it, kind, busy) {
     + `<div class="body">${costs}${dur}<button class="act" data-name="${it.name}" data-kind="${kind}" ${ok ? '' : 'disabled'}>${label}</button></div></div>`;
 }
 const kfmt = (v) => v >= 1e9 ? (v / 1e9).toFixed(3).replace('.', ',') + ' G' : v >= 1e6 ? (v / 1e6).toFixed(3).replace('.', ',') + ' M' : v >= 1000 ? (v / 1000).toFixed(3).replace('.', ',') + ' K' : String(Math.round(v));
-const ui = {tab: 'Assaut', ship: 'Assemblages', way: 'Piliers', mission: 'ATTAQUE', techTab: 'Civil', zoom: 1, windowRows: [], modelsOpen: false,
+const ui = {tab: 'Assaut', ship: 'Assemblages', way: 'Piliers', mission: 'ATTAQUE', techTab: 'Civil', zoom: 1, dx: 0, dy: 0, windowRows: [], modelsOpen: false,
             zoomLevel: 4.64, listShown: 25, toasts: [], report: null, freeRows: [], allyTab: 'vue', allyMsg: null, missionTab: 'missions', missionMsg: null,
             empireTab: 'dash', form: {target: '', units: {}, cargo: {}, copies: '1', duration: '1', hours: 6, mira: false, foreuse: '1', navette: '', mineur: ''}};
 (() => { const q = new URLSearchParams(location.search); if (q.get('mission')) ui.mission = q.get('mission'); if (q.get('method')) ui.way = q.get('method') === 'FLEET' ? 'Flotte' : 'Piliers'; })();
@@ -365,7 +365,7 @@ function galaxyMain() {
   const report = rep ? `<div role="dialog" aria-label="Espionnage"><div><span>Rapport de drone : ${rep.planet}</span>`
     + '<button type="button" id="rclose" aria-label="Fermer le message">x</button><button type="button" id="rdel" aria-label="Supprimer le message">d</button></div>'
     + '<dl class="message-report-resources">' + Object.values(rep.resources).map((v) => `<div><dt><img alt=""></dt><dd>${int(v)}</dd></div>`).join('') + '</dl></div>' : '';  // vrai jeu : l'étiquette est une icône
-  return '<h2>Galaxie</h2><input aria-label="Recherche de destination">' + zoom + `<section class="continuous-inspector__list" ${ui.paged ? 'style="overflow-y:auto;height:60px"' : ''}>` + rows + breaches + free + more + '</section>' + toast + report + ruinPanel() + mailModal();
+  return '<main class="continuous-map" tabindex="0"><h2>Galaxie</h2></main><input aria-label="Recherche de destination">' + zoom + `<section class="continuous-inspector__list" ${ui.paged ? 'style="overflow-y:auto;height:60px"' : ''}>` + rows + breaches + free + more + '</section>' + toast + report + ruinPanel() + mailModal();
 }
 // Opérations › Exploration : cible, modèles, unités, copies, durée, lancement (structure du vrai jeu).
 const METHOD = () => (ui.way === 'Flotte' ? 'FLEET' : 'PILLARS');
@@ -827,15 +827,29 @@ function render() {
     await load();
   });
   const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-  document.querySelectorAll('.zoom').forEach((b) => b.onclick = async () => {
-    ui.zoom = Math.max(0, Math.min(3, ui.zoom + (+b.dataset.z)));
-    const r = await (await post('/map/continuous/window', {zoom: ui.zoom})).json();
+  const refreshMap = async () => {
+    const r = await (await post('/map/continuous/window', {zoom: ui.zoom, dx: ui.dx, dy: ui.dy})).json();
     ui.windowRows = r.rows || [];
     ui.freeRows = r.free_rows || [];
     ui.paged = !!(r.projection || {}).pagination;
     ui.nextAfter = ((r.projection || {}).pagination || {}).nextAfterRef || null;
     render();
+  };
+  document.querySelectorAll('.zoom').forEach((b) => b.onclick = async () => {
+    if (+b.dataset.z === 0) ui.dx = ui.dy = 0;
+    ui.zoom = Math.max(0, Math.min(3, ui.zoom + (+b.dataset.z)));
+    await refreshMap();
   });
+  const surface = document.querySelector('main.continuous-map');
+  if (surface) surface.onkeydown = (event) => {
+    const delta = {ArrowRight:[1,0], ArrowUp:[0,1], ArrowLeft:[-1,0], ArrowDown:[0,-1]}[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    ui.dx += delta[0];
+    ui.dy += delta[1];
+    clearTimeout(ui.panTimer);
+    ui.panTimer = setTimeout(refreshMap, 110);
+  };
   const zl = document.getElementById('zoom-level');
   if (zl) {
     zl.oninput = () => { ui.zoomLevel = +zl.value; };
@@ -845,7 +859,7 @@ function render() {
   if (list) list.onscroll = async () => {
     if (!ui.nextAfter || list.scrollTop + list.clientHeight < list.scrollHeight - 4) return;
     const after = ui.nextAfter; ui.nextAfter = null;
-    const r = await (await post('/map/continuous/list/page', {zoom: ui.zoom, afterRef: after})).json();
+    const r = await (await post('/map/continuous/list/page', {zoom: ui.zoom, dx: ui.dx, dy: ui.dy, afterRef: after})).json();
     ui.nextAfter = r.nextAfterRef || null;
   };
   const mo = document.getElementById('more'); if (mo) mo.onclick = () => { ui.listShown += 25; render(); };
@@ -1483,11 +1497,13 @@ def create_mock_game() -> FastAPI:
 
     ZOOM_RADII = (300, 1000, 4000, 20000)  # demi-largeur de la fenêtre visible (unités de carte) selon le cran de zoom
 
-    def window_objects(g: dict, zoom: int) -> list[dict]:
+    def window_objects(g: dict, zoom: int, body: dict) -> list[dict]:
         """Objets de la fenêtre visible (planètes, brèches, errants, mines, emplacements libres en dernier, comme le vrai serveur)."""
         positions, breaches = g["map"]["positions"], g["map"]["breaches"]
         cx, cy = positions.get(g["planets"][g["active"]]["coords"], [0, 0])
         radius = ZOOM_RADII[zoom]
+        cx += round(body.get("dx", 0) * radius * 0.32)
+        cy += round(body.get("dy", 0) * radius * 0.32)
 
         def inside(x, y, r=radius):
             return abs(x - cx) <= r and abs(y - cy) <= r
@@ -1511,11 +1527,13 @@ def create_mock_game() -> FastAPI:
         positions, breaches = g["map"]["positions"], g["map"]["breaches"]
         cx, cy = positions.get(g["planets"][g["active"]]["coords"], [0, 0])
         radius = ZOOM_RADII[zoom]
+        cx += round(body.get("dx", 0) * radius * 0.32)
+        cy += round(body.get("dy", 0) * radius * 0.32)
 
         def inside(x, y, r=radius):
             return abs(x - cx) <= r and abs(y - cy) <= r
 
-        objects = window_objects(g, zoom)
+        objects = window_objects(g, zoom, body)
         free = g["map"]["free"]
         free_rows = [a for a, x, y in free if inside(x, y, radius if g["map"]["api"] else ZOOM_RADII[2])]
         detail = zoom <= 2 and g["map"]["api"]
@@ -1537,7 +1555,7 @@ def create_mock_game() -> FastAPI:
         if g["map"].get("list_dead"):
             raise HTTPException(503, "liste indisponible")
         g["map"]["list_pages"] = g["map"].get("list_pages", 0) + 1
-        objects = window_objects(g, max(0, min(3, int(body.get("zoom", 1)))))
+        objects = window_objects(g, max(0, min(3, int(body.get("zoom", 1)))), body)
         start, size = int(body["afterRef"]), g["map"]["page_size"]
         end = start + size
         return {"success": True, "objects": objects[start:end], "nextAfterRef": str(end) if end < len(objects) else None}

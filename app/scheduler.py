@@ -21,6 +21,7 @@ from typing import Callable
 from . import log_context
 from .bot_state import BotState
 from .engine import describe_unsupported
+from .fleets import when
 from .features import Feature, FeatureStore, IncompletePass
 from .pause import BotPause
 
@@ -258,6 +259,10 @@ class Scheduler:
         else:
             delay = self._draw_delay(feature.id)
         rt.next_at = self._clock() + delay if self.store.get(feature.id)["enabled"] else None
+
+        if feature.id == "minings" and rt.next_at is not None:
+            self.bot.log(f"Forages : prochain essai prévu le {when(time.time() + delay)} (Paris).",
+                         event=True, feature=feature.id)
 
     def _self_timed_delay(self, feature: Feature) -> float:
         """Relance automatique : prochain passage à l'heure donnée par la fonctionnalité (fin de mission + délai du

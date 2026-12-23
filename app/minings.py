@@ -89,6 +89,7 @@ class MiningStore:
         self._path = folder / FILE_NAME if folder else None
         self._settings = copy.deepcopy(DEFAULT_SETTINGS)
         self._tracked: list[dict] = []
+        self.zone = 0
         if self._path is not None:
             try:
                 saved = json.loads(self._path.read_text(encoding="utf8"))
@@ -99,6 +100,9 @@ class MiningStore:
                     self._settings = validate(saved.get("settings") or {})
                 except MiningError:
                     pass
+                zone = saved.get("zone")
+                if type(zone) is int and zone >= 0:
+                    self.zone = zone
                 tracked = saved.get("tracked")
                 if isinstance(tracked, list):
                     self._tracked = [t for t in tracked if isinstance(t, dict) and {"planet", "site", "phase"} <= t.keys()]
@@ -111,9 +115,17 @@ class MiningStore:
         return copy.deepcopy(self._settings)
 
     def replace(self, data, known_planets: list[str] | None = None) -> dict:
-        self._settings = validate(data, known_planets)
+        settings = validate(data, known_planets)
+        if any(settings[key] != self._settings[key] for key in ("planets", "resources")):
+            self.zone = 0
+        self._settings = settings
         self._save()
         return self.get()
+
+    def advance_zone(self, settings: dict) -> None:
+        if all(settings[key] == self._settings[key] for key in ("planets", "resources")):
+            self.zone += 1
+            self._save()
 
     def tracked(self) -> list[dict]:
         return copy.deepcopy(self._tracked)
@@ -128,7 +140,7 @@ class MiningStore:
         try:
             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".minings-")
             with os.fdopen(fd, "w", encoding="utf8") as f:
-                json.dump({"settings": self._settings, "tracked": self._tracked}, f, ensure_ascii=False, indent=2)
+                json.dump({"settings": self._settings, "tracked": self._tracked, "zone": self.zone}, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self._path)
         except OSError:
             pass
