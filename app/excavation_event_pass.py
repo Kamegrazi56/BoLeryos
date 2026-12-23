@@ -16,7 +16,7 @@ from datetime import datetime
 from playwright.async_api import Error as PlaywrightError
 
 from . import planning
-from .excavation_strategy import EARLY_SECONDS, next_item
+from .excavation_strategy import EARLY_SECONDS, missing_duration, next_item, sixth_lane
 from .excavation_event import (CACHE_KEY, READ_JS, active_event, after_event_night, approach_duration, choose_duration, has_duration_goals, next_event,
                                next_event_sleep, pre_event_duration, pre_summary, refresh_due, remaining, rotation_duration, summary, targets_of,
                                upcoming_event, veille_departure)
@@ -130,6 +130,34 @@ class ExcavationEventMixin:
         return None
 
     # ------------------------------------------------------------------ départ de la veille (18/12/2026)
+    def _add_sixth(self, wanted: list[dict], capacity: int) -> None:
+        strategy = self.store.strategy()
+        if not self._event or not strategy or strategy["event_id"] != self._event["id"]:
+            return
+        lane = sixth_lane(strategy, wanted, capacity)
+        if lane:
+            strategy["lanes"].append(lane)
+            self.store.set_strategy(strategy)
+            self.bot.log(f"Fouilles : sixième place ajoutée à l’évènement sur {lane['planet']}.", event=True)
+
+    def _supplement(self, slot: dict) -> tuple[dict, dict] | None:
+        if not self.store.event_running():
+            return None
+        strategy = self.store.strategy() or {}
+        if strategy.get("event_id") != (self.store.event() or {}).get("id"):
+            return None
+        for lane in strategy.get("lanes", []):
+            if (lane.get("supplement") and not lane.get("follow_list")
+                    and (lane["planet"], lane["index"]) == (slot["planet"], slot["index"])
+                    and all(it.get("launched") for it in lane["items"])):
+                return strategy, lane
+        return None
+
+    def _supplement_hours(self, strategy: dict, tracked: list[dict], s: dict) -> int | None:
+        if not self._event or self._event["id"] != strategy["event_id"]:
+            return None
+        return missing_duration(self._event, strategy, tracked, time.time(), s.get("event_margin_min", 60) * 60)
+
     def _planned(self, slot: dict) -> dict | None:
         """Prochaine Fouille prévue par la stratégie de l'évènement suivi pour cette place (None : pas de stratégie, ou épuisée)."""
         strategy, followed = self.store.strategy(), self.store.event() or {}

@@ -17,6 +17,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from .excavation_event import DURATIONS, GOAL_FAMILIES, DEFAULT_MIRA_CUT, after_event_night
+from .excavation_event import duration_family, next_tier_cost, remaining, targets_of
 from .excavation_plan import _Counter, simulate
 from .planning import DAYS, TIMEZONE
 
@@ -47,6 +48,43 @@ def compute(event: dict, keys: list[dict], running: list[dict], cut: float | Non
 
 def _share(mira: bool, cut: float | None) -> float:
     return 1 - ((cut if cut is not None else DEFAULT_MIRA_CUT) if mira else 0.0)
+
+
+def sixth_lane(strategy: dict, wanted: list[dict], capacity: int) -> dict | None:
+    """Conserve les cinq places choisies, même si leur ordre a changé dans les réglages."""
+    lanes = strategy["lanes"]
+    if capacity < 6 or len(lanes) != 5:
+        return None
+    used = {(ln["planet"], ln["index"]) for ln in lanes}
+    keys = lane_keys(wanted, len(wanted))
+    if len(used) != 5 or not used.issubset({(k["planet"], k["index"]) for k in keys}):
+        return None
+    for key in keys:
+        if (key["planet"], key["index"]) not in used:
+            return {**key, "items": [], "supplement": True}
+    return None
+
+
+def missing_duration(event: dict, strategy: dict, tracked: list[dict], now: float, margin: float) -> int | None:
+    """Déduit les retours attendus et les départs encore réalisables sur les autres lignes."""
+    deadline = event["ends_at"] - margin
+    left = remaining(event, [t for t in tracked if t.get("end", 0) <= event["ends_at"]])
+    ready = {(t["planet"], t.get("slot")): t.get("ready", t["end"]) for t in tracked}
+    for lane in strategy["lanes"]:
+        free = max(now, ready.get((lane["planet"], lane["index"]), now))
+        for item in lane["items"]:
+            if item.get("launched"):
+                continue
+            end = max(free, item["start"]) + item["hours"] * 3600 * _share(lane["mira"], strategy.get("cut"))
+            if end > deadline:
+                break
+            free = end + strategy.get("delay_s", 0)
+            family = duration_family(item["hours"])
+            if left.get(family):
+                left[family] -= 1
+    targets = targets_of(event)
+    choices = [h for h in DURATIONS if left.get(duration_family(h)) and now + h * 3600 <= deadline]
+    return min(choices, key=lambda h: (next_tier_cost(duration_family(h), h, left, targets), h), default=None)
 
 
 def rechain(lane: dict, delay_s: float, cut: float | None) -> dict:

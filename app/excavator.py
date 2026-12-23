@@ -464,9 +464,11 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         """Lit « Missions en cours », mesure la réduction de Mira sur ses Fouilles et met à jour les Fouilles suivies.
         Renvoie (Fouilles suivies, sites déjà occupés par une Fouille du jeu ou du suivi)."""
         async def read():
-            return await self.page.evaluate(MISSIONS_JS, "Fouille"), (await self._counters())["excavations"][0]
+            return await self.page.evaluate(MISSIONS_JS, "Fouille"), (await self._counters())["excavations"]
 
-        (missions, _count), complete = await stable_read(read, lambda v: len(v[0]) == v[1])
+        (missions, (_, capacity)), complete = await stable_read(read, lambda v: len(v[0]) == v[1][0])
+        if complete:
+            self._add_sixth(wanted, capacity)
         if not complete:
             self.bot.log(f"Fouilles : {len(missions)} Fouille(s) lue(s) dans « Missions en cours » pour un compteur différent ; aucune place n'est libérée ce passage.", "warn", event=True)
         now = time.time()
@@ -501,6 +503,10 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
             hold = self._hold_until(slot, s)
             if hold is not None:  # attend le départ de la veille, sans bloquer les autres Fouilles de la planète
                 state.held.append(f"{slot['planet']}, Fouille {slot['index'] + 1} attend le départ autorisé ({datetime.fromtimestamp(hold, planning.TIMEZONE):%d/%m %H:%M})")
+                continue
+            extra = self._supplement(slot)
+            if extra and self._supplement_hours(extra[0], tracked, s) is None:
+                state.held.append(f"{slot['planet']}, sixième Fouille en attente d’une durée utile")
                 continue
             verdict, at = decide(slot, wanted, tracked, time.time(), cut, sync)
             if verdict != GO:
@@ -557,6 +563,20 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
     async def _launch_chosen(self, slot: dict, s: dict, site: str, tracked: list[dict]) -> tuple[str | None, dict]:
         """Lance la Fouille avec la durée choisie pour l'évènement, sinon allongée si « Longue fouille pendant sommeil » s'applique.
         Renvoie (phrase ou None, Fouille réellement lancée)."""
+        extra = self._supplement(slot)
+        if extra:
+            hours = self._supplement_hours(extra[0], tracked, s)
+            if hours is None:
+                return None, slot
+            chosen = {**slot, "duration": hours}
+            sentence = await self._launch(chosen, site)
+            if sentence:
+                current = self._supplement(slot)
+                if current and current[0]["event_id"] == extra[0]["event_id"]:
+                    strategy, lane = current
+                    lane["items"].append({"start": round(time.time()), "hours": hours, "launched": True})
+                    self.store.set_strategy(strategy)
+            return sentence, chosen
         long = self._event_slot(slot, s, tracked)
         if long is None:  # hors évènement : longue fouille pendant sommeil, raccourcie si la veille approche
             base = self._long_slot(slot, s)
