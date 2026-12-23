@@ -23,10 +23,16 @@ class CombatRecycleSettingsRequest(BaseModel):
     scan_minutes: int = Field(ge=0, le=100_000)
 
 
+class GroupRequest(BaseModel):
+    choice_id: str
+    coords: str
+
+
 def combat_payload(bot, message: str = "") -> dict:
     store = bot.combat_recycle_store
     state = store.state()
     return {"settings": store.get(), "enabled": bot.combat_recycle.enabled(), "persistent": store.persistent, "busy": bot.combat_recycle.busy,
+            "groups": bot.combat_recycle.groups, "planets": bot.combat_recycle.own_planets(),
             "jobs": state["jobs"], "last_scan_at": state["last_scan_at"], "scan_note": state["scan_note"], "message": message}
 
 
@@ -49,6 +55,20 @@ def install_combat_recycle(app: FastAPI, bot, check_origin: Callable[[Request], 
         """Bouton « Lire les Capteurs maintenant » (lecture seule)."""
         check_origin(request)
         return JSONResponse(combat_payload(bot, await bot.combat_recycle.scan_now()), headers=NO_STORE)
+
+    @app.post("/api/combat-recycle/groups/scan")
+    async def api_group_scan(request: Request) -> JSONResponse:
+        check_origin(request)
+        return JSONResponse(combat_payload(bot, await bot.combat_recycle.scan_now(groups=True)), headers=NO_STORE)
+
+    @app.post("/api/combat-recycle/groups")
+    async def api_group_program(body: GroupRequest, request: Request) -> JSONResponse:
+        check_origin(request)
+        try:
+            message = bot.combat_recycle.program_group(body.choice_id, body.coords)
+        except CombatRecycleError as exc:
+            raise HTTPException(422, detail=exc.errors) from exc
+        return JSONResponse(combat_payload(bot, message), headers=NO_STORE)
 
     @app.delete("/api/combat-recycle/pending")
     async def api_combat_clear(request: Request):

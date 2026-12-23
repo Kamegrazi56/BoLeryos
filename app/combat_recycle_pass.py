@@ -1,7 +1,7 @@
 """Recyclage après un combat : lit les Capteurs, repère les attaques (les vôtres, ou celles contre vous) et envoie les recycleurs X secondes
 après l'heure du combat, sur le champ de débris (adresse de la cible, ou de la planète attaquée).
 
-Tout est automatique : le joueur règle le délai X et les deux cas surveillés, puis active la fonctionnalité. Le bot ne clique que « Lancer » de la page
+Les attaques groupées hors fonderie sont sélectionnées dans Opérations avec leur planète de départ. Le bot ne clique que « Lancer » de la page
 Recyclage ; il ne rappelle ni n'annule jamais une flotte. Les recycleurs envoyés sont TOUS ceux de la planète choisie (planète de départ de
 l'attaque, ou planète attaquée). Réutilise les gestes de la Fonderie (`FoundryPages`) : cible, quantités, « Lancer », constat du départ.
 """
@@ -11,7 +11,8 @@ from __future__ import annotations
 import asyncio
 import time
 
-from .combat_recycle import CombatRecycleStore, clamp_all, combats_from_fleets, merge_jobs, recent_targets
+from .combat_groups import group_choices, overlaps, refresh_groups, schedule_group
+from .combat_recycle import CombatRecycleError, CombatRecycleStore, clamp_all, combats_from_fleets, merge_jobs, recent_targets
 from .fleets import build_fleet
 from .foundry import clamp_to_stock
 from .foundry_pages import FoundryPages
@@ -34,13 +35,14 @@ class CombatRecyclePass(FoundryPages):
         super().__init__(bot)
         self.store = store
         self.busy = ""  # lecture manuelle en cours, pour l'interface
+        self.groups: list[dict] = []
         self._retry_at: float | None = None
 
     def enabled(self) -> bool:
         return bool(self.bot.scheduler.store.get(self.feature_id)["enabled"])
 
     # ------------------------------------------------------------------ planètes du joueur
-    def _own(self) -> dict[str, str]:
+    def own_planets(self) -> dict[str, str]:
         """{adresse: nom} des planètes du dernier scan (vide tant que le scan n'est pas fait)."""
         return {p["coords"]: p["name"] for p in self.bot.supervisor.scanned_planets if p.get("coords")}
 
@@ -53,14 +55,41 @@ class CombatRecyclePass(FoundryPages):
         await reader.close_panel()
         return fleets
 
+    async def _read_groups(self) -> str:
+        self.groups = []
+        cards = await self.read_operations()
+        now = time.time()
+        self.groups = group_choices(cards, now)
+        jobs = self.store.state()["jobs"]
+        refresh_groups(jobs, self.groups, self.store.get()["delay_s"], now)
+        self.store.set_state(jobs=jobs)
+        return f"{len(self.groups)} attaque(s) groupée(s) hors fonderie à venir dans Opérations."
+
+    def program_group(self, choice_id: str, coords: str) -> str:
+        source = self.own_planets().get(coords)
+        if not source:
+            raise CombatRecycleError(["Choisissez une planète de départ scannée."])
+        if self.busy or self.bot.work.locked():
+            raise CombatRecycleError(["Une opération est en cours. Réessayez dans un instant."])
+        jobs = schedule_group(self.store.state()["jobs"], self.groups, choice_id, source, self.store.get()["delay_s"], time.time())
+        self.store.set_state(jobs=jobs)
+        job = jobs[-1]
+        message = f"Recyclage groupé programmé depuis {source} vers {job['target']} à {_hms(job['depart_at'])}."
+        self.bot.log(message, event=True, kind="launch")
+        return message
+
     async def detect(self, source: str = "automatique") -> str:
         """Lit les Capteurs et met le suivi à jour. Lève GameUiError / Interrupted ; renvoie une phrase."""
-        own = self._own()
+        own = self.own_planets()
         if not own:
             raise GameUiError("planètes pas encore scannées (onglet Compte et univers › Scanner les planètes)")
         fleets = await self._read_fleets()
+        if any(j["mode"] == "group" and j["combat_at"] > time.time() for j in self.store.pending()):
+            await self._read_groups()
         now, settings, state = time.time(), self.store.get(), self.store.state()
         combats = combats_from_fleets(fleets, own, recent_targets(state["jobs"], now))
+        groups = [j for j in state["jobs"] if j["mode"] == "group"]
+        combats = [c for c in combats if not any(overlaps(c, j) for j in groups)]
         jobs, notes = merge_jobs(state["jobs"], combats, settings, now)
         pending = [j for j in jobs if not j["state"]]
         sentence = f"{len(fleets)} mouvement(s) lu(s), {len(combats)} combat(s) à venir, {len(pending)} recyclage(s) en attente"
@@ -69,7 +98,7 @@ class CombatRecyclePass(FoundryPages):
             self.bot.log(f"Recyclage de combat ({source}) : {note}.", event=True, kind="launch")
         return sentence
 
-    async def scan_now(self) -> str:
+    async def scan_now(self, groups: bool = False) -> str:
         """Bouton « Lire les Capteurs maintenant » : jamais en même temps qu'une fonctionnalité, jamais hors partie. Ne lève jamais."""
         if self.busy:
             return f"Une lecture est déjà en cours ({self.busy})."
@@ -77,11 +106,11 @@ class CombatRecyclePass(FoundryPages):
         reason = self.bot.supervisor.game_blocker() or busy
         if reason:
             return reason[0].upper() + reason[1:]
-        self.busy = "lecture des Capteurs"
+        self.busy = "lecture des attaques groupées" if groups else "lecture des Capteurs"
         try:
             async with self.bot.work:
                 await self.bot.claim_bonus()
-                return await self.detect("bouton")
+                return await self._read_groups() if groups else await self.detect("bouton")
         except (Interrupted, GameUiError) as exc:
             self.bot.log(f"Recyclage de combat : lecture impossible ({exc}).", "warn", event=True)
             return f"Lecture impossible : {exc}"
@@ -120,6 +149,11 @@ class CombatRecyclePass(FoundryPages):
         return " ; ".join(parts) or "rien à faire"
 
     async def _send_due(self) -> list[str]:
+        now = time.time()
+        # Une attaque choisie peut avoir été décalée ou annulée depuis le dernier relevé.
+        if any(j["mode"] == "group" and j["depart_at"] - PREP_LEAD_SECONDS <= now < j["combat_at"]
+               and now - j["seen_at"] > 10 for j in self.store.pending()):
+            await self._read_groups()
         out: list[str] = []
         for job in self.store.pending():
             now = time.time()
@@ -178,6 +212,8 @@ class CombatRecyclePass(FoundryPages):
                 await self.fill_target(job["target"])
                 last_typed = time.time()
             await asyncio.sleep(0.3)
+        if not any(j["id"] == job["id"] for j in self.store.pending()):
+            return
         clicked = time.time()
         await self.click_launch()
         if not await self.confirm_sent(stock, counts):

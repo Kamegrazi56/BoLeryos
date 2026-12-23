@@ -9,7 +9,7 @@
   const say = (text, kind) => { $("cmb-msg").textContent = text; $("cmb-msg").className = "msg " + (kind || ""); };
   const errorText = (body) => (Array.isArray(body.detail) ? body.detail.join(" · ") : body.detail || "Refusé.");
   const clock = (ts) => new Date(ts * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "Europe/Paris" });
-  const MODE = { solo: "Mon attaque", defense: "Attaque contre moi" };
+  const MODE = { group: "Attaque groupée", solo: "Mon attaque", defense: "Attaque contre moi" };
   const STATE = { sent: "envoyé", skipped: "sauté", failed: "échec" };
   const what = (counts) => Object.entries(counts || {}).map(([unit, n]) => `${n} × ${unit}`).join(" + ");
 
@@ -27,6 +27,20 @@
     return el("tr", {}, ...[MODE[job.mode] || job.mode, job.source, job.target, clock(job.combat_at), departure, state].map((text) => el("td", { textContent: text })));
   }
 
+  function options(id, placeholder, items) {
+    const select = $(id);
+    const signature = JSON.stringify([placeholder, items]);
+    if (select.dataset.options === signature) return;
+    const previous = select.value;
+    select.replaceChildren(new Option(placeholder, ""), ...items.map(([value, name]) => new Option(name, value)));
+    select.dataset.options = signature;
+    if (items.some(([value]) => value === previous)) select.value = previous;
+  }
+
+  function updateProgram() {
+    $("cmb-program").disabled = !!data?.busy || !$("cmb-group").value || !$("cmb-source").value;
+  }
+
   function render() {
     if (!dirty) {
       $("cmb-delay").value = data.settings.delay_s;
@@ -34,6 +48,13 @@
       $("cmb-solo").checked = data.settings.solo;
       $("cmb-defense").checked = data.settings.defense;
     }
+    const groups = data.groups.filter((g) => g.combat_at * 1000 > Date.now());
+    options("cmb-group", groups.length ? "Choisir une attaque" : "Aucune attaque lue",
+      groups.map((g) => [g.id, `${g.to} · ${g.target} · ${clock(g.combat_at)}`]));
+    options("cmb-source", Object.keys(data.planets).length ? "Choisir une planète" : "Scannez vos planètes",
+      Object.entries(data.planets).map(([coords, name]) => [coords, `${name} · ${coords}`]));
+    $("cmb-group-scan").disabled = !!data.busy;
+    updateProgram();
     $("cmb-status").textContent = statusSentence();
     const jobs = [...data.jobs].sort((a, b) => b.combat_at - a.combat_at);
     $("cmb-table").hidden = jobs.length === 0;
@@ -62,6 +83,16 @@
     if (await call("PUT", "", body, "Enregistrement…")) { dirty = false; render(); say("Enregistré.", "ok"); }
   });
   $("cmb-scan-now").addEventListener("click", () => call("POST", "/scan", null, "Lecture des Capteurs…"));
+  $("cmb-group-scan").addEventListener("click", () => call("POST", "/groups/scan", null, "Lecture des attaques groupées…"));
+  for (const id of ["cmb-group", "cmb-source"]) $(id).addEventListener("change", updateProgram);
+  $("cmb-program").addEventListener("click", async () => {
+    if (dirty) return say("Enregistrez vos réglages avant de programmer le recyclage.", "error");
+    const body = { choice_id: $("cmb-group").value, coords: $("cmb-source").value };
+    if (await call("POST", "/groups", body, "Programmation…")) {
+      $("cmb-group").value = "";
+      updateProgram();
+    }
+  });
   $("cmb-cancel").addEventListener("click", () => call("DELETE", "/pending", null, "Annulation…"));
 
   async function refresh() {

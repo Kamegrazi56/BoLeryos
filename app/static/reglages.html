@@ -514,7 +514,7 @@
 
     <section class="tabpanel card" id="panel-combat" role="tabpanel" aria-labelledby="tab-combat" hidden>
       <header class="panel-head">
-        <div><p class="eyebrow">Opérations · automatique</p><h2 id="cmb-title">Recyclage de combat <span data-help-text="Envoyer les recycleurs sur les débris quelques secondes après un combat : le vôtre ou celui qu&#x27;on vous livre.&#10;Le bot lit régulièrement les Capteurs interstellaires (rien n&#x27;est cliqué dans le jeu). Une attaque qui part d&#x27;une de vos planètes est « votre attaque » ; une attaque qui arrive sur une de vos planètes est « une attaque contre vous ». L&#x27;heure du combat est l&#x27;heure d&#x27;arrivée affichée. Les pertes forment un champ de débris à l&#x27;adresse du combat (la cible pour votre attaque, votre planète pour une défense). X secondes après le combat, le bot ouvre Opérations › Flotte › Recyclage sur la planète concernée (celle d&#x27;où part votre attaque, ou celle qui est attaquée), tape l&#x27;adresse, met tous ses recycleurs et clique « Lancer ». Si le jeu n&#x27;accepte pas encore le champ de débris, il réessaie pendant 2 minutes. Il ne rappelle ni n&#x27;annule jamais une flotte, et ne touche pas aux attaques groupées (onglet Fonderie). Le bot doit être sur ON, la fonctionnalité activée et les planètes scannées. Non validé sur le vrai jeu : le texte exact d&#x27;une carte d&#x27;attaque dans les Capteurs et la présence des débris juste après le combat." data-help-wide></span></h2></div>
+        <div><p class="eyebrow">Opérations · automatique</p><h2 id="cmb-title">Recyclage de combat <span data-help-text="Envoyer les recycleurs sur les débris quelques secondes après un combat : le vôtre ou celui qu&#x27;on vous livre.&#10;Le bot lit régulièrement les Capteurs interstellaires (rien n&#x27;est cliqué dans le jeu). Une attaque qui part d&#x27;une de vos planètes est « votre attaque » ; une attaque qui arrive sur une de vos planètes est « une attaque contre vous ». L&#x27;heure du combat est l&#x27;heure d&#x27;arrivée affichée. Les pertes forment un champ de débris à l&#x27;adresse du combat (la cible pour votre attaque, votre planète pour une défense). X secondes après le combat, le bot ouvre Opérations › Flotte › Recyclage sur la planète concernée (celle d&#x27;où part votre attaque, ou celle qui est attaquée), tape l&#x27;adresse, met tous ses recycleurs et clique « Lancer ». Si le jeu n&#x27;accepte pas encore le champ de débris, il réessaie pendant 2 minutes. Il ne rappelle ni n&#x27;annule jamais une flotte. Pour une attaque groupée hors fonderie, choisissez la cible et la planète de départ ci-dessous. Le bot doit être sur ON, la fonctionnalité activée et les planètes scannées. Non validé sur le vrai jeu : le texte exact d&#x27;une carte d&#x27;attaque dans les Capteurs et la présence des débris juste après le combat." data-help-wide></span></h2></div>
         <div class="fhead-slot" data-feature-head="combat_recycle"></div>
       </header>
       <div class="row">
@@ -530,6 +530,14 @@
         <button id="cmb-scan-now" type="button" class="secondary">Lire les Capteurs maintenant</button>
         <button id="cmb-cancel" type="button" class="secondary">Annuler les recyclages en attente</button>
         <p id="cmb-msg" class="msg" role="status" aria-live="polite"></p>
+      </div>
+      <h3>Attaques groupées hors fonderie</h3>
+      <p class="status-line">Lisez les attaques de votre alliance dans Opérations, même si vous n’y participez pas. Tous les recycleurs de la planète choisie partiront après l’impact, selon le délai enregistré.</p>
+      <div class="row actions">
+        <button id="cmb-group-scan" type="button" class="secondary">Lire les attaques groupées</button>
+        <label>Attaque et heure d’impact <select id="cmb-group"></select></label>
+        <label>Planète de départ <select id="cmb-source"></select></label>
+        <button id="cmb-program" type="button" disabled>Programmer le recyclage</button>
       </div>
       <h3>Combats suivis</h3>
       <p id="cmb-status" class="status-line" role="status" aria-live="polite">Aucune lecture pour l'instant.</p>

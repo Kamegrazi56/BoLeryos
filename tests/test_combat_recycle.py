@@ -228,3 +228,54 @@ def test_combat_recycling_is_an_urgent_self_timed_feature_with_its_own_tab(game_
     assert features["combat_recycle"]["self_timed"] and features["combat_recycle"]["label"] == "Recyclage après combat"
     from app.features import FEATURES
     assert next(f for f in FEATURES if f.id == "combat_recycle").urgent
+
+
+def test_group_recycling_from_chosen_planet_without_personal_fleet(game_client, game) -> None:
+    bot = _prepare(game_client, game, in_s=12, delay=1, debris_delay_s=0)
+    game.set_movements([])
+    api = "/api/combat-recycle/groups"
+    choices = game_client.post(api + "/scan").json()["groups"]
+    assert len(choices) == 1 and not bot.combat_recycle_store.pending()
+    body = {"choice_id": choices[0]["id"], "coords": "Z25 95 16"}
+    assert game_client.post(api, json={**body, "coords": "X00 00 00"}).status_code == 422
+    assert game_client.post(api, json=body).status_code == 200
+    assert game_client.post(api, json=body).status_code == 422
+    assert not _sent(game)
+    result = game_client.portal.call(bot.combat_recycle.run_pass)
+    assert "envoyé" in result, result
+    [job] = bot.combat_recycle_store.state()["jobs"]
+    assert job["mode"] == "group" and job["sent_at"] >= job["combat_at"] + 1
+    assert _sent(game) == [(CONCORDE, DEBRIS, I, 4)]
+
+
+def test_group_recycling_follows_impact_and_ignores_duplicate_sensor_card(game_client, game) -> None:
+    bot = _prepare(game_client, game, in_s=300)
+    api = "/api/combat-recycle/groups"
+    [choice] = game_client.post(api + "/scan").json()["groups"]
+    body = {"choice_id": choice["id"], "coords": "Z25 95 16"}
+    assert game_client.post(api, json=body).status_code == 200
+    game.set_foundry(ops=[{"target": "Débris", "address": DEBRIS, "in_s": 380}])
+    game_client.portal.call(bot.combat_recycle.detect)
+    [job] = bot.combat_recycle_store.pending()
+    assert job["mode"] == "group" and job["combat_at"] > choice["combat_at"] + 70
+    assert job["depart_at"] == job["combat_at"] + 30
+    game.set_foundry(ops=[{"target": "Fonderie de Test", "address": DEBRIS, "in_s": 380}])
+    assert game_client.post(api + "/scan").json()["groups"] == []
+    assert not bot.combat_recycle_store.pending() and not _sent(game)
+
+
+def test_group_recycling_rechecks_before_preparation(game_client, game) -> None:
+    bot = _prepare(game_client, game, in_s=35, delay=1)
+    game.set_movements([])
+    api = "/api/combat-recycle/groups"
+    [choice] = game_client.post(api + "/scan").json()["groups"]
+    body = {"choice_id": choice["id"], "coords": "Z25 95 16"}
+    assert game_client.post(api, json=body).status_code == 200
+    store = bot.combat_recycle_store
+    store.set_state(last_scan_at=time.time())
+    store.update_job(choice["id"], seen_at=time.time() - 15)
+    game.set_foundry(ops=[{"target": "Fonderie de Test", "address": DEBRIS, "in_s": 35}])
+    game_client.portal.call(bot.combat_recycle.run_pass)
+    [job] = store.state()["jobs"]
+    assert job["state"] == "skipped" and "introuvable" in job["note"]
+    assert not _sent(game)

@@ -32,7 +32,7 @@ DEFAULT_SETTINGS: dict = {"delay_s": 30, "solo": True, "defense": True, "scan_mi
 EMPTY_STATE: dict = {"jobs": [], "last_scan_at": None, "scan_note": ""}
 
 ATTACK = re.compile(r"attaque", re.I)
-NOT_A_COMBAT = re.compile(r"group|retour|rentr", re.I)  # l'attaque groupée a son onglet (Fonderie) ; une flotte qui rentre ne mène à aucun combat
+NOT_A_COMBAT = re.compile(r"group|retour|rentr", re.I)  # les attaques groupées sont lues dans Opérations ; une flotte qui rentre ne mène à aucun combat
 
 
 class CombatRecycleError(Exception):
@@ -107,7 +107,7 @@ def merge_jobs(jobs: list[dict], combats: list[dict], settings: dict, now: float
     seen = {j["id"] for j in out if any(_same(j, c) for c in combats)}
     kept = []
     for job in out:
-        if not job["state"] and job["id"] not in seen and job["combat_at"] > now + DISAPPEAR_MARGIN_SECONDS:
+        if job["mode"] != "group" and not job["state"] and job["id"] not in seen and job["combat_at"] > now + DISAPPEAR_MARGIN_SECONDS:
             notes.append(f"combat prévu sur {job['target']} : l'attaque n'est plus affichée (rappelée ?), recyclage retiré")
             continue
         kept.append(job)
