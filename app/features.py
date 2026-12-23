@@ -43,8 +43,16 @@ class Feature:
     urgent: bool = False
 
 
+class IncompletePass(Exception):
+    """Le passage a rendu un bilan, mais une lecture indispensable a échoué."""
+
+
 async def _run_constructions(bot) -> str:
-    return await bot.builder.run_pass()
+    result = await bot.builder.run_pass()
+    if bot.transporter.counter_errors:
+        names = ", ".join(sorted(bot.transporter.counter_errors))
+        raise IncompletePass(f"{result}. Transport bloqué pour {names} (compteur de missions illisible ou instable)")
+    return result
 
 
 async def _run_researches(bot) -> str:

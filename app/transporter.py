@@ -34,6 +34,23 @@ from .slots import MISSIONS_COUNT_JS, allowance
 from .transport_ships import FRET_JS, HOLD_JS, SHIP_ROWS_JS, fit_cargo, parse_available, parse_frets, parse_volume, pick_ships, transporters
 from .transports import RESOURCES, with_margin
 
+# Kael affiche une icône à côté du compteur. Un même bloc peut contenir
+# plusieurs éléments. Ne jamais chercher une fraction ailleurs sur la page.
+TRANSPORT_COUNT_JS = r"""() => {
+  const pattern = /^missions\s*actives\s*:?\s*(\d+)\s*\/\s*(\d+)$/i;
+  const counts = new Map();
+  for (const el of document.querySelectorAll('body *')) {
+    if (!(el instanceof HTMLElement) || !/missions/i.test(el.textContent)) continue;
+    if (!el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') continue;
+    const match = pattern.exec(el.innerText.trim());
+    if (!match) continue;
+    const active = Number(match[1]), max = Number(match[2]);
+    if (!Number.isSafeInteger(max) || max < 1 || active > max) return null;
+    counts.set(active + '/' + max, [active, max]);
+  }
+  return counts.size === 1 ? counts.values().next().value : null;
+}"""
+COUNTER_WAIT_SECONDS = 5.0
 PAGE_WAIT_SECONDS = 10.0
 LAUNCH_WAIT_SECONDS = 4.0
 TRANSIT_FALLBACK_SECONDS = 1800.0  # temps de vol illisible : on attend 30 minutes avant de renvoyer vers la même planète
@@ -99,6 +116,7 @@ class TransportPass(ExplorationPass):
 
     def __init__(self, bot) -> None:
         super().__init__(bot, bot.explorations)
+        self.counter_errors: set[str] = set()
         self.bookings: dict[str, tuple[str, int]] = {}
         self._lines: dict[str, list[dict]] = {}
         self._offers: dict[str, Offer | None] = {}
@@ -122,6 +140,7 @@ class TransportPass(ExplorationPass):
     # ------------------------------------------------------------------ envoi
     def begin(self, lines: dict[str, list[dict]]) -> None:
         """Les offres ne valent que pour un passage. Les réservations suivent le niveau financé."""
+        self.counter_errors.clear()
         self._lines = lines
         self._offers.clear()
         self._gave.clear()
@@ -250,7 +269,7 @@ class TransportPass(ExplorationPass):
             reasons.append("aucune donneuse disponible")
             return
         await self._open_transport("FLEET")
-        slots, why = await self._room(required=True)
+        slots, why = await self._room(target)
         orders = plan(offers, missing, s["margin"], slots)
         if not orders:
             reasons.append("stocks, soutes ou places insuffisants pour couvrir les trois ressources" + (f" ({why})" if why else ""))
@@ -290,10 +309,6 @@ class TransportPass(ExplorationPass):
         """Prépare et lance un envoi depuis `donor`. `choice` : vaisseaux cochés (Flotte) ; vide par les Piliers.
         Retourne (quantités envoyées, raison de l'échec)."""
         page = self.page
-        if method == "FLEET":
-            room, why = await self._room(required=True)
-            if room <= 0:
-                return {}, f"plus de place de mission ({why})"
         frets = await self._pillar_frets() if method == "PILLARS" else {}
         await self._open_transport(method)
         await self._select_planet(donor)
@@ -323,6 +338,9 @@ class TransportPass(ExplorationPass):
         await self._guard()
         await human.think(self.settings)
         if method == "FLEET":
+            room, why = await self._room(target)
+            if room <= 0:
+                return {}, f"plus de place de mission ({why})"
             if not objective or self.bot.transports.get() != settings or not self._still_requested(target, objective):
                 return {}, "réglages modifiés"
             if norm(await self._current_planet()) != norm(donor):
@@ -541,12 +559,24 @@ class TransportPass(ExplorationPass):
             await asyncio.sleep(0.25)
         raise GameUiError(f"la page Opérations › {METHODS[method]} › Transport ne s'affiche pas")
 
-    async def _room(self, required: bool = False) -> tuple[int, str]:
-        count = await self.page.evaluate(MISSIONS_COUNT_JS)
+    async def _transport_count(self, target: str) -> list[int]:
+        """Attendre le compteur après l'ouverture du formulaire, sans reprendre une ancienne valeur."""
+        deadline = time.monotonic() + COUNTER_WAIT_SECONDS
+        previous = None
+        while time.monotonic() < deadline:
+            await self._guard()
+            count = await self.page.evaluate(TRANSPORT_COUNT_JS)
+            if count and count == previous:
+                return count
+            previous = count
+            await asyncio.sleep(0.25)
+        self.counter_errors.add(target)
+        raise GameUiError(f"compteur de missions illisible ou instable, transport vers {target} suspendu")
+
+    async def _room(self, target: str | None = None) -> tuple[int, str]:
+        count = await self._transport_count(target) if target else await self.page.evaluate(MISSIONS_COUNT_JS)
         if not count:
-            if required:
-                return 0, "compteur de missions illisible"
-            return 999, ""  # compteur illisible : le jeu refusera de lui-même
+            return 999, ""  # comportement propre à Fleet Save
         self.bot.slots.set_seen(count[0], count[1])
         return allowance(self.bot, self.feature_id, count[0], count[1])
 

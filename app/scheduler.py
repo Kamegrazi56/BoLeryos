@@ -21,7 +21,7 @@ from typing import Callable
 from . import log_context
 from .bot_state import BotState
 from .engine import describe_unsupported
-from .features import Feature, FeatureStore
+from .features import Feature, FeatureStore, IncompletePass
 from .pause import BotPause
 
 TICK_SECONDS = 1.0  # fréquence à laquelle l'ordonnanceur regarde si une fonctionnalité est due
@@ -209,6 +209,8 @@ class Scheduler:
                 await claim()
             with log_context.for_feature(feature.id):  # les lignes écrites pendant le passage portent la fonctionnalité
                 return await feature.run(self.bot), True
+        except IncompletePass as exc:
+            return str(exc), False
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - une fonctionnalité en échec ne doit pas arrêter les autres
