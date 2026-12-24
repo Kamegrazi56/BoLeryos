@@ -119,3 +119,50 @@ def test_grouped_failures_exclude_normal_waits(settings, tmp_path):
     text = manager.message_sink.await_args.args[0]
     assert "repos nocturne" not in text and "places actives" not in text
     assert text.count("cible refusée") == 3 and "1 autre" in text
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_private_alert_route_uses_live_client_without_playing(client, fake_discord, monkeypatch, refused):
+    from app.discord_gateway import DiscordClient
+    from tests.test_discord import TOKEN
+
+    clients = []
+    init = DiscordClient.__init__
+
+    def local_client(self, store, runner):
+        init(self, store, runner, api=f"http://127.0.0.1:{fake_discord.port}")
+        clients.append(self)
+
+    monkeypatch.setattr(DiscordClient, "__init__", local_client)
+    manager = client.app.state.manager
+    default_bot = manager.resolve()
+    monkeypatch.setattr(manager, "_kick", lambda bot: None)
+    manager.create("Kael")
+    route = "/api/instances/kael/discord/test"
+    assert client.post(route).status_code == 409
+    assert client.put("/api/discord", json={"enabled": True, "token": TOKEN}).is_success
+    client.portal.call(_wait, lambda: clients and clients[0].state == "connected")
+    assert client.post(route).status_code == 409
+    assert client.post("/api/instances/inconnue/discord/test").status_code == 404
+    assert client.post("/api/instances/compte/discord/test").status_code == 409
+    client.portal.call(manager.start, "kael")
+    bot = manager.resolve("kael")
+    clients[0]._owners.add("second")
+    assert client.post(route).status_code == 409 and not fake_discord.dms
+    clients[0]._owners.remove("second")
+    assert client.post(route, headers={"Origin": "http://other.example"}).status_code == 403
+    fake_discord.dm_refused = refused
+    response = client.post(route, json={"message": "texte externe"})
+    assert client.post(route).status_code == 429
+    assert client.post(f"/api/instances/{manager.default_id}/discord/test").status_code == 429
+    assert not any("Discord :" in e["msg"] for e in default_bot.logs())
+    assert not bot.scheduler.on and bot._page is None
+    if refused:
+        assert response.status_code == 502 and not fake_discord.dms
+        assert any("non envoyée" in e["msg"] for e in bot.logs())
+    else:
+        assert response.json() == {"accepted": True}
+        [dm] = fake_discord.dms
+        assert dm["content"].startswith("**Kael**")
+        assert dm["to"] == OWNER and "TEST" in dm["content"] and "texte externe" not in dm["content"]
+        assert any("message privé accepté" in e["msg"] for e in bot.logs())

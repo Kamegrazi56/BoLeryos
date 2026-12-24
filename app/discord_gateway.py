@@ -451,6 +451,11 @@ class DiscordService:
             self._client = DiscordClient(self._store, self._runner)
             self._task = asyncio.create_task(self._client.run())
 
+    def can_test_alert(self) -> bool:
+        """Le test manuel est réservé à une application connectée avec un seul destinataire."""
+        client = self._client
+        return client is not None and client.state == "connected" and len(client._owners) == 1
+
     async def notify(self, text: str) -> bool | None:
         """Envoie un message privé aux propriétaires. None : le pilotage est coupé (rien à envoyer), sinon réussi ou non."""
         client = self._client

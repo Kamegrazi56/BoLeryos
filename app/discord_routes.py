@@ -6,6 +6,7 @@ Le jeton se saisit mais ne se relit jamais (voir `discord_store.py`).
 
 from __future__ import annotations
 
+import time
 from typing import Callable
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,7 +16,7 @@ from pydantic import BaseModel, Field, SecretStr
 from .discord_commands import CommandRunner
 from .discord_gateway import DiscordService
 from .discord_store import DiscordSettingsError, DiscordStore
-from .instance_manager import InstanceManager
+from .instance_manager import LOBBY_ID, InstanceManager
 
 NO_STORE = {"Cache-Control": "no-store"}
 
@@ -37,6 +38,22 @@ def build_discord(data_dir: str | None, manager: InstanceManager) -> tuple[Disco
 
 
 def install_discord(app: FastAPI, store: DiscordStore, service: DiscordService, check_origin: Callable[[Request], None]) -> None:
+    next_test = 0.0
+
+    @app.post("/api/instances/{instance_id}/discord/test")
+    async def test_alert(instance_id: str, request: Request) -> JSONResponse:
+        nonlocal next_test
+        check_origin(request)
+        if instance_id == LOBBY_ID or not service.can_test_alert():
+            raise HTTPException(409, "Il faut une instance de jeu et un seul propriétaire Discord connecté.")
+        bot = app.state.manager.resolve(instance_id)
+        if time.monotonic() < next_test:
+            raise HTTPException(429, "Un seul test Discord toutes les cinq minutes.")
+        next_test = time.monotonic() + 300
+        if not await bot.scheduler.test_failure_alert():
+            raise HTTPException(502, "Envoi du test non confirmé par Discord.")
+        return JSONResponse({"accepted": True}, headers=NO_STORE)
+
     def payload() -> dict:
         return {"settings": store.get(), "status": service.status()}
 

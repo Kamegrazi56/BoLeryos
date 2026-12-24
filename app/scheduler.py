@@ -301,17 +301,26 @@ class Scheduler:
             self.bot.log(f"Forages : prochain essai prévu le {when(time.time() + delay)} (Paris).",
                          event=True, feature=feature.id)
 
-    async def _notify_failure(self, feature: Feature, failures: tuple[str, ...]) -> None:
+    async def test_failure_alert(self) -> bool:
+        """Même envoi privé qu'un échec réel, sans exécuter la fonctionnalité."""
+        return await self._notify_failure(None, ("Aucune action de jeu effectuée.",))
+
+    async def _notify_failure(self, feature: Feature | None, failures: tuple[str, ...]) -> bool:
         details = "\n".join(f"• {reason[:450]}" for reason in failures[:3])
         if len(failures) > 3:
             details += f"\n… et {len(failures) - 3} autre(s) incident(s) dans le journal."
+        title = "🧪 **TEST — simulation d’échec**" if feature is None else f"⚠️ **{feature.label}** — échec"
         try:
-            sent = await self.bot.on_alert(f"⚠️ **{feature.label}** — échec le {when(time.time())}\n{details}")
+            sent = await self.bot.on_alert(f"{title} le {when(time.time())}\n{details}")
         except Exception:  # Une panne Discord ne doit pas masquer l'échec du jeu.
             sent = False
-        if sent is False:
+        if sent:
+            label = "Test" if feature is None else feature.label
+            self.bot.log(f"Discord : message privé accepté ({label}).", event=True, feature="" if feature is None else feature.id)
+        elif sent is False:
             self.bot.log("Discord : alerte d’échec non envoyée. Vérifiez la connexion et les messages privés.",
-                         "warn", event=True, feature=feature.id)
+                         "warn", event=True, feature="" if feature is None else feature.id)
+        return bool(sent)
 
     def _self_timed_delay(self, feature: Feature) -> float:
         """Relance automatique : prochain passage à l'heure donnée par la fonctionnalité (fin de mission + délai du
