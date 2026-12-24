@@ -54,6 +54,7 @@ import math
 import os
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 from . import planning
@@ -312,6 +313,7 @@ class ExcavationStore:
         self._daily = copy.deepcopy(EMPTY_DAILY)
         self._tracked: list[dict] = []
         self.returning_slots: set[tuple[str, int]] = set()
+        self.pending_slots: dict[tuple[str, int], float] = {}
         self._mira_cut: float | None = None
         self._event: dict | None = None
         self._strategy: dict | None = None  # stratégie de l'évènement calculée puis éventuellement modifiée par le joueur
@@ -414,7 +416,27 @@ class ExcavationStore:
         """Une échéance passée reste due tant que le jeu n'a pas confirmé le retour."""
         if not self.follows_returns(now):
             return None
-        return min((t.get("return_at", t["end"]) for t in self._tracked if t.get("slot") is not None), default=None)
+        returns = [t.get("return_at", t["end"]) for t in self._tracked if t.get("slot") is not None]
+        return min([*returns, *self.pending_slots.values()], default=None)
+
+    def defer_slot(self, slot: dict, due: float) -> None:
+        """Une place revenue reste à servir même si la carte ou son départ prévu impose une attente."""
+        key = (slot["planet"], slot["index"])
+        now = time.time()
+        if self.follows_returns(now) and key in self.returning_slots and due < (self._event.get("ends_at") or float("inf")):
+            self.pending_slots[key] = due
+
+    def retry_map(self, slot: dict) -> None:
+        """Une lecture ratée bloque aussi les autres places revenues de cette planète."""
+        now = time.time()
+        if not self.event_running(now):
+            return
+        planet = slot["planet"]
+        keys = {(planet, slot["index"])}
+        if self.follows_returns(now):
+            keys = {key for key in self.returning_slots if key[0] == planet}
+        for key in keys:
+            self.pending_slots.setdefault(key, now + 60)
 
     def night_wait(self, slot: dict | None = None) -> float:
         """Temps avant la reprise des Fouilles de l'évènement, zéro hors du repos nocturne."""
@@ -429,16 +451,22 @@ class ExcavationStore:
         wait = after_event_night(now, self._event) - now
         if not wait:
             return 0
+        schedule = self._settings["event_schedule"]
+        if not schedule["enabled"]:
+            return wait
+        # Le minuteur global consulte déjà le planning. Au lancement on revérifie la plage,
+        # qui peut avoir fermé pendant la lecture de la carte.
+        if slot is None:
+            return 0
+        delay = planning.resume_in(schedule, datetime.fromtimestamp(now, planning.TIMEZONE))
+        if delay != 0:
+            return delay if delay is not None else wait
         strategy = self._strategy or {}
-        if (strategy.get("specific_hours") and strategy.get("event_id") == self._event.get("id")
-                and (self._settings.get("event_schedule") or {}).get("enabled")):
-            for lane in strategy["lanes"]:
-                if slot and (slot["planet"], slot["index"]) != (lane["planet"], lane["index"]):
-                    continue
-                item = next((it for it in lane["items"] if not it.get("launched")), None)
-                if item and now <= item["start"] + 1200:
-                    wait = min(wait, max(0, item["start"] - 120 - now))
-        return wait
+        if strategy.get("specific_hours") and strategy.get("event_id") == self._event.get("id"):
+            key = (slot["planet"], slot["index"])
+            if not any((lane["planet"], lane["index"]) == key for lane in strategy["lanes"]):
+                return wait
+        return 0
 
     def event_window_start(self) -> float | None:
         """Début de la période de l'évènement pour les Fouilles : départ de la Fouille de 24 h de la veille (ouverture − 23 h 45)
@@ -528,6 +556,8 @@ class ExcavationStore:
         self._save()
 
     def set_event(self, event: dict | None) -> None:
+        if (event or {}).get("id") != (self._event or {}).get("id"):
+            self.pending_slots.clear()
         if event != self._event:
             self._event = copy.deepcopy(event)
             self._save()

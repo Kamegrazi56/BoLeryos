@@ -324,6 +324,10 @@ def sync_tracked(tracked: list[dict], missions: list[dict], settings: dict, now:
     return out
 
 
+class IncompleteSiteList(GameUiError):
+    """Le jeu annonce des sites mais la carte ne les a pas chargés."""
+
+
 @dataclass
 class PassState:
     """Ce qui s'est passé pendant un passage (gardé même si le passage est interrompu) : lancées, en cours, retenues, raison d'arrêt."""
@@ -393,7 +397,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
             return [{"address": a, "distance": formula_distance(coords or "", a), "source": "formule"} for a in ranked[:SITES_KEPT]]
         announced = self.map_view.get("free_announced") or 0
         if announced and not self.map_view.get("free_read"):  # le jeu en annonce, le bot n'en lit aucun : lecture incomplète
-            raise GameUiError(f"le jeu annonce {announced} planète(s) libre(s) mais aucune n'a pu être lue ({view})")
+            raise IncompleteSiteList(f"le jeu annonce {announced} planète(s) libre(s) mais aucune n'a pu être lue ({view})")
         raise GameUiError(f"aucun emplacement libre trouvé autour de la planète ({view})")
 
     # ------------------------------------------------------------------ page Fouille
@@ -419,6 +423,8 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         # Une heure déjà passée = place libre que ce passage n'a pas pu remplir : on ne repasse pas toutes les minutes.
         now, s, tracked = time.time(), self.store.get(), self.store.tracked()
         upcoming = [t["ready"] for t in tracked if t["ready"] > now]
+        if self.store.event_running(now):
+            upcoming.extend(self.store.pending_slots.values())
         sync = s["sync"] and not self.store.event_running(now)  # pendant l'évènement, chaque Fouille repart seule
         late = next_wake(slots(s, self._all_planets()), tracked, now, self.store.mira_cut(), sync)  # départ retardé de Mira
         return min([*upcoming, *([late] if late else []), *self.event_wakes()], default=None)
@@ -480,6 +486,11 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         if by_return:
             self.store.returning_slots = {(t["planet"], t["slot"]) for t in measured
                                           if t.get("slot") is not None and t.get("return_at", t["end"]) <= now}
+        if complete:
+            for key, due in list(self.store.pending_slots.items()):
+                if due <= now:
+                    self.store.returning_slots.add(key)
+                    del self.store.pending_slots[key]
         tracked = sync_tracked(measured, missions, s, now, complete, wanted, by_return)
         self.store.set_tracked(tracked)
         return tracked, {m["site"] for m in missions} | {t["site"] for t in tracked}
@@ -502,6 +513,8 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
                 continue
             hold = self._hold_until(slot, s)
             if hold is not None:  # attend le départ de la veille, sans bloquer les autres Fouilles de la planète
+                if self.store.follows_returns(time.time()):
+                    self.store.defer_slot(slot, hold)
                 state.held.append(f"{slot['planet']}, Fouille {slot['index'] + 1} attend le départ autorisé ({datetime.fromtimestamp(hold, planning.TIMEZONE):%d/%m %H:%M})")
                 continue
             extra = self._supplement(slot)
@@ -541,7 +554,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         if room <= 0:
             return f"plus de place de mission ({why})", None
         planet = slot["planet"]
-        site = await self._free_site(planet, busy, keep)
+        site = await self._free_site(slot, busy, keep)
         if site is None:
             await self._open_excavations()  # le relevé a laissé le bot sur la carte : la planète suivante lit les compteurs
             return "", None
@@ -555,6 +568,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         tracked.append({"planet": planet, "slot": slot["index"], "duration": slot["duration"], "site": site, "end": end, "ready": ready,
                         "launched_at": now, "cycle": new_cycle(slot, wanted, tracked, now), "hero": ", avec Mira Venn" in sentence,
                         "event": (self._event or self._pre or {}).get("id")})
+        self.store.pending_slots.pop((planet, slot["index"]), None)
         self.store.set_tracked(tracked)
         self.after_launch(slot)  # stratégie de l'évènement : cette Fouille prévue est partie
         busy.add(site)
@@ -604,15 +618,18 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
                      f"(réveil du bot {planning.describe(wake, now)}).", event=True)
         return {**slot, "duration": hours}
 
-    async def _free_site(self, planet: str, busy: set[str], keep: int = 0) -> str | None:
+    async def _free_site(self, slot: dict, busy: set[str], keep: int = 0) -> str | None:
         """Relève les emplacements libres de la planète juste avant le lancement (le relevé du jour peut être périmé : un site
         a pu être pris entre-temps) et renvoie le plus proche sans Fouille en cours, après les `keep` plus proches gardés pour Mira.
         None : rien à lancer, la raison est au journal."""
+        planet = slot["planet"]
         try:
             sites = await self._find_sites(planet)
             await self._remember(planet)
         except GameUiError as exc:
             self._skip(planet, f"relevé des emplacements libres impossible : {exc}")
+            if isinstance(exc, IncompleteSiteList):
+                self.store.retry_map(slot)
             return None
         self.store.add_sites({planet: sites}, [planet])  # le relevé du jour garde le dernier état connu
         free = [x["address"] for x in sites if x["address"] not in busy]

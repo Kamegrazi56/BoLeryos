@@ -222,10 +222,7 @@ class ExcavationEventMixin:
         strategy = self.store.strategy() or {}
         if strategy.get("event_id") == coming["id"]:
             wakes += [it["start"] for ln in strategy["lanes"] for it in ln["items"] if not it.get("launched")]
-        allowed = {after_event_night(t, coming) for t in wakes}
-        if (strategy.get("event_id") == coming["id"] and strategy.get("specific_hours")
-                and (s.get("event_schedule") or {}).get("enabled")):
-            allowed.update(it["start"] for ln in strategy["lanes"] for it in ln["items"] if not it.get("launched"))
+        allowed = set(wakes) if (s.get("event_schedule") or {}).get("enabled") else {after_event_night(t, coming) for t in wakes}
         return sorted(t for t in allowed if t > now)
 
     async def _newer_cache(self, old: dict) -> dict:

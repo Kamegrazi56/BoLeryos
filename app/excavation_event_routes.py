@@ -93,7 +93,7 @@ def plan_of(bot, s: dict, known_planets: Callable[[], list[str]], saved: dict | 
     saved = saved or bot.excavations.strategy()
     if saved and saved.get("event_id") == ctx["event"]["id"]:
         night_starts = (it["start"] for lane in saved["lanes"] for it in lane["items"] if not it.get("launched"))
-        needs_recalculation = not (saved.get("specific_hours") and (s.get("event_schedule") or {}).get("enabled")) and any(after_event_night(t, ctx["event"]) > t for t in night_starts)
+        needs_recalculation = not (s.get("event_schedule") or {}).get("enabled") and any(after_event_night(t, ctx["event"]) > t for t in night_starts)
         return {**strategy_rules.evaluate(ctx["event"], saved, ctx["now"]), "now": ctx["now"], "source": "strategy",
                 "revision": saved.get("revision", 0), "computed_at": saved.get("computed_at"), "edited": bool(saved.get("edited")), "delay_s": saved.get("delay_s", 0),
                 "cut": saved.get("cut"), "needs_recalculation": needs_recalculation}
