@@ -357,7 +357,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
                 await self._remember(planet)
             except GameUiError as exc:
                 problems.append(f"{planet} : {exc}")
-                self.bot.log(f"Fouilles : pas de site libre relevé pour {planet} ({exc}).", "warn", event=True)
+                self.bot.log(f"Fouilles : pas de site libre relevé pour {planet} ({exc}).", "warn", event=True, kind="failure")
         return sites, problems
 
     async def _complete_daily(self, settings: dict) -> None:
@@ -460,7 +460,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         except Interrupted as exc:
             state.stop = f"interrompu ({exc})"
         except GameUiError as exc:
-            self.bot.log(f"Fouilles : {exc}.", "warn", event=True)
+            self.bot.log(f"Fouilles : {exc}.", "warn", event=True, kind="failure")
             state.stop = f"arrêté ({exc})"
         finally:
             self.store.returning_slots.clear()
@@ -627,7 +627,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
             sites = await self._find_sites(planet)
             await self._remember(planet)
         except GameUiError as exc:
-            self._skip(planet, f"relevé des emplacements libres impossible : {exc}")
+            self._skip(planet, f"relevé des emplacements libres impossible : {exc}", failed=True)
             if isinstance(exc, IncompleteSiteList):
                 self.store.retry_map(slot)
             return None
@@ -650,8 +650,8 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
             parts.append(state.stop)
         return " ; ".join(parts)
 
-    def _skip(self, planet: str, reason: str) -> None:
-        self.bot.log(f"Fouilles : {planet} sautée ({reason}).", event=True)
+    def _skip(self, planet: str, reason: str, *, failed: bool = False) -> None:
+        self.bot.log(f"Fouilles : {planet} sautée ({reason}).", event=True, kind="failure" if failed else "info")
 
     async def _launch(self, line: dict, site: str) -> str | None:
         """Prépare et lance une Fouille réglée (`line` : planète, équipe, durée, Mira) vers le site. None : rien n'est lancé."""
@@ -661,18 +661,18 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         await self._select_planet(planet)
         await self._settle(planet)
         if not await self._fill_target(site):
-            self._skip(planet, f"cible {site} refusée par le jeu")
+            self._skip(planet, f"cible {site} refusée par le jeu", failed=True)
             return None
         for name, qty in line["units"].items():
             field = page.get_by_label(f"Quantité {name}", exact=True)
             if not await field.count():
-                self._skip(planet, f"unité « {name} » absente")
+                self._skip(planet, f"unité « {name} » absente", failed=True)
                 return None
             await self._guard()
             await human.click(page, field.first, self.settings)
             await field.first.fill(str(qty))
         if not await self._choose_duration(line["duration"]):
-            self._skip(planet, f"durée de {line['duration']} h indisponible")
+            self._skip(planet, f"durée de {line['duration']} h indisponible", failed=True)
             return None
         hero = await self._pick_mira() if line["mira"] else ""
         if not await self._within_rt_budget(planet):
@@ -705,7 +705,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
             if cost is None:
                 await asyncio.sleep(0.25)
         if cost is None:
-            self._skip(planet, "coût en RT illisible alors qu'un plafond est réglé")
+            self._skip(planet, "coût en RT illisible alors qu'un plafond est réglé", failed=True)
             return False
         if cost > limit:
             self._skip(planet, f"coût de {cost:g} RT au-dessus du maximum réglé ({limit:g} RT)")

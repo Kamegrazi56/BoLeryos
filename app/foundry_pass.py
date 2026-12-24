@@ -218,7 +218,7 @@ class FoundryPass(FoundryPages):
         except Interrupted as exc:
             return self._retry(f"interrompu ({exc})")
         except GameUiError as exc:
-            self.bot.log(f"Fonderie : {exc}.", "warn", event=True)
+            self.bot.log(f"Fonderie : {exc}.", "warn", event=True, kind="failure")
             return self._retry(f"arrêté ({exc})")
 
     def _retry(self, why: str) -> str:
@@ -335,6 +335,6 @@ class FoundryPass(FoundryPages):
                                                  "planets": planets, "summary": summary})
         for p in planets:
             if p["status"] and p["status"] != "sent":
-                self.bot.log(f"Fonderie : « {p['name']} » non envoyée ({p.get('note', '')}).", "warn", event=True)
+                self.bot.log(f"Fonderie : « {p['name']} » non envoyée ({p.get('note', '')}).", "warn", event=True, kind="failure")
         self.bot.log(f"Fonderie : {summary}.", "info" if sent else "warn", event=True, kind="launch" if sent else "attention")
         return summary

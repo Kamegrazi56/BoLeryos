@@ -226,7 +226,7 @@ class MiningPass(ExplorationPass):
         except Interrupted as exc:
             return self._summary(launched, f"interrompu ({exc})")
         except GameUiError as exc:
-            self.bot.log(f"Forages : {exc}.", "warn", event=True)
+            self.bot.log(f"Forages : {exc}.", "warn", event=True, kind="failure")
             return self._summary(launched, f"arrêté ({exc})")
         return self._summary(launched, "")
 
@@ -260,7 +260,7 @@ class MiningPass(ExplorationPass):
         await self._select_planet(planet)
         await self._settle(planet)
         if not await self._fill_target(site):
-            self.bot.log(f"Forages : cible {site} refusée par le jeu ({self._target_debug}).", "warn", event=True)
+            self.bot.log(f"Forages : cible {site} refusée par le jeu ({self._target_debug}).", "warn", event=True, kind="failure")
             return None
         drill = await self._fill_drill(planet, s)
         if drill in (None, NO_DRILL):
@@ -290,7 +290,7 @@ class MiningPass(ExplorationPass):
             return drill  # la Navette fore sans Mineur : le jeu bloque le champ Mineur
         miners = self.page.get_by_label("Quantité Mineur", exact=True)
         if not await miners.count():
-            self.bot.log("Forages : champ « Quantité Mineur » absent.", "warn", event=True)
+            self.bot.log("Forages : champ « Quantité Mineur » absent.", "warn", event=True, kind="failure")
             return None
         await self._type(miners.first, str(s["miners"]))
         return drill

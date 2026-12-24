@@ -160,11 +160,12 @@ class FleetSavePass(TransportPass):
                 detail = await self._departure(s, origin, targets, reason, movements, requested, single)
                 notes.append(f"{origin} — {detail}")
                 if threat and not detail.endswith("(attaque)"):
-                    self.bot.log(f"Fleet Save sous attaque : {notes[-1]}", "warn", event=True)
+                    self.bot.log(f"Fleet Save sous attaque : {notes[-1]}", "warn", event=True, kind="failure")
             return " · ".join(notes)
         except (GameUiError, Interrupted, BrowserError) as exc:
             detail = "navigateur indisponible" if isinstance(exc, BrowserError) else str(exc)
-            self.bot.log(f"Fleet Save interrompu : {detail}", "warn", event=True)
+            self.bot.log(f"Fleet Save interrompu : {detail}", "warn", event=True,
+                         kind="info" if isinstance(exc, Interrupted) else "failure")
             return f"Fleet Save interrompu : {detail}"
 
     async def _construction(self, origin: str, minutes: int) -> dict[str, int]:

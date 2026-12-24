@@ -139,7 +139,7 @@ class QuantityPass(ConstructionPass):
         except Interrupted as exc:
             return self._report(report, f"interrompu ({exc})")
         except GameUiError as exc:
-            self.bot.log(f"{self.title} : {exc}.", "warn", event=True)
+            self.bot.log(f"{self.title} : {exc}.", "warn", event=True, kind="failure")
             return self._report(report, f"arrêté ({exc})")
         dropped = self.store.drop_done(planets)
         for line in dropped:  # faites partout : la ligne disparaît de la liste
@@ -182,10 +182,10 @@ class QuantityPass(ConstructionPass):
         await self._ready(label)
         card = (await self._read_pop_cards()).get(norm(label))
         if card is None:
-            self.bot.log(f"{self.title} : « {label} » est introuvable sur {planet}.", "warn", event=True)
+            self.bot.log(f"{self.title} : « {label} » est introuvable sur {planet}.", "warn", event=True, kind="failure")
             return None
         if card.unreadable or not card.costs:
-            self.bot.log(f"{self.title} : « {label} » sur {planet} : valeur illisible ({(card.unreadable or ['coût'])[0]}), rien lancé.", "warn", event=True)
+            self.bot.log(f"{self.title} : « {label} » sur {planet} : valeur illisible ({(card.unreadable or ['coût'])[0]}), rien lancé.", "warn", event=True, kind="failure")
             return None
         if not card.can:
             return None  # boutons inactifs

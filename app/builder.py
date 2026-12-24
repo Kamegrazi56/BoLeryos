@@ -482,7 +482,7 @@ class ConstructionPass:
         except Interrupted as exc:
             return self._summary(launched, waiting, f"interrompu ({exc})", skipped, busy)
         except GameUiError as exc:
-            self.bot.log(f"Constructions : {exc}.", "warn", event=True)
+            self.bot.log(f"Constructions : {exc}.", "warn", event=True, kind="failure")
             return self._summary(launched, waiting, f"arrêté ({exc})", skipped, busy)
         self._drop_reached(queue, targets)
         return self._summary(launched, waiting, "", skipped, busy)

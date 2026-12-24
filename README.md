@@ -91,6 +91,8 @@ Le bot peut recevoir des ordres depuis Discord, par des commandes « slash ». C
 
 **Ce que le bot lit tout seul chez Discord** : les serveurs où il est invité (les commandes s'y installent, y compris sur un serveur où on l'invite plus tard) et son propriétaire. Si le bot n'est invité nulle part, ou sans la portée `applications.commands`, le panneau le dit.
 
+**Alertes d’échec des actions automatiques** — Si Discord est activé, chaque propriétaire reçoit un message privé par passage en échec, même partiel. Il indique l’instance, la fonctionnalité, l’heure de Paris et jusqu’à trois causes. Sont signalés les erreurs techniques, les actions non confirmées, les incidents nécessitant une intervention et les échecs signalés par les fonctionnalités, dont une recherche de brèche échouée ou une cible refusée par le jeu. Une planète ignorée aux passages suivants sans nouvelle recherche de brèche ne déclenche pas à elle seule une nouvelle alerte. Les attentes normales (quota atteint, places occupées) restent silencieuses. Après une récupération automatique, seul le dernier essai compte. Un refus de Discord est inscrit au journal, sans nouvel envoi pour ce passage.
+
 **Qui peut commander** : seulement le propriétaire de l'application Discord (ou les membres de son équipe, si l'application appartient à une équipe), depuis un serveur. Toute autre personne reçoit « Commande réservée ». Les réponses ne sont visibles que de la personne qui commande.
 
 | Commande | Effet |

@@ -217,7 +217,7 @@ class TokenPass(ConstructionPass):
         except Interrupted as exc:
             return f"interrompu ({exc})"
         except GameUiError as exc:
-            self.bot.log(f"Alliance : {exc}.", "warn", event=True)
+            self.bot.log(f"Alliance : {exc}.", "warn", event=True, kind="failure")
             return f"arrêté ({exc})"
 
     async def _find_priority(self, kind: str) -> dict | None:

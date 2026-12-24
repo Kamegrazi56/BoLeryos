@@ -235,7 +235,7 @@ class TransportPass(ExplorationPass):
                 await self._fleet(target, coords, rest, objective, s, out, reasons)
         except GameUiError as exc:
             reasons.append(str(exc))
-            self.bot.log(f"Transport : {exc}.", "warn", event=True)
+            self.bot.log(f"Transport : {exc}.", "warn", event=True, kind="failure")
         out["note"] = " ; ".join(reasons)
         if self.arrival(target):
             out["instant"] = False
@@ -279,7 +279,7 @@ class TransportPass(ExplorationPass):
             if not sent:
                 reasons.append(why)
                 if target in self.bookings:
-                    self.bot.log(f"Transport vers {target} : {why}. Réserve conservée.", "warn", event=True)
+                    self.bot.log(f"Transport vers {target} : {why}. Réserve conservée.", "warn", event=True, kind="failure")
                 break
             out["instant"] = False
             out["sent"] = dict(Counter(out["sent"]) + Counter(sent))

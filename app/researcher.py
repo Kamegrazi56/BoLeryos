@@ -156,7 +156,7 @@ class ResearchPass(ConstructionPass):
         except Interrupted as exc:
             return f"interrompu ({exc})"
         except GameUiError as exc:
-            self.bot.log(f"Recherches : {exc}.", "warn", event=True)
+            self.bot.log(f"Recherches : {exc}.", "warn", event=True, kind="failure")
             return f"arrêté ({exc})"
         if launched is None and self.next_due() is not None:  # le jeu montre une recherche en cours : rien d'autre à tenter
             remaining = self._busy_until - time.monotonic()

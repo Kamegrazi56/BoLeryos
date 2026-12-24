@@ -247,7 +247,7 @@ class FleetPass(ConstructionPass):
         except Interrupted as exc:
             return " ; ".join([*summary, f"interrompu ({exc})"])
         except GameUiError as exc:
-            self.bot.log(f"Flottes : {exc}.", "warn", event=True)
+            self.bot.log(f"Flottes : {exc}.", "warn", event=True, kind="failure")
             return " ; ".join([*summary, f"arrêté ({exc})"])
         return " ; ".join(summary)
 

@@ -112,7 +112,7 @@ class RuinPass(RuinPages):
             return f"interrompu ({exc})"
         except GameUiError as exc:
             self._retry_at = time.time() + RETRY_SECONDS
-            self.bot.log(f"Recyclage des ruines : {exc}.", "warn", event=True)
+            self.bot.log(f"Recyclage des ruines : {exc}.", "warn", event=True, kind="failure")
             return f"arrêté ({exc}), nouvel essai dans {RETRY_SECONDS // 60} min"
 
     async def _idle_pass(self) -> str:
@@ -132,7 +132,7 @@ class RuinPass(RuinPages):
             found = await self.scan_ruins(None)
         except GameUiError as exc:
             self._next_check = now + RETRY_SECONDS
-            self.bot.log(f"Recyclage des ruines : vérification impossible ({exc}).", "warn", event=True)
+            self.bot.log(f"Recyclage des ruines : vérification impossible ({exc}).", "warn", event=True, kind="failure")
             return f"vérification impossible ({exc}), nouvel essai dans {RETRY_SECONDS // 60} min{note}"
         self._next_check = next_check_at(s, st["rules"], st["last_wave_at"], time.time())
         fresh = self.store.fresh(found)
@@ -150,6 +150,8 @@ class RuinPass(RuinPages):
             return await self._work_wave(pending)
         except (Interrupted, GameUiError) as exc:
             self._retry_at = time.time() + RETRY_SECONDS
+            if isinstance(exc, GameUiError):
+                self.bot.log(f"Recyclage des ruines : {exc}.", "warn", event=True, kind="failure")
             return f"arrêté ({exc}), nouvel essai dans {RETRY_SECONDS // 60} min"
 
     async def _read_rules_daily(self) -> str:
@@ -183,7 +185,7 @@ class RuinPass(RuinPages):
             async with self.bot.work:  # jamais en même temps qu'un passage de fonctionnalité
                 rules = await self.read_event_rules()
         except (Interrupted, GameUiError) as exc:
-            self.bot.log(f"Recyclage des ruines : règles non lues ({exc}).", "warn", event=True)
+            self.bot.log(f"Recyclage des ruines : règles non lues ({exc}).", "warn", event=True, kind="failure")
             return f"Relecture impossible : {exc}"
         finally:
             self.reading = False
@@ -248,7 +250,7 @@ class RuinPass(RuinPages):
         self._schedule_check()  # la fenêtre de la prochaine vague repart de celle-ci
         for address, item in done.items():
             if item["status"] != "launched":
-                self.bot.log(f"Recyclage des ruines : {address} non traitée ({item['why']}).", "warn", event=True)
+                self.bot.log(f"Recyclage des ruines : {address} non traitée ({item['why']}).", "warn", event=True, kind="failure")
         self.bot.log(f"Recyclage des ruines : {sentence}.", event=True, kind="launch")
         return sentence
 
@@ -297,7 +299,7 @@ class RuinPass(RuinPages):
             await self.close_dialog()
         except GameUiError as exc:
             await self._abandon()
-            self.bot.log(f"Recyclage des ruines : planète « {planet} » ignorée ({exc}).", "warn", event=True)
+            self.bot.log(f"Recyclage des ruines : planète « {planet} » ignorée ({exc}).", "warn", event=True, kind="failure")
             return None
         return stocks[planet]
 
@@ -310,7 +312,7 @@ class RuinPass(RuinPages):
                 await self.close_dialog()
         except GameUiError as exc:
             await self._abandon()
-            self.bot.log(f"Recyclage des ruines : trajets depuis « {planet} » incomplets ({exc}).", "warn", event=True)
+            self.bot.log(f"Recyclage des ruines : trajets depuis « {planet} » incomplets ({exc}).", "warn", event=True, kind="failure")
 
     async def _open(self, address: str, info: dict) -> dict:
         """Recentre la carte sur la ruine, lit son infobulle (une fois par ruine) et ouvre la fenêtre de mission."""

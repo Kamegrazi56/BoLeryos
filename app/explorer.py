@@ -320,7 +320,7 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
                 await self._remember(planet)
             except GameUiError as exc:
                 problems.append(f"{planet} : {exc}")
-                self.bot.log(f"Exploration : pas de brèche relevée pour {planet} ({exc}).", "warn", event=True)
+                self.bot.log(f"Exploration : pas de brèche relevée pour {planet} ({exc}).", "warn", event=True, kind="failure")
         return breaches, problems
 
     async def _complete_daily(self, settings: dict) -> None:
@@ -597,7 +597,7 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
         except Interrupted as exc:
             return self._summary(launched, skipped, f"interrompu ({exc})")
         except GameUiError as exc:
-            self.bot.log(f"Exploration : {exc}.", "warn", event=True)
+            self.bot.log(f"Exploration : {exc}.", "warn", event=True, kind="failure")
             return self._summary(launched, skipped, f"arrêté ({exc})")
         tracked = await self._track_returns(todo[0]["method"])
         # Planète sautée, quota du jour ou places de mission du compte épuisés : ce n'est pas un retour d'exploration qui les libère.
@@ -661,8 +661,8 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
             parts.append(stop)
         return " ; ".join(parts)
 
-    def _skip(self, planet: str, reason: str) -> None:
-        self.bot.log(f"Exploration : {planet} sautée ({reason}).", event=True)
+    def _skip(self, planet: str, reason: str, *, failed: bool = False) -> None:
+        self.bot.log(f"Exploration : {planet} sautée ({reason}).", event=True, kind="failure" if failed else "info")
 
     async def _launch(self, planet: str, breach: dict, s: dict) -> str | None:
         """Prépare et lance une vague d'exploration depuis la planète. None : planète sautée (il manque quelque chose)."""
@@ -671,20 +671,20 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
         await self._select_planet(planet)
         await self._settle(planet)
         if not await self._fill_target(breach["address"]):
-            self._skip(planet, f"cible {breach['address']} refusée par le jeu")
+            self._skip(planet, f"cible {breach['address']} refusée par le jeu", failed=True)
             return None
         reason = await self._compose(s, planet)
         if reason:
-            self._skip(planet, reason)
+            self._skip(planet, reason, failed=s["composition"] != "auto")
             return None
         if not await page.evaluate(UNITS_SUM_JS):
-            self._skip(planet, "aucune unité sélectionnée")
+            self._skip(planet, "aucune unité sélectionnée", failed=True)
             return None
         if not await self._choose("Copies", s["copies"]):
             self._skip(planet, f"{s['copies']} copie(s) impossible(s) (places actives)")
             return None
         if not await self._choose("Durée nominale", s["duration"]):
-            self._skip(planet, f"durée de {s['duration']} h indisponible")
+            self._skip(planet, f"durée de {s['duration']} h indisponible", failed=True)
             return None
         go = page.get_by_role("button", name=LAUNCH_NAME)
         end = time.monotonic() + 4  # le bouton peut mettre un instant à s'activer après le choix des listes
@@ -693,8 +693,9 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
         if not await go.count() or not await go.first.is_enabled():
             state = await page.evaluate(LAUNCH_STATE_JS)
             seen = " ; ".join(state["buttons"] + state["facts"]) or "rien de lisible"
-            why = "bouton « Lancer l'exploration » inactif" if await go.count() else "bouton « Lancer l'exploration » introuvable"
-            self._skip(planet, f"{why} ; la page affiche : {seen}")
+            present = bool(await go.count())
+            why = "bouton « Lancer l'exploration » inactif" if present else "bouton « Lancer l'exploration » introuvable"
+            self._skip(planet, f"{why} ; la page affiche : {seen}", failed=not present)
             return None
         before = await self._counters()
         await self._guard()

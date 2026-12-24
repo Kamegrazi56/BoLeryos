@@ -37,7 +37,7 @@ class AttackAlertPass:
         except Interrupted as exc:
             return f"interrompu ({exc})"
         except GameUiError as exc:
-            self.bot.log(f"Alerte d'attaque : lecture des Capteurs impossible ({exc}).", "warn", event=True)
+            self.bot.log(f"Alerte d'attaque : lecture des Capteurs impossible ({exc}).", "warn", event=True, kind="failure")
             return f"arrêté ({exc})"
         attacks = incoming_attacks(fleets, self._own_coords())
         if attacks and self.bot.fleet_save.active():

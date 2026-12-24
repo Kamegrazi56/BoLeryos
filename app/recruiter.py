@@ -307,7 +307,7 @@ class PopulationPass(ConstructionPass):
         except Interrupted as exc:
             return self._report(report, f"interrompu ({exc})")
         except GameUiError as exc:
-            self.bot.log(f"Population : {exc}.", "warn", event=True)
+            self.bot.log(f"Population : {exc}.", "warn", event=True, kind="failure")
             return self._report(report, f"arrêté ({exc})")
         dropped = self.bot.populations.drop_done(planets)
         for line in dropped:  # faites partout : la ligne disparaît de la liste
@@ -343,10 +343,10 @@ class PopulationPass(ConstructionPass):
         pop = self._pops[line["population"]]
         card = (await self._cards_of(pop.tab, pop.label)).get(norm(pop.label))
         if card is None:
-            self.bot.log(f"Population : « {pop.label} » est introuvable sur {planet}.", "warn", event=True)
+            self.bot.log(f"Population : « {pop.label} » est introuvable sur {planet}.", "warn", event=True, kind="failure")
             return None
         if card.unreadable or not card.costs:
-            self.bot.log(f"Population : « {pop.label} » sur {planet} : valeur illisible ({(card.unreadable or ['coût'])[0]}), rien recruté.", "warn", event=True)
+            self.bot.log(f"Population : « {pop.label} » sur {planet} : valeur illisible ({(card.unreadable or ['coût'])[0]}), rien recruté.", "warn", event=True, kind="failure")
             return None
         if card.queued > 0 or not card.can:  # déjà en cours d'entraînement, ou boutons inactifs (rien de payable)
             why = f"{card.queued} déjà en cours d'entraînement" if card.queued > 0 else "boutons MAX ou Recruter inactifs (rien de payable ?)"

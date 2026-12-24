@@ -261,7 +261,7 @@ class BotSession:
         self.quest_pass = QuestPass(self)  # quêtes quotidiennes (Missions › Quêtes) : récupérer, accepter, actualiser
         self._missions_task: asyncio.Task | None = None
         self.planning = PlanningStore(settings.data_dir)  # plages horaires actives par jour (heure française)
-        self.on_alert = None  # async (texte) -> bool | None : envoie une alerte d'attaque (Discord) ; fourni par le gestionnaire d'instances
+        self.on_alert = None  # async (texte) -> bool | None : envoie une alerte par Discord ; fourni par le gestionnaire d'instances
         self.feature_hours = FeatureHoursStore(settings.data_dir)  # horaires propres au Piratage et à l'Exploration
         self.errants = ErrantStore(settings.data_dir)  # scan des Errants : heure du jour, dernier relevé (classement, positions)
         self.errant_scan = ErrantScan(self, self.errants)  # lecture de la carte à la demande ou une fois par jour, jamais en boucle
@@ -444,7 +444,7 @@ class BotSession:
 
     def log(self, message: str, level: str = "info", event: bool = False, kind: str = "info", feature: str | None = None) -> None:
         """`event` : fait marquant, affiché dans « Derniers événements » et le journal lisible.
-        `kind` : « attention » signale une intervention nécessaire (c'est aussi un fait marquant).
+        `kind` : « failure » signale un échec même si le passage continue. « attention » signale une intervention nécessaire (c'est aussi un fait marquant).
         `feature` : fonctionnalité concernée (filtre de l'onglet Suivi) ; par défaut celle dont le passage est en cours."""
         entry = {
             "ts": datetime.now(planning.TIMEZONE).strftime("%H:%M:%S"),  # heure française, pas UTC
@@ -455,6 +455,8 @@ class BotSession:
             "kind": kind,
             "feature": log_context.current() if feature is None else feature,
         }
+        if level == "error" or kind in ("failure", "attention"):
+            log_context.record_failure(message)
         self._logs.append(entry)
         self._capture_on_error(entry)
 

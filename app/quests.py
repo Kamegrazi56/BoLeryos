@@ -239,7 +239,7 @@ class QuestPass(ConstructionPass):
         except Interrupted as exc:
             return f"interrompu ({exc})"
         except GameUiError as exc:
-            self.bot.log(f"Quêtes : {exc}.", "warn", event=True)
+            self.bot.log(f"Quêtes : {exc}.", "warn", event=True, kind="failure")
             return f"arrêté ({exc})"
         done = [f"{n} {word}" for word, n in (("récupérée(s)", counts["Récupérer"]), ("acceptée(s)", counts["Accepter"]),
                                              ("actualisée(s)", counts["Actualiser"])) if n]

@@ -240,8 +240,7 @@ class Scheduler:
             claim = getattr(self.bot, "claim_bonus", None)
             if claim is not None and not (feature.id == "fleets" and self._save_due()):  # bonus d'activité récupéré au début de chaque action, quelle que soit la planète
                 await claim()
-            with log_context.for_feature(feature.id):  # les lignes écrites pendant le passage portent la fonctionnalité
-                return await feature.run(self.bot), True
+            return await feature.run(self.bot), True
         except IncompletePass as exc:
             return str(exc), False
         except asyncio.CancelledError:
@@ -261,7 +260,8 @@ class Scheduler:
         rt.running = True
         try:
             for attempt in range(1, RECOVERY_ATTEMPTS + 1):
-                result, ok = await self._attempt(feature)
+                with log_context.for_feature(feature.id) as failures:
+                    result, ok = await self._attempt(feature)
                 if not await self._recovery_screen():
                     break
                 if attempt == RECOVERY_ATTEMPTS:
@@ -283,6 +283,11 @@ class Scheduler:
             self.started_at = None
         rt.last_at, rt.last_result, rt.last_ok = time.time(), result, ok
         self.bot.log(f"Fonctionnalité « {feature.label} » : {result}.", "info" if ok else "error", event=True, feature=feature.id)
+        if not ok:
+            failures.insert(0, result)
+        if failures and getattr(self.bot, "on_alert", None):
+            # L'envoi ne doit pas retenir le verrou du jeu, même si Discord est lent.
+            self.bot._spawn(self._notify_failure(feature, tuple(failures)))
         # Le minuteur repart de la FIN du passage (laisse des créneaux aux fonctionnalités moins prioritaires).
         if feature.self_timed:
             delay = self._self_timed_delay(feature)
@@ -295,6 +300,18 @@ class Scheduler:
         if feature.id == "minings" and rt.next_at is not None:
             self.bot.log(f"Forages : prochain essai prévu le {when(time.time() + delay)} (Paris).",
                          event=True, feature=feature.id)
+
+    async def _notify_failure(self, feature: Feature, failures: tuple[str, ...]) -> None:
+        details = "\n".join(f"• {reason[:450]}" for reason in failures[:3])
+        if len(failures) > 3:
+            details += f"\n… et {len(failures) - 3} autre(s) incident(s) dans le journal."
+        try:
+            sent = await self.bot.on_alert(f"⚠️ **{feature.label}** — échec le {when(time.time())}\n{details}")
+        except Exception:  # Une panne Discord ne doit pas masquer l'échec du jeu.
+            sent = False
+        if sent is False:
+            self.bot.log("Discord : alerte d’échec non envoyée. Vérifiez la connexion et les messages privés.",
+                         "warn", event=True, feature=feature.id)
 
     def _self_timed_delay(self, feature: Feature) -> float:
         """Relance automatique : prochain passage à l'heure donnée par la fonctionnalité (fin de mission + délai du

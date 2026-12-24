@@ -204,7 +204,7 @@ class PillarPass(ConstructionPass):
         except Interrupted as exc:
             return " ; ".join([*done, f"interrompu ({exc})"])
         except GameUiError as exc:
-            self.bot.log(f"Piliers : {exc}.", "warn", event=True)
+            self.bot.log(f"Piliers : {exc}.", "warn", event=True, kind="failure")
             return " ; ".join([*done, f"arrêté ({exc})"])
         return " ; ".join(done) or "changements en retard abandonnés"
 

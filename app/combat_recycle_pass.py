@@ -112,7 +112,7 @@ class CombatRecyclePass(FoundryPages):
                 await self.bot.claim_bonus()
                 return await self._read_groups() if groups else await self.detect("bouton")
         except (Interrupted, GameUiError) as exc:
-            self.bot.log(f"Recyclage de combat : lecture impossible ({exc}).", "warn", event=True)
+            self.bot.log(f"Recyclage de combat : lecture impossible ({exc}).", "warn", event=True, kind="failure")
             return f"Lecture impossible : {exc}"
         finally:
             self.busy = ""
@@ -143,7 +143,7 @@ class CombatRecyclePass(FoundryPages):
             self._retry_at = time.time() + RETRY_SECONDS
             return " ; ".join([*parts, f"interrompu ({exc}), nouvel essai dans {int(RETRY_SECONDS)} s"])
         except GameUiError as exc:
-            self.bot.log(f"Recyclage de combat : {exc}.", "warn", event=True)
+            self.bot.log(f"Recyclage de combat : {exc}.", "warn", event=True, kind="failure")
             self._retry_at = time.time() + RETRY_SECONDS
             return " ; ".join([*parts, f"arrêté ({exc})"])
         return " ; ".join(parts) or "rien à faire"

@@ -11,15 +11,28 @@ from contextvars import ContextVar
 _CURRENT: ContextVar[str] = ContextVar("boleryos_feature", default="")
 
 
+_FAILURES: ContextVar[list[str] | None] = ContextVar("boleryos_failures", default=None)
+
+
+def record_failure(message: str) -> None:
+    failures = _FAILURES.get()
+    if failures is not None and message not in failures:
+        failures.append(message)
+
+
 def current() -> str:
     """Identifiant de la fonctionnalité en cours (chaîne vide : message général)."""
     return _CURRENT.get()
 
 
 @contextmanager
-def for_feature(feature_id: str) -> Iterator[None]:
+def for_feature(feature_id: str) -> Iterator[list[str]]:
+    """Isole les échecs par instance et par essai, y compris les échecs partiels."""
     token = _CURRENT.set(feature_id)
+    failures: list[str] = []
+    previous = _FAILURES.set(failures)
     try:
-        yield
+        yield failures
     finally:
+        _FAILURES.reset(previous)
         _CURRENT.reset(token)

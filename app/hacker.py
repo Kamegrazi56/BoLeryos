@@ -122,7 +122,7 @@ class HackingPass(ExplorationPass):
             self.bot.log(f"Piratage : relevé du jour ({source}) — Errant le plus proche de {planet} : {best}.", event=True)
         except GameUiError as exc:
             self.store.set_daily([], source, f"{planet} : {exc}")
-            self.bot.log(f"Piratage : aucun Errant relevé autour de {planet} ({exc}).", "warn", event=True)
+            self.bot.log(f"Piratage : aucun Errant relevé autour de {planet} ({exc}).", "warn", event=True, kind="failure")
 
     async def _find_errants(self, planet: str) -> list[dict]:
         coords = self._coords(planet)
@@ -175,7 +175,7 @@ class HackingPass(ExplorationPass):
         except Interrupted as exc:
             return f"interrompu ({exc})"
         except GameUiError as exc:
-            self.bot.log(f"Piratage : {exc}.", "warn", event=True)
+            self.bot.log(f"Piratage : {exc}.", "warn", event=True, kind="failure")
             return f"arrêté ({exc})"
 
     def next_due(self) -> float | None:
@@ -238,7 +238,7 @@ class HackingPass(ExplorationPass):
         await self._select_planet(planet)
         await self._settle(planet)
         if not await self._fill_target(target["address"]):
-            self.bot.log(f"Piratage : cible {label} refusée par le jeu.", "warn", event=True)
+            self.bot.log(f"Piratage : cible {label} refusée par le jeu.", "warn", event=True, kind="failure")
             return "refused"
         if not await self._nael_available():
             return "Naël Soryn n'est pas disponible"
@@ -272,7 +272,7 @@ class HackingPass(ExplorationPass):
                 return "launched"
             messages = await self.page.evaluate(MESSAGES_JS)
             if len(messages) > before:
-                self.bot.log(f"Piratage : {label} refusé par le jeu (« {messages[-1]} »), Errant suivant.", "warn", event=True)
+                self.bot.log(f"Piratage : {label} refusé par le jeu (« {messages[-1]} »), Errant suivant.", "warn", event=True, kind="failure")
                 return "refused"
             await asyncio.sleep(0.3)
         self._unconfirmed += 1
