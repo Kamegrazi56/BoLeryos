@@ -21,7 +21,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
-from . import builder, human, interruptions
+from . import builder, excavation_pages, human, interruptions
 from .builder import UNCONFIRMED_LIMIT, ConstructionPass
 from .exploration_returns import ReturnsTimer
 from .exploration_quota import QuotaGuard
@@ -225,7 +225,7 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
     """Relevé du jour puis lancement des explorations, planète par planète, dans les limites du compte."""
 
     feature_id = "explorations"
-    retry_empty_scroll = False
+    track_list_pages = False
 
     def __init__(self, bot, store) -> None:
         super().__init__(bot)
@@ -381,7 +381,8 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
 
         def on_response(response) -> None:
             if LIST_PAGE_PATH in response.url:
-                portions.append(asyncio.ensure_future(response.json()))
+                payload = excavation_pages.read_page(response) if self.track_list_pages else response.json()
+                portions.append(asyncio.ensure_future(payload))
             elif WINDOW_PATH in response.url:
                 pending.append(asyncio.ensure_future(response.json()))
 
@@ -435,19 +436,16 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
         return sum(1 for o in objects if isinstance(o, dict) and o.get("kind") == "FREE_SLOT")
 
     async def _more_objects(self, projection: dict, portions: list) -> list:
-        """Charge les portions suivantes de la liste (défilement de la liste, puis lecture des réponses du jeu) et renvoie
-        leurs objets. S'arrête à la dernière portion, sans réponse du jeu, ou après MAX_LIST_PAGES portions."""
-        extra: list = []
+        """Lit au plus MAX_LIST_PAGES portions supplémentaires pour la fenêtre courante."""
+        extra, seen = [], set()
         after = (projection.get("pagination") or {}).get("nextAfterRef")
         for _ in range(MAX_LIST_PAGES):
             if not after:
                 break
-            before = len(portions)
-            await self._scroll_list()
-            data = await self._next_payload(portions, before, "objects", LIST_PAGE_WAIT_SECONDS)
-            if data is None and self.retry_empty_scroll and len(portions) == before:
-                # La liste peut encore se mettre en place au premier défilement.
-                # Garder le même repère pour accepter aussi une réponse tardive.
+            if self.track_list_pages:
+                data = await excavation_pages.next_page(portions, projection, after, seen, self._scroll_list, LIST_PAGE_WAIT_SECONDS)
+            else:
+                before = len(portions)
                 await self._scroll_list()
                 data = await self._next_payload(portions, before, "objects", LIST_PAGE_WAIT_SECONDS)
             if data is None:

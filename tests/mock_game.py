@@ -832,6 +832,7 @@ function render() {
     ui.windowRows = r.rows || [];
     ui.freeRows = r.free_rows || [];
     ui.paged = !!(r.projection || {}).pagination;
+    ui.windowId = r.projection.windowId;
     ui.nextAfter = ((r.projection || {}).pagination || {}).nextAfterRef || null;
     render();
   };
@@ -859,7 +860,7 @@ function render() {
   if (list) list.onscroll = async () => {
     if (!ui.nextAfter || list.scrollTop + list.clientHeight < list.scrollHeight - 4) return;
     const after = ui.nextAfter; ui.nextAfter = null;
-    const r = await (await post('/map/continuous/list/page', {zoom: ui.zoom, dx: ui.dx, dy: ui.dy, afterRef: after})).json();
+    const r = await (await post('/map/continuous/list/page', {zoom: ui.zoom, dx: ui.dx, dy: ui.dy, afterRef: after, windowId: ui.windowId, generation: 1})).json();
     ui.nextAfter = r.nextAfterRef || null;
   };
   const mo = document.getElementById('more'); if (mo) mo.onclick = () => { ui.listShown += 25; render(); };
@@ -1544,6 +1545,7 @@ def create_mock_game() -> FastAPI:
         projection = {"mode": "DETAIL" if detail else "SUMMARY", "boundsMilli": bounds, "objects": objects if detail else [],
                       "summary": {"freePlanets": sum(1 for o in objects if o["kind"] == "FREE_SLOT")}}
         if detail and size:
+            projection.update(windowId=str(time.monotonic_ns()), generation=1)
             projection["pagination"] = {"nextAfterRef": str(size) if len(objects) > size else None, "total": len(objects)}
             projection["objects"] = objects[:size]
         return {"success": True, "rows": rows, "free_rows": free_rows, "projection": projection}
@@ -1558,7 +1560,8 @@ def create_mock_game() -> FastAPI:
         objects = window_objects(g, max(0, min(3, int(body.get("zoom", 1)))), body)
         start, size = int(body["afterRef"]), g["map"]["page_size"]
         end = start + size
-        return {"success": True, "objects": objects[start:end], "nextAfterRef": str(end) if end < len(objects) else None}
+        return {"success": True, "windowId": body.get("windowId"), "generation": body.get("generation"),
+                "objects": objects[start:end], "nextAfterRef": str(end) if end < len(objects) else None}
 
     @app.post("/map/continuous/destination")
     async def destination(request: Request):

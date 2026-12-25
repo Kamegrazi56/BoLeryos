@@ -152,6 +152,29 @@ def test_free_slots_on_the_next_pages_of_the_map_list_are_found(game_client, gam
     assert view["pages"] > 1 and view["free_read"] == 2 and view["free_announced"] == 2 and not view["truncated"]
 
 
+def test_fouilles_keep_page_received_before_scroll(game_client, game, monkeypatch) -> None:
+    """La carte a déjà chargé la deuxième page avant que le bot commence à lire la liste."""
+    _scan(game_client)
+    game.set_exp(map_page_size=1)
+    _set(game_client, planets=[{"name": EGIDE, "copies": 1}])
+    excavator = _bot(game_client).excavator
+    more = excavator._more_objects
+
+    async def prefetch(projection: dict, portions: list) -> list:
+        async with excavator.page.expect_response("**/map/continuous/list/page") as response:
+            await excavator._scroll_list()
+        await (await response.value).json()
+        return await more(projection, portions)
+
+    monkeypatch.setattr(excavator, "_more_objects", prefetch)
+    daily = game_client.post("/api/excavations/scan").json()["daily"]
+    view = excavator.map_view
+    assert view["objects"] == view["total"]
+    assert view["free_read"] == 2 and not view["truncated"]
+    assert [s["address"] for s in daily["sites"][EGIDE]] == ["M58 80 21", "M68 75 95"]
+    assert not _launched(game)
+
+
 def test_fouilles_retry_a_missed_scroll_on_the_same_map(game_client, game, monkeypatch) -> None:
     _scan(game_client)
     game.set_exp(map_page_size=1)

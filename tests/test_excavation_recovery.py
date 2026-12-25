@@ -85,3 +85,49 @@ def test_return_waits_for_planned_departure_without_losing_other_retries(game_cl
     store.retry_map({"planet": EGIDE, "index": 1})
     assert store.event_return_at(now) == now + 60
     assert store.pending_slots == {(EGIDE, 0): now + 900, (EGIDE, 1): now + 60}
+
+
+def test_excavations_read_96_objects_without_mixing_map_views(game_client, monkeypatch) -> None:
+    """Kael : trois pages préchargées, dont les 18 places libres en fin de liste."""
+    import asyncio
+
+    excavator = _bot(game_client).excavator
+    scroll = AsyncMock()
+    monkeypatch.setattr(excavator, "_scroll_list", scroll)
+    window = {"windowId": "colonie", "generation": 4, "pagination": {"total": 96, "nextAfterRef": "25"},
+              "summary": {"freePlanets": 18}}
+    objects = [{"kind": "PLANET"}] * 78 + [{"kind": "FREE_SLOT"}] * 18
+    excavator.map_view = excavator._view_of(window, objects[:25], 1)
+
+    async def read() -> list:
+        pages = []
+        for start in (75, 25, 50):
+            page = {**window, "_after": str(start), "objects": objects[start:start + 25],
+                    "nextAfterRef": str(start + 25) if start < 75 else None}
+            for data in (page, dict(page, generation=3, objects=[]), dict(page, windowId="ker", objects=[])):
+                future = asyncio.get_running_loop().create_future()
+                future.set_result(data)
+                pages.append(future)
+        return await excavator._more_objects(window, pages)
+
+    assert game_client.portal.call(read) == objects[25:]
+    assert excavator.map_view == {"views": 1, "objects": 96, "total": 96, "pages": 4, "truncated": False,
+                                  "free_announced": 18, "free_read": 18}
+    scroll.assert_not_awaited()
+
+
+def test_repeated_page_stops_without_counting_a_site_twice(game_client) -> None:
+    import asyncio
+
+    excavator = _bot(game_client).excavator
+    window = {"windowId": "colonie", "generation": 4, "pagination": {"total": 96, "nextAfterRef": "25"}}
+    excavator.map_view = excavator._view_of(window, [{}] * 25, 1)
+    site = {"kind": "FREE_SLOT"}
+
+    async def read() -> list:
+        page = asyncio.get_running_loop().create_future()
+        page.set_result({**window, "_after": "25", "objects": [site], "nextAfterRef": "25"})
+        return await excavator._more_objects(window, [page])
+
+    assert game_client.portal.call(read) == [site]
+    assert excavator.map_view["truncated"] and excavator.map_view["free_read"] == 1
