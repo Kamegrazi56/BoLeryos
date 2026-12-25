@@ -225,6 +225,7 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
     """Relevé du jour puis lancement des explorations, planète par planète, dans les limites du compte."""
 
     feature_id = "explorations"
+    retry_empty_scroll = False
 
     def __init__(self, bot, store) -> None:
         super().__init__(bot)
@@ -444,6 +445,11 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
             before = len(portions)
             await self._scroll_list()
             data = await self._next_payload(portions, before, "objects", LIST_PAGE_WAIT_SECONDS)
+            if data is None and self.retry_empty_scroll and len(portions) == before:
+                # La liste peut encore se mettre en place au premier défilement.
+                # Garder le même repère pour accepter aussi une réponse tardive.
+                await self._scroll_list()
+                data = await self._next_payload(portions, before, "objects", LIST_PAGE_WAIT_SECONDS)
             if data is None:
                 self.map_view["truncated"] = True
                 break

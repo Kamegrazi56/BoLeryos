@@ -152,6 +152,32 @@ def test_free_slots_on_the_next_pages_of_the_map_list_are_found(game_client, gam
     assert view["pages"] > 1 and view["free_read"] == 2 and view["free_announced"] == 2 and not view["truncated"]
 
 
+def test_fouilles_retry_a_missed_scroll_on_the_same_map(game_client, game, monkeypatch) -> None:
+    _scan(game_client)
+    game.set_exp(map_page_size=1)
+    _set(game_client, duration=3, mira="", planets=[{"name": EGIDE, "copies": 1}])
+    _bot(game_client).excavations.set_daily({}, 6, "test", tried=[EGIDE])
+    excavator = _bot(game_client).excavator
+    scroll = excavator._scroll_list
+    attempts = []
+
+    async def miss_first_scroll() -> None:
+        attempts.append(excavator.map_view)
+        if len(attempts) > 1:
+            await scroll()
+
+    monkeypatch.setattr(excavator, "_scroll_list", miss_first_scroll)
+    _run(game_client)
+    daily = _bot(game_client).excavations.daily()
+    assert attempts[0] is attempts[1]
+    assert [s["address"] for s in daily["sites"][EGIDE]] == ["M58 80 21", "M68 75 95"]
+    assert not excavator.map_view["truncated"]
+    assert len(_launched(game)) == 1
+    _run(game_client)
+    assert [(a["target"], a["hours"]) for a in _launched(game)] == [("M58 80 21", 3)]
+    assert not _forbidden(game)
+
+
 def test_an_unreadable_list_is_reported_instead_of_claiming_there_is_no_free_site(game_client, game):
     _scan(game_client)
     game.set_exp(map_page_size=1, map_list_dead=True)

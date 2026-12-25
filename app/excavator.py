@@ -342,6 +342,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
     """Relevé du jour puis lancement des Fouilles des lignes réglées, dans la limite des places de chaque ligne et du jeu."""
 
     feature_id = "excavations"
+    retry_empty_scroll = True
     _over_budget = False  # le dernier lancement a été refusé pour son coût en RT (plafond réglé)
 
     # ------------------------------------------------------------------ relevé du jour
