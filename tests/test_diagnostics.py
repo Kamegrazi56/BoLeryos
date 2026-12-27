@@ -39,6 +39,10 @@ def test_real_slot_refusal_on_copy(game_client, game) -> None:
     _run(game_client)
     assert not _transports(game)
     msg = next(e["msg"] for e in _bot(game_client).events(100) if "rien n'a pu" in e["msg"])
+    entry = next(e for e in game_client.get("/api/status").json()["logs"] if e["msg"] == msg)
+    data = entry["transport"]
+    assert data["state"] == "blocked" and data["slots"] == 1 and data["maximum"] == 3
+    assert len(data["donors"]) == 2 and data["need"]["Fer"] > 0
     assert "places de mission insuffisantes" in msg and "Besoin" in msg and "soute" in msg, msg
 
 

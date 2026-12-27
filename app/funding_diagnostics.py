@@ -39,9 +39,14 @@ def _limits(offers: dict[str, Offer], free: dict[str, Counter], need: Counter, s
     return reasons
 
 
-def refusal(offers: dict[str, Offer], free: dict[str, Counter], missing: dict, slots: int) -> str:
+def refusal(offers: dict[str, Offer], free: dict[str, Counter], missing: dict, slots: int,
+            *, details: dict | None = None) -> str:
     need = Counter({r: ceil(v) for r, v in missing.items() if v > 0})
     reasons = _limits(offers, free, need, slots)
+    if details is not None:
+        details.update(need=dict(need), slots=slots, reasons=reasons,
+                       donors=[{"name": name, "capacity": offer.capacity, "available": dict(free[name]),
+                                "reserved": dict(offer.stocks - free[name])} for name, offer in offers.items()])
     rows = []
     for name, offer in offers.items():
         held = offer.stocks - free[name]

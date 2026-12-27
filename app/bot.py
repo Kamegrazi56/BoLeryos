@@ -442,10 +442,11 @@ class BotSession:
         """Clique sur « Réessayer » de l'écran « Récupération interrompue », s'il est affiché."""
         return await recovery.press_retry(self._page)
 
-    def log(self, message: str, level: str = "info", event: bool = False, kind: str = "info", feature: str | None = None) -> None:
+    def log(self, message: str, level: str = "info", event: bool = False, kind: str = "info", feature: str | None = None,
+            *, transport: dict | None = None) -> None:
         """`event` : fait marquant, affiché dans « Derniers événements » et le journal lisible.
         `kind` : « failure » signale un échec même si le passage continue. « attention » signale une intervention nécessaire (c'est aussi un fait marquant).
-        `feature` : fonctionnalité concernée (filtre de l'onglet Suivi) ; par défaut celle dont le passage est en cours."""
+        `feature` : fonctionnalité concernée (filtre du Journal) ; par défaut celle dont le passage est en cours."""
         entry = {
             "ts": datetime.now(planning.TIMEZONE).strftime("%H:%M:%S"),  # heure française, pas UTC
             "t": time.time(),
@@ -455,6 +456,8 @@ class BotSession:
             "kind": kind,
             "feature": log_context.current() if feature is None else feature,
         }
+        if transport:
+            entry["transport"] = transport
         if level == "error" or kind in ("failure", "attention"):
             log_context.record_failure(message)
         self._logs.append(entry)

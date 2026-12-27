@@ -247,7 +247,7 @@ class TransportPass(ExplorationPass):
                      *, objective: tuple[str, int]) -> dict:
         self._purpose = purpose
         s = self.bot.transports.get()
-        out = {"sent": {}, "instant": False, "note": ""}
+        out = {"sent": {}, "instant": False, "note": "", "details": {"target": target, "purpose": purpose, "state": "blocked"}}
         coords = self._coords(target)
         if not coords or target in self._gave or self.cooling(target):
             out["note"] = "adresse inconnue" if not coords else (
@@ -269,7 +269,8 @@ class TransportPass(ExplorationPass):
         left = Counter(missing) - Counter(out["sent"])
         if left and out["sent"]:
             why = out["note"] or "cause non déterminée"
-            self.bot.log(f"Transport partiel vers {target} — reste {quantities(left)} pour {purpose}. {why}", event=True)
+            self.bot.log(f"Transport partiel vers {target} — reste {quantities(left)} pour {purpose}. {why}", event=True,
+                         transport={**out["details"], "state": "partial", "remaining": dict(left)})
         if self.arrival(target):
             out["instant"] = False
         if not out["sent"] and not self.cooling(target):
@@ -294,13 +295,17 @@ class TransportPass(ExplorationPass):
                 out["sent"] = dict(Counter(out["sent"]) + Counter(sent))
                 remaining -= Counter(sent)
             else:
+                if why == "envoi non confirmé":
+                    out["details"]["state"] = "uncertain"
                 reasons.append(f"{name} : {why}")
 
     async def _fleet(self, target: str, coords: str, missing: dict, objective: tuple[str, int],
                      s: dict, out: dict, reasons: list) -> None:
         offers = await self._fleet_offers(target, s, missing)
-        excluded = [f"{n} — {self._excluded[n]}" for n in s["donors"]
-                    if n != target and n not in offers and n in self._excluded]
+        details = out["details"]
+        details["excluded"] = {n: self._excluded[n] for n in s["donors"]
+                               if n != target and n not in offers and n in self._excluded}
+        excluded = [f"{n} — {reason}" for n, reason in details["excluded"].items()]
         if not offers:
             reasons.append("aucune donneuse disponible")
             reasons.extend(excluded or ["aucune autre planète donneuse configurée"])
@@ -310,7 +315,8 @@ class TransportPass(ExplorationPass):
         free: dict[str, Counter] = {}
         orders = plan(offers, missing, s["margin"], slots, available=free)
         if not orders:
-            reasons.append(refusal(offers, free, missing, slots))
+            details["maximum"] = self.bot.slots.seen().get("max")
+            reasons.append(refusal(offers, free, missing, slots, details=details))
             reasons.extend(excluded)
             if why:
                 reasons.append(why)
@@ -318,6 +324,8 @@ class TransportPass(ExplorationPass):
         for name, cargo in orders.items():
             sent, why = await self._send(name, target, coords, cargo, "FLEET", s["ships"], objective, s)
             if not sent:
+                if why == "envoi non confirmé":
+                    details["state"] = "uncertain"
                 why = f"{name} — {why}"
                 reasons.append(why)
                 if target in self.bookings:
@@ -398,16 +406,20 @@ class TransportPass(ExplorationPass):
         sentence = ", ".join(f"{qty} {name}" for name, qty in sent.items()) + f" de {donor} vers {target} ({METHODS[method]})"
         if self._purpose:
             sentence += f", pour {self._purpose}"
-        return await self._confirm_send(before, rates, at, sent, sentence)
+        context = {"target": target, "purpose": self._purpose, "origin": donor, "method": method}
+        return await self._confirm_send(before, rates, at, sent, sentence, context)
 
-    async def _confirm_send(self, before: dict, rates: dict, at: float, sent: dict[str, int], sentence: str) -> tuple[dict[str, int], str]:
+    async def _confirm_send(self, before: dict, rates: dict, at: float, sent: dict[str, int], sentence: str,
+                            context: dict | None = None) -> tuple[dict[str, int], str]:
         self._debit_note = "mesure indisponible"
         if await self._stock_debited(before, rates, at, sent):
             self._unconfirmed = 0
-            self.bot.log(f"Transport lancé : {sentence}.", event=True, kind="launch")
+            self.bot.log(f"Transport lancé : {sentence}.", event=True, kind="launch",
+                         transport={**context, "state": "sent", "cargo": sent} if context else None)
             return sent, ""
         self._unconfirmed += 1
-        self.bot.log(f"Clic de lancement fait ({sentence}) mais le débit des ressources n'a pas été constaté ({self._debit_note}). Départ incertain.", "warn", event=True, kind="attention")
+        self.bot.log(f"Clic de lancement fait ({sentence}) mais le débit des ressources n'a pas été constaté ({self._debit_note}). Départ incertain.",
+                     "warn", event=True, kind="attention", transport={**context, "state": "uncertain"} if context else None)
         if self._unconfirmed >= UNCONFIRMED_LIMIT:
             self.bot.transports.replace({**self.bot.transports.get(), "enabled": False})
             self.bot.log("Transport désactivé : deux envois de suite non confirmés. Vérifiez à l'écran avant de le réactiver.", "error", event=True, kind="attention")

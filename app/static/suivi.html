@@ -3,13 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BoLeryos | Suivi</title>
+  <title>BoLeryos | Journal</title>
   <link rel="icon" href="/static/favicon.ico?v=316" sizes="16x16 32x32 48x48">
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png?v=316">
   <link rel="icon" type="image/svg+xml" sizes="any" href="/static/favicon.svg?v=316">
   <link rel="stylesheet" href="/static/tokens.css">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/icons.css">
+  <link rel="stylesheet" href="/static/journal.css">
 </head>
 <body>
   <header class="top">
@@ -18,7 +19,7 @@
       <a href="/">Accueil</a>
       <a href="/ecran">Écran</a>
       <a href="/reglages">Réglages</a>
-      <a href="/suivi">Suivi</a>
+      <a href="/suivi">Journal</a>
       <a href="/outils">Outils</a>
     </nav>
     <button id="power" class="power off" type="button" aria-pressed="false">Bot : OFF</button>
@@ -41,7 +42,12 @@
       </div>
     </section>
     <section class="card" id="panel-log" aria-labelledby="log-title">
-      <h2 id="log-title">Journal</h2>
+      <div class="journal-heading">
+        <img src="/static/favicon.svg" width="36" height="36" alt="">
+        <h2 id="log-title">Journal</h2>
+        <span id="journal-scope"></span>
+        <span id="journal-date"></span>
+      </div>
       <div class="row">
         <label class="switch"><input type="checkbox" id="log-details"> Afficher les détails techniques</label>
         <label class="switch">Fonctionnalité
@@ -60,6 +66,7 @@
   </main>
   <script src="/static/instance.js"></script>
   <script src="/static/shell.js"></script>
+  <script src="/static/journal.js"></script>
   <script src="/static/suivi.js"></script>
 </body>
 </html>

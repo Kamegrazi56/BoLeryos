@@ -84,7 +84,7 @@ def test_every_page_has_the_same_navigation_and_the_general_bot_switch(ui):
     assert page.request.get(page.base + icon_path).ok
     for path in PAGES:
         page.goto(page.base + path)
-        assert [t.strip().lower() for t in page.locator("header.top nav a").all_inner_texts()] == ["accueil", "écran", "réglages", "suivi", "outils"]
+        assert [t.strip().lower() for t in page.locator("header.top nav a").all_inner_texts()] == ["accueil", "écran", "réglages", "journal", "outils"]
         tools_link = page.locator("header.top nav").get_by_role("link", name="Outils")
         assert tools_link.evaluate("link => getComputedStyle(link, '::before').maskImage") == (
             f'url("{page.base}{icon_path}")'

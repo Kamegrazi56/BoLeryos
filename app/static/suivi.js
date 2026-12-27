@@ -1,31 +1,52 @@
-// Page Suivi : le journal lisible du bot (connexion, scan des planètes, avertissements).
+// Page Journal : le journal lisible du bot (connexion, scan des planètes, avertissements).
 // Le plus récent en haut : ce que le bot vient de faire se lit sans descendre.
 const { el } = window.ui;
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------------------------------ journal
 let logs = [];
-function renderLog() {
+const labels = new Map();
+const rows = new Map();
+
+function heading() {
+  const instance = Instance.summary()?.instances.find(i => i.id === Instance.current());
+  $("log-title").textContent = instance ? "Journal de " + instance.name : "Journal";
+  $("journal-scope").textContent = labels.get($("log-feature").value) || "";
+}
+window.addEventListener("boleryos:instances", heading);
+
+function renderLog(reset = false) {
+  heading();
   const details = $("log-details").checked, level = $("log-level").value, feature = $("log-feature").value;
   const rank = { info: 0, warn: 1, error: 2 };
-  const shown = logs.filter((e) => (details || e.event) && (!level || (rank[e.level] ?? 0) >= rank[level]) && (!feature || e.feature === feature)).reverse();
+  const shown = logs.filter(e => (details || e.event) && (rank[e.level] ?? 0) >= (rank[level] ?? 0) && (!feature || e.feature === feature)).reverse();
   const box = $("log");
-  // En haut : on y reste pour voir arriver les nouvelles lignes. Plus bas (lecture de lignes anciennes) : les nouvelles
-  // lignes s'ajoutent au-dessus sans faire bouger ce qu'on lit.
-  const atTop = box.scrollTop <= 8;
-  const before = box.scrollHeight;
-  if (!shown.length) {
-    const empty = feature ? "Aucune ligne pour cette fonctionnalité." : details ? "Journal vide." : "Aucun événement important pour l'instant. Cochez « détails techniques » pour tout voir.";
-    box.replaceChildren(el("div", { className: "empty-state", textContent: empty }));
-    return;
+  const top = box.getBoundingClientRect().top;
+  const anchor = !reset && box.scrollTop > 8 && [...box.children].find(n => n.getBoundingClientRect().bottom > top);
+  const offset = anchor && anchor.getBoundingClientRect().top;
+  $("journal-date").textContent = shown.length ? Journal.date(shown[0]) : "";
+  // Réutiliser les nœuds conserve le focus, les détails ouverts et la sélection du texte.
+  const alive = new Set(logs.map(e => e.t));
+  for (const key of rows.keys()) if (!alive.has(key)) rows.delete(key);
+  const visible = new Set(shown.map(e => e.t));
+  for (const child of [...box.children]) if (!visible.has(child.logTime)) child.remove();
+  for (const [index, e] of shown.entries()) {
+    if (!rows.has(e.t)) {
+      const node = Journal.row(e, labels.get(e.feature));
+      node.logTime = e.t;
+      rows.set(e.t, node);
+    }
+    const node = rows.get(e.t);
+    if (box.children[index] !== node) box.insertBefore(node, box.children[index] || null);
   }
-  box.replaceChildren(...shown.map((e) => el("div", { className: `log-line ${e.level}` }, el("span", { className: "ts", textContent: e.ts }), el("span", { className: "log-text", textContent: e.msg }))));
-  if (atTop) box.scrollTop = 0;
-  else box.scrollTop += box.scrollHeight - before;
+  if (!shown.length) {
+    const empty = feature ? "Aucune ligne pour cette fonctionnalité." : details ? "Journal vide." : "Aucun événement important pour l’instant.";
+    box.append(el("div", { className: "empty-state", textContent: empty }));
+  }
+  if (anchor?.isConnected) box.scrollTop += anchor.getBoundingClientRect().top - offset;
+  else if (!anchor) box.scrollTop = 0;
 }
-$("log-details").addEventListener("change", renderLog);
-$("log-level").addEventListener("change", renderLog);
-$("log-feature").addEventListener("change", renderLog);
+for (const id of ["log-details", "log-level", "log-feature"]) $(id).addEventListener("change", () => renderLog(true));
 
 // Liste des fonctionnalités du bot (la fonctionnalité de test n'y figure que si elle est affichée dans Réglages).
 async function loadFeatures() {
@@ -35,19 +56,21 @@ async function loadFeatures() {
     const select = $("log-feature");
     for (const f of features) {
       if (f.id === "test" && !showTest) continue;
+      labels.set(f.id, f.label);
       select.append(el("option", { value: f.id, textContent: f.label }));
     }
   } catch { /* liste indisponible : le filtre reste sur « Toutes » */ }
 }
-loadFeatures();
 
 async function refresh() {
   try {
-    logs = (await (await fetch("/api/status?limit=400")).json()).logs;
-    renderLog();
-  } catch { /* le bot redémarre : on réessaie */ }
+    const response = await fetch("/api/status?limit=400");
+    if (!response.ok) return;
+    logs = (await response.json()).logs;
+  } catch { return; } // Le bot peut être en cours de redémarrage.
+  renderLog();
 }
-refresh();
+loadFeatures().then(refresh);
 setInterval(refresh, 2000);
 
 // ------------------------------------------------------------------------------------ captures d'écran des erreurs

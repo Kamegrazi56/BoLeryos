@@ -723,7 +723,8 @@ class ConstructionPass:
         if result["sent"] and not result["instant"]:
             self.bot.log(f"Transport en route vers {planet} : la construction sera retentée au prochain passage.", event=True)
         elif not result["sent"]:
-            self.bot.log(f"Transport : rien n'a pu être envoyé vers {planet}" + (f" ({result['note']})" if result["note"] else "") + ".", "warn", event=True)
+            self.bot.log(f"Transport : rien n'a pu être envoyé vers {planet}" + (f" ({result['note']})" if result["note"] else "") + ".",
+                         "warn", event=True, transport={**result["details"], "reason": result["note"].split(" ; ", 1)[0]})
         return result["instant"]
 
     async def _launch(self, planet: str, label: str, line: dict, tab: str, card: Card) -> str:
