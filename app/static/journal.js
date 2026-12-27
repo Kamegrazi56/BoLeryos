@@ -108,7 +108,7 @@
     const description = el("span", { className: "log-text" },
       el("span", { className: "journal-label" }, title, status), span("journal-preview", s.text));
     const time = el("time", { className: "ts", textContent: e.ts, title: date(e) });
-    const toggle = el("span", { className: "journal-toggle" }, span("closed", "Voir les détails"), span("opened", "Masquer les détails"));
+    const toggle = el("span", { className: "journal-toggle", title: "Afficher ou masquer les détails" });
     const head = el("summary", {}, time, description, toggle);
     const details = el("details", { className: "journal-entry " + s.tone }, head, content(e, s));
     return el("div", { className: "log-line " + e.level }, details);

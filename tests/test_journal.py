@@ -41,7 +41,7 @@ def test_journal_preserves_open_transport(ui) -> None:
     page.select_option("#log-level", "warn")
     assert page.locator(".journal-entry.ok").count() == 0
     assert row.locator(".journal-original").is_visible()
-    for width in (1280, 390, 320):
+    for width in (1280, 1050, 900, 390, 320):
         page.set_viewport_size({"width": width, "height": 850})
         assert page.locator("#log").evaluate("box => box.scrollWidth <= box.clientWidth")
         assert page.locator("#panel-log").bounding_box()["width"] <= width
@@ -55,14 +55,24 @@ def test_partial_transport_and_reading_position(ui) -> None:
             transport={**_blocked(), "state": "partial", "remaining": {"Fer": 7474972, "Cristal": 7483120}})
     for n in range(20):
         bot.log(f"Exploration {n}", event=True, feature="explorations")
+    page.set_viewport_size({"width": 1300, "height": 900})
     page.goto(page.base + "/suivi")
     row = page.locator(".journal-entry.warn").first
+    row.wait_for()
+    assert page.locator("#log").evaluate("""box => {
+        const bottom = box.getBoundingClientRect().bottom;
+        return [...box.children].filter(line => line.getBoundingClientRect().bottom <= bottom).length;
+    }""") >= 16
     row.locator("summary").first.click()
     assert "Transport partiel" in row.inner_text() and "NaN" not in row.inner_text()
     row.locator(".donor-stocks summary").first.click()
     assert "Réservé" in row.inner_text()
-    page.locator("#log").evaluate("box => box.scrollTop = 500")
     anchor = page.locator(".journal-preview").filter(has_text="Exploration 14")
+    anchor.evaluate("node => node.closest('.log-line').scrollIntoView({block: 'start'})")
+    assert anchor.evaluate("""node => {
+        const box = node.closest('#log');
+        return box.scrollTop > 0 && node.getBoundingClientRect().top >= box.getBoundingClientRect().top;
+    }""")
     top = anchor.bounding_box()["y"]
     bot.log("Nouvelle ligne", event=True, feature="explorations")
     page.get_by_text("Nouvelle ligne", exact=True).first.wait_for(timeout=6000)
