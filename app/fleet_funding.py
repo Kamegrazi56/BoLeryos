@@ -9,6 +9,8 @@ from math import ceil
 
 from .transports import RESOURCES, with_margin
 
+MAX_GROUPS = 4096
+
 
 @dataclass
 class Offer:
@@ -78,7 +80,7 @@ def _choose(offers: dict[str, Offer], free: dict[str, Counter], need: Counter,
         return full
     # Une autre combinaison peut suffire avec moins de missions disponibles.
     # Budget borné pour les grandes listes (jusqu’à 50 donneuses). En cas de doute, aucun vol.
-    for group in islice(combinations(names, slots), 4096):
+    for group in islice(combinations(names, slots), MAX_GROUPS):
         if sum(useful[n] for n in group) >= sum(need.values()):
             plan = _allocate(group, offers, free, need)
             if plan:
@@ -86,7 +88,8 @@ def _choose(offers: dict[str, Offer], free: dict[str, Counter], need: Counter,
     return {}
 
 
-def plan(offers: dict[str, Offer], missing: dict[str, float], margin: float, slots: int) -> dict[str, Counter]:
+def plan(offers: dict[str, Offer], missing: dict[str, float], margin: float, slots: int,
+         *, available: dict[str, Counter] | None = None) -> dict[str, Counter]:
     """La marge et le correctif d'affichage restent facultatifs, sans vol supplémentaire."""
     need = Counter({r: ceil(v) for r, v in missing.items() if v > 0})
     free = {name: offer.available(False) for name, offer in offers.items()}
@@ -112,4 +115,6 @@ def plan(offers: dict[str, Offer], missing: dict[str, float], margin: float, slo
                     room -= qty
                     extra[key] -= qty
         return result
+    if available is not None:
+        available.update(free)
     return {}

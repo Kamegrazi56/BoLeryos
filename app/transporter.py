@@ -29,6 +29,7 @@ from .explorations import METHODS
 from .explorer import CLEAR_MARK_JS, LAUNCH_STATE_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, TARGET_VALUE_JS, ExplorationPass
 from .numbers import norm, parse_amount
 from .fleet_funding import Offer, plan
+from .funding_diagnostics import quantities, refusal
 from .planets import GameUiError, Interrupted
 from .slots import MISSIONS_COUNT_JS, allowance
 from .transport_ships import FRET_JS, HOLD_JS, SHIP_ROWS_JS, fit_cargo, parse_available, parse_frets, parse_volume, pick_ships, transporters
@@ -120,6 +121,8 @@ class TransportPass(ExplorationPass):
         self.bookings: dict[str, tuple[str, int]] = {}
         self._lines: dict[str, list[dict]] = {}
         self._offers: dict[str, Offer | None] = {}
+        self._excluded: dict[str, str] = {}
+        self._debit_note = ""
         self._gave: set[str] = set()
         self._until: dict[str, float] = {}  # planète destinataire → heure avant laquelle on n'envoie plus rien
         self._arrivals: dict[str, float] = {}  # planète destinataire → heure (epoch) d'arrivée du dernier envoi spatial
@@ -143,6 +146,7 @@ class TransportPass(ExplorationPass):
         self.counter_errors.clear()
         self._lines = lines
         self._offers.clear()
+        self._excluded.clear()
         self._gave.clear()
         for name, (building, level) in list(self.bookings.items()):
             if not any(row["building"] == building and row["level"] >= level for row in lines.get(name, [])):
@@ -160,19 +164,24 @@ class TransportPass(ExplorationPass):
         lines = self._lines.get(name, [])
         end, cards = await self._construction_cards(name, lines)
         if end and end > time.time():
+            self._excluded[name] = "chantier en cours"
             return None
         raw = await self._stocks()
         if any(raw.get(key) is None for key in RESOURCES):
+            self._excluded[name] = "stock illisible " + ", ".join(k for k in RESOURCES if raw.get(k) is None)
             return None
         stocks = Counter({key: math.floor(raw[key]) for key in RESOURCES})
         first = None
         for line in lines:
             _, card = cards.get(norm(self._labels[line["building"]]), (None, None))
+            label = self._labels[line["building"]]
             if not card or card.level is None:
+                self._excluded[name] = f"{label} introuvable" if not card else f"niveau de {label} illisible"
                 return None
             if card.level >= line["level"]:
                 continue
             if not card.costs or None in card.costs.values():
+                self._excluded[name] = f"coût de {label} illisible"
                 return None
             cost = Counter({k: math.ceil(v) for k, v in card.costs.items()})
             if not cost - stocks or not card.disabled:
@@ -184,7 +193,14 @@ class TransportPass(ExplorationPass):
     async def _fleet_offers(self, target: str, settings: dict, missing: dict) -> dict[str, Offer]:
         offers = {}
         for name in settings["donors"]:
-            if name == target or name in self.bookings or self.bot.builder._occupied(name):
+            if name == target:
+                continue
+            if name in self.bookings or self.bot.builder._occupied(name):
+                if name in self.bookings:
+                    self._excluded[name] = "réservée pour un chantier"
+                else:
+                    state = self.bot.builder._states.get(name, {})
+                    self._excluded[name] = "transport en route" if (state.get("wait") or 0) > time.time() else "file occupée"
                 continue
             if name not in self._offers:
                 self._offers[name] = None
@@ -192,14 +208,20 @@ class TransportPass(ExplorationPass):
                     offer = await self._local_offer(name)
                     self._offers[name] = offer
                 except GameUiError as exc:
+                    self._excluded[name] = str(exc)
                     self.bot.log(f"Transport : {name} écartée ({exc}).", "warn", event=True)
             offer = self._offers[name]
-            if not offer or not (offer.available(True) & Counter(missing)):
+            if not offer:
+                continue
+            if not (offer.available(True) & Counter(missing)):
+                held = offer.stocks - offer.available(True)
+                self._excluded[name] = f"aucun surplus utile (stock {quantities(offer.stocks)}, réservé {quantities(held)})"
                 continue
             if not offer.capacity:
                 try:
                     offer.capacity = await self._fleet_capacity(name, settings["ships"])
                 except GameUiError as exc:
+                    self._excluded[name] = str(exc)
                     self.bot.log(f"Transport : {name} écartée ({exc}).", "warn", event=True)
             if offer.capacity:
                 offers[name] = offer
@@ -215,6 +237,10 @@ class TransportPass(ExplorationPass):
             if available.get(ship):
                 hold = self.bot.transport_ships.hold_of(ship) or await self._measure(ship)
                 capacity += available[ship] * (hold or 0)
+        if not capacity:
+            seen = {k: available.get(k, 0) for k in ships}
+            self._excluded[name] = (f"soute illisible ({quantities(seen)})" if any(seen.values())
+                                    else "aucun vaisseau disponible relevé parmi " + ", ".join(ships))
         return capacity
 
     async def supply(self, target: str, missing: dict[str, float], purpose: str = "",
@@ -224,19 +250,26 @@ class TransportPass(ExplorationPass):
         out = {"sent": {}, "instant": False, "note": ""}
         coords = self._coords(target)
         if not coords or target in self._gave or self.cooling(target):
-            out["note"] = "adresse inconnue, planète déjà donneuse ou en attente"
+            out["note"] = "adresse inconnue" if not coords else (
+                "planète déjà donneuse pendant ce passage" if target in self._gave else "délai entre envois en cours")
             return out
         reasons = []
         try:
             if s["method"] == "PILLARS":
                 await self._pillars(target, coords, missing, s, out, reasons)
             rest = Counter(missing) - Counter(out["sent"])
+            if rest and not s["ships"]:
+                reasons.append(f"reste {quantities(rest)}, aucun vaisseau configuré en secours")
             if rest and s["ships"]:
                 await self._fleet(target, coords, rest, objective, s, out, reasons)
         except GameUiError as exc:
             reasons.append(str(exc))
             self.bot.log(f"Transport : {exc}.", "warn", event=True, kind="failure")
         out["note"] = " ; ".join(reasons)
+        left = Counter(missing) - Counter(out["sent"])
+        if left and out["sent"]:
+            why = out["note"] or "cause non déterminée"
+            self.bot.log(f"Transport partiel vers {target} — reste {quantities(left)} pour {purpose}. {why}", event=True)
         if self.arrival(target):
             out["instant"] = False
         if not out["sent"] and not self.cooling(target):
@@ -249,6 +282,7 @@ class TransportPass(ExplorationPass):
             if not remaining:
                 break
             if name == target or name in self.bookings:
+                reasons.append(f"{name} — " + ("planète destinataire" if name == target else "réservée pour un chantier"))
                 continue
             if _closed_piliers(self.bot, name):
                 reasons.append(f"{name} : Piliers fermés")
@@ -265,18 +299,26 @@ class TransportPass(ExplorationPass):
     async def _fleet(self, target: str, coords: str, missing: dict, objective: tuple[str, int],
                      s: dict, out: dict, reasons: list) -> None:
         offers = await self._fleet_offers(target, s, missing)
+        excluded = [f"{n} — {self._excluded[n]}" for n in s["donors"]
+                    if n != target and n not in offers and n in self._excluded]
         if not offers:
             reasons.append("aucune donneuse disponible")
+            reasons.extend(excluded or ["aucune autre planète donneuse configurée"])
             return
         await self._open_transport("FLEET")
         slots, why = await self._room(target)
-        orders = plan(offers, missing, s["margin"], slots)
+        free: dict[str, Counter] = {}
+        orders = plan(offers, missing, s["margin"], slots, available=free)
         if not orders:
-            reasons.append("stocks, soutes ou places insuffisants pour couvrir les trois ressources" + (f" ({why})" if why else ""))
+            reasons.append(refusal(offers, free, missing, slots))
+            reasons.extend(excluded)
+            if why:
+                reasons.append(why)
             return
         for name, cargo in orders.items():
             sent, why = await self._send(name, target, coords, cargo, "FLEET", s["ships"], objective, s)
             if not sent:
+                why = f"{name} — {why}"
                 reasons.append(why)
                 if target in self.bookings:
                     self.bot.log(f"Transport vers {target} : {why}. Réserve conservée.", "warn", event=True, kind="failure")
@@ -303,6 +345,13 @@ class TransportPass(ExplorationPass):
         known = "temps de vol lu" if self._travel else "temps de vol illisible, 30 min comptées"
         self.bot.log(f"Transport spatial vers {target} : prochain envoi dans {round(wait / 60)} min ({known}, plus un délai aléatoire).", event=True)
 
+    @staticmethod
+    def _stock_refusal(remaining: dict, stocks: dict, wanted: dict) -> str:
+        unknown = [k for k in remaining if stocks.get(k) is None]
+        if unknown:
+            return "stock illisible — " + ", ".join(unknown)
+        return f"stock insuffisant pour le plan, prévu {quantities(remaining)}, mobilisable {quantities(wanted)}"
+
     async def _send(self, donor: str, target: str, coords: str, remaining: dict[str, int], method: str,
                     choice: list[str], objective: tuple[str, int] | None = None,
                     settings: dict | None = None) -> tuple[dict[str, int], str]:
@@ -313,11 +362,10 @@ class TransportPass(ExplorationPass):
         await self._open_transport(method)
         await self._select_planet(donor)
         await self._settle(donor)
-        wanted = _amounts(remaining, await self._stocks())
-        if method == "FLEET" and wanted != remaining:
-            return {}, "stock insuffisant pour le plan"
-        if not wanted:
-            return {}, "rien à envoyer (stock de la donneuse insuffisant)"
+        stocks = await self._stocks()
+        wanted = _amounts(remaining, stocks)
+        if not wanted or (method == "FLEET" and wanted != remaining):
+            return {}, self._stock_refusal(remaining, stocks, wanted)
         if not await self._pick_target(target, coords):
             return {}, f"destination {target} refusée par le jeu"
         go = page.locator(LAUNCH_IDS[method])
@@ -326,7 +374,7 @@ class TransportPass(ExplorationPass):
             return {}, why
         sent = await self._cargo_values(wanted)
         if method == "FLEET" and sent != remaining:
-            return {}, "la cargaison prévue ne tient plus"
+            return {}, f"cargaison prévue {quantities(remaining)}, saisie relue {quantities(sent)}"
         self._travel = parse_travel(await page.evaluate(TRAVEL_TIME_JS)) if method == "FLEET" else None
         before, rates, at = await self._stocks_timed()
         if method == "FLEET":
@@ -334,7 +382,7 @@ class TransportPass(ExplorationPass):
             current = Counter({k: v for k, v in before.items() if v is not None})
             reserve = Counter() if offer.flexible and offer.reserve - current else offer.reserve
             if any((before.get(k) or 0) < q + reserve[k] for k, q in sent.items()):
-                return {}, "réserve locale insuffisante"
+                return {}, f"stock lu {quantities(before)}, envoi {quantities(sent)}, réserve requise {quantities(reserve)}"
         await self._guard()
         await human.think(self.settings)
         if method == "FLEET":
@@ -353,12 +401,13 @@ class TransportPass(ExplorationPass):
         return await self._confirm_send(before, rates, at, sent, sentence)
 
     async def _confirm_send(self, before: dict, rates: dict, at: float, sent: dict[str, int], sentence: str) -> tuple[dict[str, int], str]:
+        self._debit_note = "mesure indisponible"
         if await self._stock_debited(before, rates, at, sent):
             self._unconfirmed = 0
             self.bot.log(f"Transport lancé : {sentence}.", event=True, kind="launch")
             return sent, ""
         self._unconfirmed += 1
-        self.bot.log(f"Clic de lancement fait ({sentence}) mais le débit des ressources n'a pas été constaté.", "warn", event=True, kind="attention")
+        self.bot.log(f"Clic de lancement fait ({sentence}) mais le débit des ressources n'a pas été constaté ({self._debit_note}). Départ incertain.", "warn", event=True, kind="attention")
         if self._unconfirmed >= UNCONFIRMED_LIMIT:
             self.bot.transports.replace({**self.bot.transports.get(), "enabled": False})
             self.bot.log("Transport désactivé : deux envois de suite non confirmés. Vérifiez à l'écran avant de le réactiver.", "error", event=True, kind="attention")
@@ -405,7 +454,9 @@ class TransportPass(ExplorationPass):
                 hold[name] = self.bot.transport_ships.hold_of(name) or await self._measure(name) or 0
         counts, room = pick_ships(chosen, available, hold, sum(wanted.values()))
         if not counts:
-            return {}, "aucun des vaisseaux choisis n'est disponible sur la planète (ou leur soute est inconnue)"
+            if hold:
+                return {}, f"soute inutilisable pour {quantities(wanted)} (capacités {quantities(hold)})"
+            return {}, "aucun vaisseau disponible relevé parmi " + ", ".join(chosen)
         return await self._load(counts, room, wanted, go)
 
     async def _load(self, counts: dict[str, int], room: int, wanted: dict[str, int], go) -> tuple[dict[str, int], str]:
@@ -563,15 +614,20 @@ class TransportPass(ExplorationPass):
         """Attendre le compteur après l'ouverture du formulaire, sans reprendre une ancienne valeur."""
         deadline = time.monotonic() + COUNTER_WAIT_SECONDS
         previous = None
+        readings: set[tuple[int, int]] = set()
         while time.monotonic() < deadline:
             await self._guard()
             count = await self.page.evaluate(TRANSPORT_COUNT_JS)
             if count and count == previous:
                 return count
+            if count:
+                readings.add(tuple(count))
             previous = count
             await asyncio.sleep(0.25)
         self.counter_errors.add(target)
-        raise GameUiError(f"compteur de missions illisible ou instable, transport vers {target} suspendu")
+        detail = "aucune valeur exploitable" if not readings else "lectures non stabilisées " + ", ".join(
+            f"{active}/{limit}" for active, limit in sorted(readings))
+        raise GameUiError(f"compteur de missions illisible après {COUNTER_WAIT_SECONDS:g} s ({detail}), transport vers {target} suspendu")
 
     async def _room(self, target: str | None = None) -> tuple[int, str]:
         count = await self._transport_count(target) if target else await self.page.evaluate(MISSIONS_COUNT_JS)
@@ -628,14 +684,21 @@ class TransportPass(ExplorationPass):
     async def _stock_debited(self, before: dict, rates: dict, at: float, sent: dict[str, int]) -> bool:
         """Le plus gros envoi doit avoir baissé le stock de la donneuse (la production seule ne l'explique pas)."""
         if not sent:
+            self._debit_note = "aucune cargaison à vérifier"
             return False
         key = max(sent, key=lambda k: sent[k])
         if before.get(key) is None:
+            self._debit_note = f"stock initial de {key} illisible"
             return False
         end = time.monotonic() + 8.0
+        now = None
         while time.monotonic() < end:
             now = (await self._stocks()).get(key)
             if now is not None and debit_seen(before[key], now, sent[key], rates.get(key, 0.0), time.monotonic() - at):
                 return True
             await asyncio.sleep(0.3)
+        last = "illisible" if now is None else str(now)
+        rate = f"{rates[key]:.1f}/s" if key in rates else "inconnue"
+        self._debit_note = (f"{key} avant {before[key]}, dernière lecture {last}, envoi attendu {sent[key]}, "
+                            f"production estimée {rate}, contrôle sur 8 s")
         return False

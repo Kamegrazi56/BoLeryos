@@ -161,7 +161,8 @@ LAUNCH_STATE_JS = """() => {
   leaves.forEach((e, i) => {
     if (/^(Énergie requise|RT requis|Réserves de Trame|Équipage requis|Coût estimé)$/i.test(text(e)) && leaves[i + 1]) facts.push(text(e) + ' ' + text(leaves[i + 1]));
   });
-  return { buttons: [...new Set(buttons)].slice(0, 4), facts: facts.slice(0, 4) };
+  const refus = leaves.map(text).filter(t => t.length < 100 && /^(aucune unité sélectionnée|ressources insuffisantes|énergie insuffisante|cible invalide|équipage insuffisant|soute insuffisante|réserves de trame insuffisantes)[.!]?$/i.test(t));
+  return { buttons: [...new Set(buttons)].slice(0, 4), facts: [...new Set([...refus, ...facts])].slice(0, 5) };
 }"""
 
 UNITS_SUM_JS = "() => [...document.querySelectorAll('main input[aria-label^=\"Quantité \"]')].reduce((s, i) => s + (Number(i.value) || 0), 0)"

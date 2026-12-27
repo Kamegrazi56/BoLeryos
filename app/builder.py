@@ -21,10 +21,13 @@ import asyncio
 import time
 from datetime import datetime
 
+from playwright.async_api import Error as PlaywrightError
+
 from . import hangars, human, interruptions
 from .constructions import BUILDINGS, MODE_ORDER, mode_of
 from .durations import parse_duration  # noqa: F401 - réexporté : d'autres modules l'importent d'ici
 from .numbers import norm, parse_amount
+from .diagnostics import disabled_reason
 from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
 from .queue_clock import read_queue_end
@@ -183,6 +186,7 @@ class Card:
     def __init__(self, raw: dict) -> None:
         self.name: str = raw["name"]
         self.level: int | None = raw["level"]
+        self.reason: str = raw.get("reason", "bouton Améliorer grisé")
         self.disabled: bool = bool(raw["disabled"])
         self.costs = {k: _amount(v) for k, v in raw["costs"].items()}
         self.duration_s = parse_duration(raw["duration"])
@@ -231,6 +235,14 @@ class ConstructionPass:
     async def _stocks(self) -> dict[str, float | None]:
         raw = await self._eval(READ_STOCKS_JS)
         return {k: _amount(v) for k, v in raw.items()}
+
+    async def _blocked_card(self, planet: str, label: str, costs: dict, reason: str) -> None:
+        # Lecture facultative : elle ne doit pas interrompre le traitement des autres lignes.
+        try:
+            stocks = {k: _amount(v) for k, v in (await self.page.evaluate(READ_STOCKS_JS)).items()}
+        except (PlaywrightError, GameUiError, Interrupted):
+            stocks = {}
+        self.bot.log(f"{label} sur {planet} — {disabled_reason(costs, stocks, reason)}.", event=True)
 
     async def _stocks_timed(self) -> tuple[dict[str, float | None], dict[str, float], float]:
         """Stocks juste avant un clic, avec la production par seconde de chaque ressource et l'heure de la lecture."""
@@ -639,8 +651,11 @@ class ConstructionPass:
             label = self._labels[line["building"]]
             found = cards.get(norm(label))
             if found is None:
+                self.bot.log(f"Construction sur {planet} — carte {label} introuvable.", event=True)
                 continue
             tab, card = found
+            if card.level is None:
+                self.bot.log(f"{label} sur {planet} — niveau illisible.", event=True)
             if card.level is None or card.level >= line["level"]:
                 continue
             cool = self._cooldown.get((planet, line["building"]), 0.0)
@@ -654,7 +669,9 @@ class ConstructionPass:
                 continue
             if card.disabled:
                 lacking = True
-                if not after_transport:
+                if after_transport:
+                    await self._blocked_card(planet, label, card.costs, "Améliorer encore grisé après retour sur la planète")
+                else:
                     arrived = await self._supplied(planet, label, card, line["building"])
                     if self.bot.transporter.arrival(planet):
                         self._note_unlaunched(planet, True, 0)
@@ -686,13 +703,19 @@ class ConstructionPass:
     async def _supplied(self, planet: str, label: str, card: Card, building: str) -> bool:
         """Option « transporter les ressources manquantes » : envoie ce qui manque à cet instant pour payer la carte.
         Vrai si des ressources sont arrivées tout de suite (Piliers) et que la construction peut être retentée."""
-        if not self.bot.transports.get()["enabled"] or self.bot.transporter.cooling(planet):
+        enabled = self.bot.transports.get()["enabled"]
+        if not enabled or self.bot.transporter.cooling(planet):
+            why = "transport désactivé" if not enabled else "délai entre deux transports en cours"
+            await self._blocked_card(planet, label, card.costs, f"Améliorer grisé, {why}")
             return False
         stocks = await self._stocks()
-        if any(v is None or stocks.get(k) is None for k, v in card.costs.items()):
+        if not card.costs or any(v is None or stocks.get(k) is None for k, v in card.costs.items()):
+            why = disabled_reason(card.costs, stocks, "coût incomplet")
+            self.bot.log(f"{label} sur {planet} — {why}.", event=True)
             return False
         missing = shortfall(card.costs, stocks)
         if not missing:
+            self.bot.log(f"{label} sur {planet} — Améliorer grisé malgré les stocks affichés suffisants, cause inconnue.", event=True)
             return False  # grisé pour une autre raison (construction en cours, énergie…) : rien à transporter
         self.bot.log(f"Transport : il manque {', '.join(f'{round(v)} {k}' for k, v in missing.items())} pour {label} sur {planet}.", event=True)
         level = (card.level or 0) + 1

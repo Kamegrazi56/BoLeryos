@@ -186,9 +186,10 @@ class CombatRecyclePass(FoundryPages):
             if not counts:
                 return self._close(job, "skipped", f"aucun recycleur sur « {job['source']} »")
             await self.fill_target(job["target"])
+            requested = _counts_text(counts)
             counts = {unit: n for unit, n in (await self.set_counts(counts)).items() if n > 0}
             if not counts:
-                return self._close(job, "failed", "quantités refusées par le jeu")
+                return self._close(job, "failed", f"aucune quantité retenue par le jeu pour {requested}")
             if job["depart_at"] - time.time() > 0.5:
                 await self.arm_launch()
             await self._wait_until(job["depart_at"])
@@ -217,6 +218,6 @@ class CombatRecyclePass(FoundryPages):
         clicked = time.time()
         await self.click_launch()
         if not await self.confirm_sent(stock, counts):
-            return self._close(job, "failed", "clic fait mais le stock n'a pas baissé (départ non constaté)")
+            return self._close(job, "failed", f"départ non confirmé après le clic — envoi {_counts_text(counts)}, stock initial {_counts_text(stock)}, aucune baisse constatée")
         note = f"{_counts_text(counts)} envoyés à {_hms(clicked)} (combat à {_hms(job['combat_at'])}, {clicked - job['combat_at']:+.0f} s)"
         self._close(job, "sent", note, counts=counts, sent_at=clicked)

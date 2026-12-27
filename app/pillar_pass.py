@@ -256,4 +256,5 @@ class PillarPass(ConstructionPass):
         cancel = confirm.get_by_role("button", name="Annuler", exact=True)
         if await confirm.count() and await cancel.count():
             await human.click(page, cancel.first, self.settings)  # fenêtre restée ouverte : on n'insiste pas
-        return await self._fail(change, "le jeu n'a pas lancé le changement" + (f" ({' ; '.join(messages)})" if messages else ""))
+        return await self._fail(change, f"aucun changement constaté après {CONFIRM_WAIT_SECONDS:g} s" +
+                                (f" ({' ; '.join(messages)})" if messages else ", aucun motif lisible"))

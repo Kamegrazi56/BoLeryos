@@ -24,7 +24,8 @@ from .builder import UNCONFIRMED_LIMIT
 from .excavation_event_pass import ExcavationEventMixin
 from .excavation_sync import DEFER, GO, decide, late_mira, measure_cut, new_cycle, next_wake, serving_order, site_reserve
 from .excavations import DURATIONS, SITES_KEPT, describe, slots
-from .explorer import CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass, describe_view, formula_distance
+from .diagnostics import launch_reason
+from .explorer import LAUNCH_STATE_JS, CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass, describe_view, formula_distance
 from .long_excavation import longer_duration
 from .planets import GameUiError, Interrupted
 
@@ -680,7 +681,7 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
             return None
         go = page.get_by_role("button", name=LAUNCH_NAME)
         if not await wait_enabled(go):  # le jeu valide l'équipe et les coûts un instant après la saisie
-            self._skip(planet, "« Lancer la fouille » reste grisé (unités, énergie ou RT insuffisants, ou site déjà fouillé)")
+            self._skip(planet, f"« Lancer la fouille » indisponible — {await launch_reason(page, LAUNCH_STATE_JS)}")
             return None
         before = await self._counters()
         await self._guard()

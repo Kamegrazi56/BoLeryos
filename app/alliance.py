@@ -210,6 +210,8 @@ class TokenPass(ConstructionPass):
             for _ in range(min(int(amount), tokens[0])):
                 last = await self._give("one", 1, (await self._eval(TOKENS_JS) or [0])[0])
                 if not last.startswith("1 jeton"):
+                    if given:
+                        self.bot.log(f"Alliance — don interrompu après {given}/{amount} jeton(s), {last}.", event=True)
                     break
                 given += 1
                 await human.think(self.settings)
@@ -248,6 +250,7 @@ class TokenPass(ConstructionPass):
             await human.click(page, page.locator(f"[{MARK}]").first, self.settings)
         finally:
             await page.evaluate(CLEAR_JS, MARK)
+        now = None
         end = time.monotonic() + CONFIRM_SECONDS
         while time.monotonic() < end:
             now = await self._eval(TOKENS_JS)
@@ -256,5 +259,7 @@ class TokenPass(ConstructionPass):
                 self.bot.log(f"Alliance : {given} jeton(s) donné(s) à {info['name']} (jetons {now[0]}/{now[1]}).", event=True, kind="launch")
                 return f"{given} jeton(s) donné(s) à {info['name']}"
             await asyncio.sleep(0.3)
-        self.bot.log(f"Alliance : clic sur « {'Max.' if kind == 'max' else '+1 jeton'} » fait mais le compteur de jetons n'a pas bougé.", "warn", event=True, kind="attention")
-        return "don non confirmé (le compteur de jetons n'a pas bougé)"
+        after = now[0] if now else "illisible"
+        note = f"don non confirmé pour {info['name']} (avant {before}, don attendu {expected}, dernière lecture {after})"
+        self.bot.log(f"Alliance — {note}.", "warn", event=True, kind="attention")
+        return note

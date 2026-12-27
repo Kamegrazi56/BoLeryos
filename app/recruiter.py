@@ -95,7 +95,9 @@ _READ_CARDS_JS = (
     const buttons = [...card.querySelectorAll('button')];
     const go = buttons.find((b) => /^__VERBE__\\b/i.test(buttonLabel(b)));
     const max = buttons.find((b) => /^(max|quantité maximale)/i.test(buttonLabel(b)));
-    return { name: text(h), owned, costs, duration, can: !!go && !!max && __GO_OK__ && !max.disabled };
+    const reason = !go ? 'bouton de lancement absent' : !max ? 'bouton MAX absent' :
+      max.disabled ? 'bouton MAX grisé' : 'bouton de lancement grisé';
+    return { name: text(h), owned, costs, duration, reason, can: !!go && !!max && __GO_OK__ && !max.disabled };
   });
   return { cards, queue };
 }"""
@@ -162,6 +164,7 @@ class PopCard:
     unit_seconds: float | None  # durée d'UNE unité
     can: bool  # boutons MAX et « Recruter » présents et actifs
     unreadable: list[str] = field(default_factory=list)
+    reason: str = "commande inactive"
 
 
 def parse_card(raw: dict, queued: int) -> PopCard:
@@ -175,7 +178,8 @@ def parse_card(raw: dict, queued: int) -> PopCard:
             costs[COST_KEYS[key]] = parse_amount(value)
         except ValueError:
             unreadable.append(f"{key}: {value}")
-    return PopCard(raw["name"], owned, queued, costs, parse_duration(raw.get("duration") or ""), bool(raw.get("can")), unreadable)
+    return PopCard(raw["name"], owned, queued, costs, parse_duration(raw.get("duration") or ""), bool(raw.get("can")),
+                   unreadable, raw.get("reason", "commande inactive"))
 
 
 @dataclass
@@ -348,11 +352,15 @@ class PopulationPass(ConstructionPass):
         if card.unreadable or not card.costs:
             self.bot.log(f"Population : « {pop.label} » sur {planet} : valeur illisible ({(card.unreadable or ['coût'])[0]}), rien recruté.", "warn", event=True, kind="failure")
             return None
-        if card.queued > 0 or not card.can:  # déjà en cours d'entraînement, ou boutons inactifs (rien de payable)
-            why = f"{card.queued} déjà en cours d'entraînement" if card.queued > 0 else "boutons MAX ou Recruter inactifs (rien de payable ?)"
-            self.bot.log(f"Population : « {pop.label} » sur {planet} : rien lancé ({why}).")
+        if not card.can and not card.queued:
+            await self._blocked_card(planet, pop.label, card.costs, card.reason)
+            return None
+        if card.queued > 0:
+            why = f"{card.queued} déjà en cours d'entraînement"
+            self.bot.log(f"Population : « {pop.label} » sur {planet} : rien lancé ({why}).", event=True)
             return None
         if line["mode"] == "target" and card.owned is None:
+            self.bot.log(f"{pop.label} sur {planet} — effectif actuel illisible, cible non vérifiable.", event=True)
             return None
         wanted = self._wanted(line, card)
         if wanted == 0:
@@ -376,8 +384,10 @@ class PopulationPass(ConstructionPass):
             await human.think(self.settings)
             await human.click(page, box.get_by_role("button", name=re.compile(r"^(MAX|Quantité maximale)", re.I)).first, self.settings)
             await asyncio.sleep(0.3)
-            affordable = parse_count(await quantity.input_value()) or 0
-            if affordable < 1:
+            affordable = parse_count(await quantity.input_value())
+            if affordable is None or affordable < 1:
+                reason = "quantité MAX illisible" if affordable is None else "quantité MAX à zéro"
+                await self._blocked_card(planet, pop.label, card.costs, reason)
                 await clear_quantity(quantity)
                 return None  # pas de quoi payer une seule unité
             qty = affordable if wanted is None else min(wanted, affordable)
@@ -389,7 +399,10 @@ class PopulationPass(ConstructionPass):
                 await clear_quantity(quantity)
                 raise GameUiError(f"la quantité saisie pour {pop.label} n'est pas celle demandée")
             go = box.get_by_role("button", name=re.compile(r"^Recruter\b", re.I)).first
-            if not await go.count() or not await go.is_enabled():
+            present = await go.count()
+            if not present or not await go.is_enabled():
+                why = "absent" if not present else "grisé"
+                self.bot.log(f"{pop.label} sur {planet} — bouton de lancement {why} pour {qty} unité(s).", event=True)
                 await clear_quantity(quantity)
                 return None
             await self._guard()

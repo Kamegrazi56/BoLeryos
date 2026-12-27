@@ -26,7 +26,8 @@ import time
 from . import human
 from .builder import UNCONFIRMED_LIMIT
 from .excavator import stable_read, wait_enabled, wait_missions_loaded
-from .explorer import CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass
+from .diagnostics import launch_reason
+from .explorer import LAUNCH_STATE_JS, CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass
 from .mining_search import MiningSearch
 from .minings import DRILLS, RESOURCES
 from .planets import GameUiError, Interrupted
@@ -267,7 +268,7 @@ class MiningPass(ExplorationPass):
             return drill
         go = page.get_by_role("button", name=LAUNCH_NAME)
         if not await wait_enabled(go, 8.0):
-            self.bot.log(f"Forages : « Lancer la flotte » reste grisé depuis {planet} ({DRILLS[drill]}, Mineurs, Éther ou places de forage ?).", "warn", event=True)
+            self.bot.log(f"Forages : « Lancer la flotte » reste grisé depuis {planet} ({DRILLS[drill]}) — {await launch_reason(page, LAUNCH_STATE_JS)}.", "warn", event=True)
             return None
         await self._guard()
         await human.think(self.settings)

@@ -69,6 +69,7 @@ READ_SHIPS_JS = (
     const dur = [...art.querySelectorAll('span')].find((s) => !s.hasAttribute('aria-label') && DURATION.test(text(s)));
     const max = [...art.querySelectorAll('button')].find((b) => text(b) === 'MAX');
     return { name: shipName(svc), kind, owned, costs, duration: dur ? text(dur) : '', can: !!max && !max.disabled,
+             reason: !max ? "bouton MAX absent" : "bouton MAX grisé",
              mode: construction.getAttribute('aria-pressed') === 'true' ? 'construction' : 'assemblages' };
   });
   return { cards };
@@ -103,6 +104,7 @@ READ_COMPONENTS_JS = (
     const go = [...row.querySelectorAll('button')].find((b) => (b.getAttribute('title') || '') === 'Produire');
     const max = [...row.querySelectorAll('button')].find((b) => text(b) === 'MAX');
     return { name: componentName(row), owned: own ? own.replace(/^×\\s*/, '') : null, costs, duration: dur ? text(dur) : '',
+             reason: !go ? "bouton Produire absent" : !max ? "bouton MAX absent" : "bouton MAX grisé",
              can: !!go && !!max && !max.disabled };
   });
   return { cards };

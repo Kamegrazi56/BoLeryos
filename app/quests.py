@@ -26,6 +26,7 @@ from .excavations import slots as excavation_slots
 from .quest_fiches import FORECAST_TYPES, Capacity, ends_capacity, excavation_capacity, exploration_capacity, gains_verdict, judge
 from .quest_plans import REGEN_MINUTES, make_online, parse_hours, target_of, verdict
 from .quest_points import POINTS_KEYS, judge_points
+from .quest_settings import QuestSettings
 
 MISSIONS_PATH = "missions"
 PAGE_WAIT_SECONDS = 10.0
@@ -185,6 +186,47 @@ def _signature(board: dict) -> str:
     return repr((board["accepted"], board["rerolls"], board["occupied"], [(c["title"], c["status"]) for c in board["cards"]]))
 
 
+def idle_reason(board: dict, enabled: set[str], method: str, settings: QuestSettings, verdicts: dict) -> str:
+    """Précise les limites du tableau et les filtres quand aucune action n'a été choisie."""
+    limits = {"accepted": ("acceptations", MAX_ACCEPTED), "occupied": ("places occupées", MAX_OCCUPIED)}
+    missing = [k for k in (*limits, "rerolls") if board[k] is None]
+    if missing:
+        labels = {"accepted": "acceptations", "occupied": "places occupées", "rerolls": "actualisations"}
+        return "compteur illisible — " + ", ".join(labels[k] for k in missing)
+    full = [f"{label} {board[key]}/{maximum}" for key, (label, maximum) in limits.items() if board[key] >= maximum]
+    if full:
+        return "limite atteinte — " + ", ".join(full)
+    reasons = []
+    for card in board["cards"]:
+        title = card["title"]
+        if card["status"].casefold() != "disponible":
+            continue
+        kind = kind_of(title)
+        if not kind:
+            why = "type inconnu"
+        elif kind.key in NEVER_ACCEPTED or kind.key not in settings.accepts():
+            why = "acceptation exclue"
+        elif not _can(card, "Accepter"):
+            why = "Accepter indisponible"
+        elif level_of(card) in settings.levels_off().get(kind.key, []):
+            why = "couleur désactivée"
+        elif kind.features and not enabled.intersection(kind.features):
+            why = "aucune fonctionnalité requise active"
+        elif kind.exploration_method and kind.exploration_method != method:
+            why = "méthode d’exploration incompatible"
+        else:
+            why = "conditions de faisabilité non remplies"
+        if kind and kind.key in settings.rerolls():
+            if board["rerolls"] >= MAX_REROLLS:
+                why += ", limite d’actualisations atteinte"
+            elif verdicts.get(title) == "wait":
+                why += ", actualisation en attente"
+            elif not _can(card, "Actualiser"):
+                why += ", Actualiser indisponible"
+        reasons.append(f"{title} — {why}")
+    return " ; ".join(reasons) or "aucune carte disponible"
+
+
 def summary(board: dict) -> str:
     return f"{board['accepted']}/{MAX_ACCEPTED} acceptées, {board['rerolls']}/{MAX_REROLLS} actualisations, {board['occupied']}/{MAX_OCCUPIED} occupées"
 
@@ -227,6 +269,8 @@ class QuestPass(ConstructionPass):
                 action = decide(board, enabled, method, settings.accepts(), settings.rerolls(), verdicts, settings.priority(),
                                 settings.levels_off(), settings.order_mode())
                 if action is None:
+                    if not any(counts.values()):
+                        self.bot.log(f"Quêtes — {idle_reason(board, enabled, method, settings, verdicts)}.", event=True)
                     break
                 card_before = next((c for c in board["cards"] if c["title"] == action.title), {})  # le jeu change le titre d'une carte de points une fois acceptée
                 board = await self._apply(action, board)
@@ -554,7 +598,7 @@ class QuestPass(ConstructionPass):
                 await human.micro(self.settings)
                 return board
             await asyncio.sleep(0.25)
-        raise GameUiError(f"clic sur « {action.verb} » (« {action.title} ») sans effet visible")
+        raise GameUiError(f"clic sur « {action.verb} » (« {action.title} ») sans effet visible après {timeout:g} s")
 
     async def observe(self) -> str:
         """Relevé seul : ouvre Missions › Quêtes, note les cartes (type, gain d'XP, objectif) et ne clique sur aucun bouton d'action."""

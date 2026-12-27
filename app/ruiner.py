@@ -353,14 +353,14 @@ class RuinPass(RuinPages):
             travel = self.travel_of(await self.read_dialog())
             if arrives_in_time(travel, info[address]["expire_s"], settings["margin_s"]) is False:
                 await self.close_dialog()
-                return {"status": "skipped", "why": "arriverait après l'expiration"}
+                return {"status": "skipped", "why": f"depuis {planet}, trajet {travel} s + marge {settings['margin_s']} s, expiration dans {info[address]['expire_s']} s"}
             outcome = await self.launch_fleet()
         except GameUiError as exc:
             await self._abandon()
             return {"status": "failed", "why": str(exc)}
         if outcome != "launched":
             await self._abandon()
-            return {"status": "failed", "why": outcome}
+            return {"status": "failed", "why": f"{planet}, {quantity} × {unit} — {outcome}"}
         self.bot.log(f"Recyclage lancé : {quantity} × {unit} de « {planet} » vers la ruine {address}.", event=True, kind="launch")
         return {"status": "launched", "planet": planet, "count": quantity, "unit": unit, "at": time.time(), "travel_s": travel}
 

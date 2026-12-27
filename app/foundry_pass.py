@@ -177,6 +177,7 @@ class FoundryPass(FoundryPages):
             if not counts:
                 return {**entry, "status": "skipped", "note": "plus de recycleurs sur la planète"}
             await self.fill_target(target)
+            requested = _counts_text(counts)
             counts = {unit: n for unit, n in (await self.set_counts(counts)).items() if n > 0}
             travel = await self.read_travel()
         except GameUiError as exc:
@@ -271,7 +272,7 @@ class FoundryPass(FoundryPages):
                 return {"status": "failed", "note": f"cible {target} non acceptée par le champ « Cible »"}
             counts = {unit: n for unit, n in (await self.set_counts(counts)).items() if n > 0}
             if not counts:
-                return {"status": "failed", "note": "quantités refusées par le jeu"}
+                return {"status": "failed", "note": f"aucune quantité retenue par le jeu pour {requested}"}
             travel = await self._travel_now(planet, armed)
             if travel is None:
                 return {"status": "failed", "counts": counts, "note": f"trajet illisible : « {await self.blocked_reason()} »"}
@@ -318,7 +319,7 @@ class FoundryPass(FoundryPages):
         clicked = time.time()
         await self.click_launch()
         if not await self.confirm_sent(stock, counts):
-            return {"status": "failed", "counts": counts, "note": "clic fait mais le stock n'a pas baissé (départ non constaté)"}
+            return {"status": "failed", "counts": counts, "note": f"départ non confirmé après le clic — envoi {_counts_text(counts)}, stock initial {_counts_text(stock)}, aucune baisse constatée"}
         gap = clicked + travel - arrive_at  # écart d'arrivée par rapport à l'heure voulue (positif : en retard)
         self.bot.log(f"Fonderie : {_counts_text(counts)} de « {name} » envoyés vers {target} à {_hms(clicked)} (départ prévu {_hms(depart_at)}) ; "
                      f"arrivée {gap:+.1f} s par rapport à l'heure voulue {_hms(arrive_at)}"

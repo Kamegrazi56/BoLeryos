@@ -267,7 +267,7 @@ class FleetPass(ConstructionPass):
             cards = await self._settled_cards()
             fleet = match_fleet([build_fleet(c, time.time()) for c in cards], recall["fleet"]["key"], recall["fleet"].get("arrival_at"))
         if fleet is None:
-            return self._finish(recall, "failed", "flotte introuvable dans les Capteurs (déjà rentrée ou arrivée ?)")
+            return self._finish(recall, "failed", f"flotte introuvable après deux lectures des Capteurs ({len(cards)} mouvement(s) à la dernière lecture), cause inconnue")
         if recall.get("fleet_save"):
             same = [c for c in cards if build_fleet(c, time.time())["key"] == recall["fleet"]["key"]]
             if len(same) != 1:

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import log_context
+from .diagnostics import technical_error
 from .bot_state import BotState
 from .engine import describe_unsupported
 from .fleets import when
@@ -225,6 +226,8 @@ class Scheduler:
                 return False
             reason = self._blocker()
             if reason:
+                if self.waiting != reason:
+                    self.bot.log(f"« {feature.label} » en attente avant démarrage — {reason}", event=True, feature=feature.id)
                 self.waiting = reason
                 return False
             self.waiting = ""
@@ -233,20 +236,23 @@ class Scheduler:
 
     async def _attempt(self, feature: Feature) -> tuple[str, bool]:
         """Un essai du passage : bonus d'activité au début, puis la fonctionnalité."""
+        step = "vérification du moteur"
         try:
             engine = getattr(self.bot, "engine", None)
             if engine is not None and not engine.supports(feature.id):  # moteur de l'instance sans cette fonctionnalité
                 return describe_unsupported(engine, feature.label), True
             claim = getattr(self.bot, "claim_bonus", None)
             if claim is not None and not (feature.id == "fleets" and self._save_due()):  # bonus d'activité récupéré au début de chaque action, quelle que soit la planète
+                step = "récupération du bonus"
                 await claim()
+            step = f"exécution de {feature.label}"
             return await feature.run(self.bot), True
         except IncompletePass as exc:
             return str(exc), False
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - une fonctionnalité en échec ne doit pas arrêter les autres
-            return f"erreur technique ({type(exc).__name__})", False
+            return technical_error(exc, step), False
 
     async def _recovery_screen(self) -> bool:
         check = getattr(self.bot, "recovery_screen", None)
@@ -327,7 +333,8 @@ class Scheduler:
         joueur), au plus tôt dans une minute, au plus tard à la vérification de secours."""
         try:
             due = feature.next_due(self.bot) if feature.next_due else None
-        except Exception:  # noqa: BLE001 - heure illisible : vérification de secours
+        except Exception as exc:
+            self.bot.log(technical_error(exc, f"{feature.label} — heure de relance indisponible, contrôle de secours"), event=True, feature=feature.id)
             due = None
         fallback = self._recheck_seconds(feature)
         if due is None:
@@ -344,7 +351,8 @@ class Scheduler:
         try:
             due = feature.next_due(self.bot) if feature.next_due else None
             waits = True if feature.needs_loop is None else bool(feature.needs_loop(self.bot))
-        except Exception:  # noqa: BLE001 - heure illisible : minuteur du joueur
+        except Exception as exc:
+            self.bot.log(technical_error(exc, f"{feature.label} — heure de relance indisponible, minuteur du joueur"), event=True, feature=feature.id)
             return loop
         if due is None:
             return loop
@@ -355,7 +363,8 @@ class Scheduler:
         """Vérification de secours choisie par le joueur, en secondes ; 0 : désactivée. Réglage illisible : 30 minutes."""
         try:
             minutes = feature.recheck_minutes(self.bot) if feature.recheck_minutes else None
-        except Exception:  # noqa: BLE001 - réglage illisible : valeur par défaut
+        except Exception as exc:
+            self.bot.log(technical_error(exc, f"{feature.label} — minuteur illisible, contrôle de secours"), event=True, feature=feature.id)
             minutes = None
         if not isinstance(minutes, int) or minutes < 0:
             return SELF_TIMED_FALLBACK_SECONDS
@@ -368,7 +377,7 @@ class Scheduler:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                self.bot.log(f"Ordonnanceur : erreur technique ({type(exc).__name__}).", "error", event=True)
+                self.bot.log(technical_error(exc, "Ordonnanceur"), "error", event=True)
                 ran = False
             if ran and self._on and self._due() is not None:
                 await asyncio.sleep(self._rng.uniform(*self._gap))  # pause entre deux fonctionnalités consécutives

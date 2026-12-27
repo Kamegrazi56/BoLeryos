@@ -188,8 +188,10 @@ class QuantityPass(ConstructionPass):
             self.bot.log(f"{self.title} : « {label} » sur {planet} : valeur illisible ({(card.unreadable or ['coût'])[0]}), rien lancé.", "warn", event=True, kind="failure")
             return None
         if not card.can:
-            return None  # boutons inactifs
+            await self._blocked_card(planet, label, card.costs, card.reason)
+            return None
         if line["mode"] == "target" and card.owned is None:
+            self.bot.log(f"{label} sur {planet} — effectif actuel illisible, cible non vérifiable.", event=True)
             return None
         wanted = self._wanted(line, planet, card)
         if wanted == 0:
@@ -213,8 +215,10 @@ class QuantityPass(ConstructionPass):
             await human.think(self.settings)
             await human.click(page, box.get_by_role("button", name=MAX_BUTTON).first, self.settings)
             await asyncio.sleep(0.3)
-            affordable = parse_count(await quantity.input_value()) or 0
-            if affordable < 1:
+            affordable = parse_count(await quantity.input_value())
+            if affordable is None or affordable < 1:
+                reason = "quantité MAX illisible" if affordable is None else "quantité MAX à zéro"
+                await self._blocked_card(planet, label, card.costs, reason)
                 await clear_quantity(quantity)
                 return None  # pas de quoi payer une seule unité
             qty = affordable if wanted is None else min(wanted, affordable)
@@ -226,7 +230,10 @@ class QuantityPass(ConstructionPass):
                 await clear_quantity(quantity)
                 raise GameUiError(f"la quantité saisie pour {label} n'est pas celle demandée")
             go = box.get_by_role("button", name=self.go_name).first
-            if not await go.count() or not await go.is_enabled():
+            present = await go.count()
+            if not present or not await go.is_enabled():
+                why = "absent" if not present else "grisé"
+                self.bot.log(f"{label} sur {planet} — bouton de lancement {why} pour {qty} unité(s).", event=True)
                 await clear_quantity(quantity)  # sinon le jeu afficherait des coûts totaux au prochain passage
                 return None
             await self._guard()

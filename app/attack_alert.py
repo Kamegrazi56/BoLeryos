@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 
 from .attacks import AlertMemory, alert_text, incoming_attacks
+from .diagnostics import technical_error
 from .fleets import build_fleet
 from .planets import GameUiError, Interrupted
 
@@ -51,18 +52,23 @@ class AttackAlertPass:
     async def _alert(self, fresh: list[dict]) -> str:
         sink = self.bot.on_alert
         sent = 0
+        reasons: set[str] = set()
         for attack in fresh:
             try:
                 ok = await sink(alert_text(attack)) if sink else None
+                if ok is None:
+                    reasons.add("envoi Discord non configuré")
+                elif not ok:
+                    reasons.add("Discord n’a confirmé aucun message privé, cause non précisée")
             except Exception as exc:  # noqa: BLE001 - un envoi raté ne doit pas faire échouer le passage
-                self.bot.log(f"Alerte d'attaque : envoi impossible ({type(exc).__name__}).", "warn", event=True)
+                reasons.add(technical_error(exc, "envoi Discord"))
                 ok = False
             if ok:
                 self.memory.remember(attack)
                 sent += 1
         note = f"{len(fresh)} attaque(s) entrante(s), {sent} signalée(s) par Discord"
         if sent < len(fresh):
-            self.bot.log(f"{note} : Discord n'est pas connecté ou refuse les messages privés, nouvel essai au prochain passage.", "warn", event=True)
+            self.bot.log(f"{note} : {', '.join(sorted(reasons))}, nouvel essai au prochain passage.", "warn", event=True)
         else:
             self.bot.log(f"Alerte d'attaque : {note}.", event=True)
         return note

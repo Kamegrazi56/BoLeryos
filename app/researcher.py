@@ -66,7 +66,9 @@ READ_LAB_JS = (
     const locked = /verrouill/i.test(text(card));
     const button = actionButton(card);
     const can = !!button && !locked && !button.disabled && !/insuffisant/i.test(text(button));
-    return { name: text(h), level, costs, duration, disabled: !can };
+    const reason = locked ? 'recherche verrouillée' : !button ? 'bouton Rechercher absent' :
+      /insuffisant/i.test(text(button)) ? 'ressources insuffisantes selon le jeu' : 'bouton Rechercher grisé';
+    return { name: text(h), level, costs, duration, disabled: !can, reason };
   });
 }"""
 )
@@ -225,8 +227,13 @@ class ResearchPass(ConstructionPass):
             label = self._labels[line["research"]]
             entry = found.get(norm(label))
             if entry is None:
+                self.bot.log(f"Recherche sur {planet} — carte {label} introuvable.", event=True)
                 continue
             tab, card = entry
+            if card.level is None:
+                self.bot.log(f"{label} sur {planet} — niveau de recherche illisible.", event=True)
+            elif card.disabled and card.level < line["level"]:
+                await self._blocked_card(planet, label, card.costs, card.reason)
             if card.level is None or card.level >= line["level"] or card.disabled:
                 continue
             return await self._launch_research(planet, label, tab, card)

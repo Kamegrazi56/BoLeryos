@@ -468,7 +468,9 @@ class FleetSavePass(TransportPass):
             confirmed = before and after and after[0] > before[0]
             if (not confirmed and not await self._stock_debited(stocks, rates, at, sent)
                     and not await self._confirm_deployment(movements, origin, target, sum(counts.values()))):
-                raise GameUiError(f"départ de {origin} non confirmé, vérifiez les missions avant de réenregistrer")
+                raise GameUiError(f"départ de {origin} non confirmé (missions avant {before}, après {after}, "
+                                  f"{self._debit_note}, départ non identifié dans les Capteurs), "
+                                  "vérifiez les missions avant de réenregistrer")
         self.uncertain.discard(origin)
         note = recall_note + f"{sum(counts.values())} vaisseau(x) en vol ({reason or 'ressources'})"
         self.bot.log(f"Fleet Save de {origin} vers {target} : {note}, {sent}.", event=True, kind="launch")

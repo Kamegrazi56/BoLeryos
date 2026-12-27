@@ -80,6 +80,18 @@ Le volet **Compte et instances** s’ouvre automatiquement si les identifiants m
 - Adresses : `/api/i/<instance>/…` et `/ws/i/<instance>/…` visent une instance ; sans préfixe, c'est la première. `compte` désigne la session de connexion (identifiants et liste des serveurs, sans instance). La gestion est sous `/api/instances`.
 - Disposition de `/data` : `account.json`, `account.key`, `browser-state.json`, `discord.json` et `instances.json` à la racine ; `instances/<id>/` pour tout ce qui est propre à un serveur.
 
+## Comprendre un blocage dans Suivi
+
+Sélectionner l’instance puis la fonctionnalité dans **Suivi → Journal**. Lire les événements juste avant le bilan du passage. Une action peut avoir été bloquée sur une planète même si une autre a réussi. Le journal signale aussi les attentes avant démarrage, les erreurs techniques avec leur étape et les échecs de calcul du prochain passage. Une attente normale ne déclenche pas d’alerte supplémentaire.
+
+Pour un **transport de construction**, le journal distingue trois situations.
+
+- **Aucun départ possible.** Le bot indique le besoin à couvrir, les stocks mobilisables après réserves, les soutes et les places de mission disponibles quand ces valeurs ont pu être lues. Il donne le motif d’exclusion des donneuses. Une limite de recherche ou une lecture impossible est signalée comme telle.
+- **Transport partiel.** Le journal indique les quantités restant à couvrir et le motif connu.
+- **Départ incertain après le clic.** Le journal compare le stock de départ à la dernière lecture, avec la quantité attendue et la production estimée. Vérifier les missions dans le jeu avant toute nouvelle tentative manuelle. L’absence de baisse visible ne prouve pas que le jeu a refusé le départ.
+
+Pour les boutons inactifs, le journal reprend les indications lisibles du jeu ou les écarts mesurés entre le coût et le stock. Quand le jeu ne donne aucun motif exploitable, la cause peut rester inconnue. Les anciens événements ne sont pas recalculés.
+
 ## Piloter le bot par Discord (Réglages › Discord)
 
 Le bot peut recevoir des ordres depuis Discord, par des commandes « slash ». C'est **votre** bot Discord (vous le créez, vous le gardez) ; le bot de jeu s'y connecte de lui-même, **aucun port à ouvrir**.

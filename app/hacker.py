@@ -244,7 +244,7 @@ class HackingPass(ExplorationPass):
             return "Naël Soryn n'est pas disponible"
         go = page.get_by_role("button", name=LAUNCH_NAME)
         if not await wait_enabled(go):
-            return "« Lancer le piratage » est grisé (énergie ou RT insuffisants ?)"
+            return f"« Lancer le piratage » indisponible pour {label} — {await self._screen_report()}"
         before = len(await page.evaluate(MESSAGES_JS))
         await self._guard()
         await human.think(self.settings)
