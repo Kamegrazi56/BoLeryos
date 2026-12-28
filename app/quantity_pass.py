@@ -179,23 +179,32 @@ class QuantityPass(ConstructionPass):
     async def _line(self, planet: str, line: dict) -> str | None:
         """Retourne « 12 × Mineur sur Concorde » si une production est lancée, sinon None."""
         label = self.label(line)
-        await self._ready(label)
-        card = (await self._read_pop_cards()).get(norm(label))
-        if card is None:
-            self.bot.log(f"{self.title} : « {label} » est introuvable sur {planet}.", "warn", event=True, kind="failure")
+        # Après un changement de mode, relire les coûts et recalculer la quantité.
+        for attempt in range(2):
+            card = (await self._read_pop_cards()).get(norm(label))
+            if card is None:
+                self.bot.log(f"{self.title} : « {label} » est introuvable sur {planet}.", "warn", event=True, kind="failure")
+                return None
+            if line["mode"] == "target" and card.owned is None:
+                self.bot.log(f"{label} sur {planet} — effectif actuel illisible, cible non vérifiable.", event=True)
+                return None
+            wanted = self._wanted(line, planet, card)
+            if wanted == 0:
+                self.store.mark_done(line, planet)  # effectif déjà atteint (les lignes « à chaque passage » ne sont jamais « faites »)
+                return None
+            if card.mode != "assemblages":
+                break
+            if attempt:
+                raise GameUiError(f"mode Construction non confirmé pour {label}")
+            await self._ready(label)
+        if card.mode == "indisponible":
+            await self._blocked_card(planet, label, card.costs, card.reason)
             return None
         if card.unreadable or not card.costs:
             self.bot.log(f"{self.title} : « {label} » sur {planet} : valeur illisible ({(card.unreadable or ['coût'])[0]}), rien lancé.", "warn", event=True, kind="failure")
             return None
         if not card.can:
             await self._blocked_card(planet, label, card.costs, card.reason)
-            return None
-        if line["mode"] == "target" and card.owned is None:
-            self.bot.log(f"{label} sur {planet} — effectif actuel illisible, cible non vérifiable.", event=True)
-            return None
-        wanted = self._wanted(line, planet, card)
-        if wanted == 0:
-            self.store.mark_done(line, planet)  # effectif déjà atteint (les lignes « à chaque passage » ne sont jamais « faites »)
             return None
         sentence = await self._produce(planet, label, line, card, wanted)
         if sentence is not None and line["mode"] == "target" and self._last_qty == wanted:

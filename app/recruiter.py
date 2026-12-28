@@ -165,6 +165,7 @@ class PopCard:
     can: bool  # boutons MAX et « Recruter » présents et actifs
     unreadable: list[str] = field(default_factory=list)
     reason: str = "commande inactive"
+    mode: str = ""
 
 
 def parse_card(raw: dict, queued: int) -> PopCard:
@@ -179,7 +180,7 @@ def parse_card(raw: dict, queued: int) -> PopCard:
         except ValueError:
             unreadable.append(f"{key}: {value}")
     return PopCard(raw["name"], owned, queued, costs, parse_duration(raw.get("duration") or ""), bool(raw.get("can")),
-                   unreadable, raw.get("reason", "commande inactive"))
+                   unreadable, raw.get("reason", "commande inactive"), raw.get("mode", ""))
 
 
 @dataclass
@@ -349,6 +350,13 @@ class PopulationPass(ConstructionPass):
         if card is None:
             self.bot.log(f"Population : « {pop.label} » est introuvable sur {planet}.", "warn", event=True, kind="failure")
             return None
+        if line["mode"] == "target" and card.owned is None:
+            self.bot.log(f"{pop.label} sur {planet} — effectif actuel illisible, cible non vérifiable.", event=True)
+            return None
+        wanted = self._wanted(line, card)
+        if wanted == 0:
+            self.bot.populations.mark_done(line, planet)  # effectif déjà atteint (les lignes « à chaque passage » ne sont jamais « faites »)
+            return None
         if card.unreadable or not card.costs:
             self.bot.log(f"Population : « {pop.label} » sur {planet} : valeur illisible ({(card.unreadable or ['coût'])[0]}), rien recruté.", "warn", event=True, kind="failure")
             return None
@@ -358,13 +366,6 @@ class PopulationPass(ConstructionPass):
         if card.queued > 0:
             why = f"{card.queued} déjà en cours d'entraînement"
             self.bot.log(f"Population : « {pop.label} » sur {planet} : rien lancé ({why}).", event=True)
-            return None
-        if line["mode"] == "target" and card.owned is None:
-            self.bot.log(f"{pop.label} sur {planet} — effectif actuel illisible, cible non vérifiable.", event=True)
-            return None
-        wanted = self._wanted(line, card)
-        if wanted == 0:
-            self.bot.populations.mark_done(line, planet)  # effectif déjà atteint (les lignes « à chaque passage » ne sont jamais « faites »)
             return None
         sentence = await self._recruit(planet, pop, card, wanted)
         if sentence is not None and line["mode"] == "target" and self._last_qty == wanted:

@@ -30,7 +30,7 @@ QUEUE_WAIT_SECONDS = 5.0  # attente de la bannière « FILE D'ATTENTE » après 
 TARGET_ATTRIBUTE = "data-bot-target"
 
 # Cartes du Laboratoire : un titre (heading) par carte. « Niveau N » = niveau actuel ; coûts = paires (Fer|Cristal|Éther, valeur) ;
-# durée = valeur après « Temps de recherche » ; bouton = le seul bouton qui porte du texte (« Rechercher » ou « Ressources insuffisantes »).
+# durée = valeur après « Temps de recherche » ; seul un bouton « Rechercher » sans ambiguïté autorise le clic.
 _CARDS_JS = """
 const text = (el) => (el.textContent || '').replace(/\\s+/g, ' ').trim();
 const KEYS = { fer: 'Fer', cristal: 'Cristal', 'éther': 'Éther' };
@@ -45,7 +45,12 @@ function labCards() {
   }
   return out;
 }
-const actionButton = (card) => [...card.querySelectorAll('button')].find((b) => text(b) !== '') || null;
+function actionButton(card) {
+  const matches = [...card.querySelectorAll('button')].filter((b) =>
+    b.getClientRects().length && /^Rechercher$/i.test((b.getAttribute('aria-label') || text(b)).trim()));
+  return matches.length === 1 ? matches[0] : null;
+}
+const unavailable = (button) => /insuffisant/i.test(text(button)) || button.matches(':disabled, [aria-disabled="true"]');
 """
 
 READ_LAB_JS = (
@@ -65,9 +70,9 @@ READ_LAB_JS = (
     const level = m ? Number(m[1]) : (bare === undefined ? null : Number(bare));
     const locked = /verrouill/i.test(text(card));
     const button = actionButton(card);
-    const can = !!button && !locked && !button.disabled && !/insuffisant/i.test(text(button));
-    const reason = locked ? 'recherche verrouillée' : !button ? 'bouton Rechercher absent' :
-      /insuffisant/i.test(text(button)) ? 'ressources insuffisantes selon le jeu' : 'bouton Rechercher grisé';
+    const can = !!button && !locked && !unavailable(button);
+    const reason = locked ? 'recherche verrouillée' : /ressources insuffisantes/i.test(text(card)) ?
+      'ressources insuffisantes selon le jeu' : !button ? 'bouton Rechercher absent ou ambigu' : 'bouton Rechercher grisé';
     return { name: text(h), level, costs, duration, disabled: !can, reason };
   });
 }"""
@@ -84,7 +89,7 @@ MARK_BUTTON_JS = (
   for (const [h, card] of labCards()) {
     if (norm(text(h)) !== wanted) continue;
     const button = actionButton(card);
-    if (!button || button.disabled || /insuffisant/i.test(text(button))) return false;
+    if (!button || unavailable(button) || /verrouill/i.test(text(card))) return false;
     button.setAttribute(attribute, '1');
     return true;
   }

@@ -31,13 +31,13 @@ const text = (el) => (el.textContent || '').replace(/\\s+/g, ' ').trim();
 const DURATION = /^(?:\\d+(?:[.,]\\d+)?\\s*(?:j|d|h|min|m|s)\\s*)+$/;
 const COST_LETTER = { FER: 'F', CRISTAL: 'C', 'ÉTHER': 'E' };
 const norm = (s) => s.replace(/[’‘]/g, "'").toLowerCase().replace(/\\s+/g, ' ').trim();
-// Carte de modèle : un <article> avec « En service : N », le bouton « Construction » et un champ de quantité.
+// Carte de modèle : un <article> avec « En service : N », même si les commandes sont absentes.
 function shipCards() {
   const out = [];
   for (const art of document.querySelectorAll('article')) {
     const construction = [...art.querySelectorAll('button')].find((b) => text(b) === 'Construction');
     const svc = [...art.querySelectorAll('span')].find((s) => /^En service\\s*:/i.test(text(s)));
-    if (construction && svc && art.querySelector('input[type=number]')) out.push([art, svc, construction]);
+    if (svc && svc.parentElement.firstElementChild !== svc && shipName(svc)) out.push([art, svc, construction]);
   }
   return out;
 }
@@ -60,7 +60,7 @@ READ_SHIPS_JS = (
   const cards = shipCards().map(([art, svc, construction]) => {
     const head = svc.parentElement;
     const kind = [...head.children].filter((e) => e !== svc && e !== head.firstElementChild).map(text)[0] || '';
-    const owned = (text(svc).match(/(\\d[\\d\\s\\u00a0\\u202f]*)$/) || [])[1] || null;
+    const owned = (text(svc).match(/^En service\\s*:\\s*(\\d[\\d\\s\\u00a0\\u202f]*)$/i) || [])[1] || null;
     const costs = {};
     art.querySelectorAll('[aria-label]').forEach((e) => {
       const m = /^(FER|CRISTAL|ÉTHER)\\s*:\\s*(.+)$/i.exec(e.getAttribute('aria-label') || '');
@@ -68,9 +68,15 @@ READ_SHIPS_JS = (
     });
     const dur = [...art.querySelectorAll('span')].find((s) => !s.hasAttribute('aria-label') && DURATION.test(text(s)));
     const max = [...art.querySelectorAll('button')].find((b) => text(b) === 'MAX');
-    return { name: shipName(svc), kind, owned, costs, duration: dur ? text(dur) : '', can: !!max && !max.disabled,
-             reason: !max ? "bouton MAX absent" : "bouton MAX grisé",
-             mode: construction.getAttribute('aria-pressed') === 'true' ? 'construction' : 'assemblages' };
+    const mode = construction?.getAttribute('aria-pressed');
+    const active = mode === 'true';
+    const switchable = mode === 'false' && !construction.matches(':disabled, [aria-disabled="true"]');
+    const input = art.querySelector('input[type=number]');
+    return { name: shipName(svc), kind, owned, costs, duration: dur ? text(dur) : '',
+             can: active && !!input && !!max && !max.matches(':disabled, [aria-disabled="true"]'),
+             reason: !active ? "mode Construction indisponible" : !input ? "champ de quantité absent" :
+                     !max ? "bouton MAX absent" : "bouton MAX grisé",
+             mode: active ? 'construction' : switchable ? 'assemblages' : 'indisponible' };
   });
   return { cards };
 }"""
@@ -82,8 +88,9 @@ MARK_SHIP_JS = (
     + """
   const [wanted, attribute] = args;
   document.querySelectorAll('[' + attribute + ']').forEach((e) => e.removeAttribute(attribute));
-  for (const [art, svc] of shipCards()) {
+  for (const [art, svc, construction] of shipCards()) {
     if (norm(shipName(svc)) !== wanted) continue;
+    if (args[2] !== 'switch' && construction?.getAttribute('aria-pressed') !== 'true') return false;
     art.setAttribute(attribute, '1');
     return true;
   }
@@ -140,11 +147,11 @@ class ShipPass(QuantityPass):
     async def _ready(self, label: str) -> None:
         """Le vaisseau doit être en mode Construction (ressources) : bascule la carte si besoin et vérifie le résultat."""
         page = self.page
-        if not await page.evaluate(MARK_SHIP_JS, [norm(label), TARGET_ATTRIBUTE]):
+        if not await page.evaluate(MARK_SHIP_JS, [norm(label), TARGET_ATTRIBUTE, "switch"]):
             return  # carte introuvable : `_line` le signale
         try:
             raw = next((c for c in (await self._eval(READ_SHIPS_JS))["cards"] if norm(c["name"]) == norm(label)), None)
-            if raw is None or raw["mode"] == "construction":
+            if raw is None or raw["mode"] != "assemblages":
                 return
             button = page.locator(f"[{TARGET_ATTRIBUTE}]").first.get_by_role("button", name="Construction", exact=True)
             await self._guard()
