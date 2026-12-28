@@ -71,3 +71,72 @@ def test_last_departure_cannot_shorten_first_flight() -> None:
     transport._reserve_flight("C", "B", ("mine-de-fer", 41))
     assert first and transport.arrival("B") == first
     assert transport.cooling("B")
+
+
+def test_repeated_trips_only_multiply_hold_not_stocks_or_reserves() -> None:
+    offer = Offer(Counter(Fer=30), Counter(Fer=5), 10, trips=3)
+    assert not plan({"A": offer}, {"Fer": 26}, 0, 1)
+    assert plan({"A": offer}, {"Fer": 25}, 0, 1) == {"A": {"Fer": 10}}
+    offer.trips = 2
+    assert not plan({"A": offer}, {"Fer": 25}, 0, 1)
+    assert not plan({"A": offer}, {"Fer": 20}, 0, 0)
+
+
+def test_separate_limits_for_two_donors() -> None:
+    offers = {"A": Offer(Counter(Fer=80), Counter(), 10, trips=2),
+              "B": Offer(Counter(Cristal=80), Counter(), 10, trips=2)}
+    assert plan(offers, {"Fer": 20, "Cristal": 20}, 0, 2) == {"A": {"Fer": 10}, "B": {"Cristal": 10}}
+    assert not plan(offers, {"Fer": 21, "Cristal": 10}, 0, 2)
+
+
+def test_departures_survive_restart_until_release(tmp_path) -> None:
+    from app.transport_trips import Trips
+
+    trips = Trips(tmp_path)
+    trips.reserve("C", "A", ("mine-de-fer", 41), 50, 30)
+    trips = Trips(tmp_path)
+    assert trips.remaining("C", "A", 3) == 2 and trips.returning("C", "A")
+    assert trips.remaining("C", "B", 3) == trips.remaining("D", "A", 3) == 3
+    assert trips.bookings["C"] == ("mine-de-fer", 41)
+    trips.release("C")
+    assert Trips(tmp_path).remaining("C", "A", 3) == 3
+
+
+def test_use_available_ships_before_waiting_for_a_return() -> None:
+    offers = {name: Offer(Counter(Fer=30), Counter(), 10, trips=3) for name in ("A", "B")}
+    assert plan(offers, {"Fer": 20}, 0, 2) == {"A": {"Fer": 10}, "B": {"Fer": 10}}
+
+
+def test_migration_keeps_departures_only_on_original_instance(tmp_path) -> None:
+    from app.instances import instance_dir, migrate_legacy
+    from app.transport_trips import Trips
+
+    Trips(tmp_path).reserve("C", "A", ("mine-de-fer", 41), 50, 30)
+    assert migrate_legacy(str(tmp_path), "origine") == ["transport-trips.json"]
+    assert Trips(instance_dir(str(tmp_path), "origine")).remaining("C", "A", 2) == 1
+    assert Trips(instance_dir(str(tmp_path), "autre")).remaining("C", "A", 2) == 2
+
+
+def test_three_loads_with_a_restart_between_trips(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from app import transport_trips
+
+    now = 1000
+    monkeypatch.setattr(transport_trips, "time", SimpleNamespace(time=lambda: now))
+    donor = Offer(Counter(Fer=25_000), Counter(), 10_000, trips=2)
+    missing = Counter(Fer=25_000)
+    assert not plan({"A": donor}, missing, 0, 1)
+    for expected in (10_000, 10_000, 5_000):
+        trips = transport_trips.Trips(tmp_path)
+        assert not trips.returning("C", "A")
+        donor.trips = trips.remaining("C", "A", 3)
+        cargo = plan({"A": donor}, missing, 0, 1)["A"]
+        assert cargo == {"Fer": expected}
+        trips.reserve("C", "A", ("mine-de-fer", 41), 50, 30)
+        donor.stocks -= cargo
+        now += 50
+        missing -= cargo
+        assert transport_trips.Trips(tmp_path).returning("C", "A")
+        now += 30
+    assert not missing and not donor.stocks
+    assert transport_trips.Trips(tmp_path).remaining("C", "A", 3) == 0

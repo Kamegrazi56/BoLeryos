@@ -32,7 +32,7 @@ INSTANCE_FILES = (
     "alliance.json", "component_counts.json", "components.json", "construction_roi.json", "constructions.json", "device_counts.json", "devices.json", "excavations.json",
     "explorations.json", "feature_hours.json", "features.json", "foundry.json", "combat_recycle.json", "hackings.json", "inventory.json", "minings.json",
     "missions.json", "pillars.json", "planning.json", "populations.json", "preferences.json", "researches.json",
-    "ruins.json", "scans.json", "ships.json", "slots.json", "spying.json", "transport.json",
+    "ruins.json", "scans.json", "ships.json", "slots.json", "spying.json", "transport.json", "transport-trips.json",
 )
 
 

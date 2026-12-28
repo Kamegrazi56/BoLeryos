@@ -6,7 +6,7 @@ choix fixe ; si les Piliers d'une donneuse sont fermés, le bot essaie le spatia
 
 Fichier `<data_dir>/transport.json` : {"enabled", "donors": [planètes], "method": "PILLARS"|"FLEET",
 "ships": [vaisseaux relevés sur la planète donneuse, dans l'ordre d'emploi : la voie Flotte, ou le secours spatial quand la
-voie est « Piliers »], "margin": pourcentage par pas de 0,5}. Par les Piliers, aucun modèle n'est demandé : le bot compose
+voie est « Piliers »], "margin": pourcentage par pas de 0,5, "max_trips": voyages par donneuse}. Par les Piliers, aucun modèle n'est demandé : le bot compose
 l'envoi avec les petits et grands transporteurs de la planète donneuse (GRAZI-152) ; une ancienne clé « models » est ignorée.
 Ce module ne clique sur rien : l'envoi est dans transporter.py.
 """
@@ -27,6 +27,7 @@ FILE_NAME = "transport.json"
 RESOURCES = ("Fer", "Cristal", "Éther")
 MARGIN_STEP = 0.5
 MAX_MARGIN = 50.0
+MAX_TRIPS = 100
 MAX_DONORS = 50
 MAX_SHIPS = 20
 MAX_NAME_LENGTH = 80
@@ -34,7 +35,7 @@ MAX_NAME_LENGTH = 80
 # « juste ce qui manque » peut rester quelques unités en dessous du coût et la construction resterait grisée.
 DISPLAY_SLACK = 1000
 
-DEFAULTS: dict = {"enabled": False, "donors": [], "method": "PILLARS", "ships": [], "margin": 0.0}
+DEFAULTS: dict = {"enabled": False, "donors": [], "method": "PILLARS", "ships": [], "margin": 0.0, "max_trips": 1}
 
 
 class TransportError(Exception):
@@ -82,6 +83,9 @@ def validate(data: dict, known_planets: list[str] | None = None, known_ships: li
         method = DEFAULTS["method"]
     donors = _clean_names(merged["donors"], "Planètes donneuses", MAX_DONORS, errors, known_planets)
     ships = _clean_names(merged["ships"], "Vaisseaux", MAX_SHIPS, errors, known_ships)
+    trips = merged["max_trips"]
+    if type(trips) is not int or not 1 <= trips <= MAX_TRIPS:
+        errors.append(f"Maximum de voyages par planète : nombre entier de 1 à {MAX_TRIPS}.")
     margin = _clean_margin(merged["margin"], errors)
     if merged["enabled"] is True and not errors:
         if not donors:
@@ -90,7 +94,7 @@ def validate(data: dict, known_planets: list[str] | None = None, known_ships: li
             errors.append("Choisissez au moins un vaisseau (relevez d'abord ceux des planètes donneuses).")
     if errors:
         raise TransportError(errors)
-    return {"enabled": merged["enabled"], "donors": donors, "method": method, "ships": ships, "margin": margin}
+    return {"enabled": merged["enabled"], "donors": donors, "method": method, "ships": ships, "margin": margin, "max_trips": trips}
 
 
 def _migrated(saved: dict) -> dict:
@@ -163,4 +167,4 @@ def describe(settings: dict) -> str:
         return "transport désactivé"
     ships = f"vaisseaux : {', '.join(settings['ships'])} ; " if settings["ships"] else ""
     return (f"transport par {METHODS[settings['method']]} depuis {', '.join(settings['donors'])} "
-            f"({ships}marge {settings['margin']:g} %)")
+            f"({ships}marge {settings['margin']:g} %, maximum {settings['max_trips']} voyage(s) par planète)")

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from dataclasses import replace
 import math
 import random
 import re
@@ -33,6 +34,7 @@ from .funding_diagnostics import quantities, refusal
 from .planets import GameUiError, Interrupted
 from .slots import MISSIONS_COUNT_JS, allowance
 from .transport_ships import FRET_JS, HOLD_JS, SHIP_ROWS_JS, fit_cargo, parse_available, parse_frets, parse_volume, pick_ships, transporters
+from .transport_trips import Trips
 from .transports import RESOURCES, with_margin
 
 # Kael affiche une icône à côté du compteur. Un même bloc peut contenir
@@ -118,19 +120,20 @@ class TransportPass(ExplorationPass):
     def __init__(self, bot) -> None:
         super().__init__(bot, bot.explorations)
         self.counter_errors: set[str] = set()
-        self.bookings: dict[str, tuple[str, int]] = {}
+        self.trips = Trips(bot._settings.data_dir)
+        self.bookings = self.trips.bookings
         self._lines: dict[str, list[dict]] = {}
         self._offers: dict[str, Offer | None] = {}
         self._excluded: dict[str, str] = {}
         self._debit_note = ""
         self._gave: set[str] = set()
         self._until: dict[str, float] = {}  # planète destinataire → heure avant laquelle on n'envoie plus rien
-        self._arrivals: dict[str, float] = {}  # planète destinataire → heure (epoch) d'arrivée du dernier envoi spatial
+        self._arrivals = self.trips.arrivals  # planète destinataire → heure (epoch) d'arrivée du dernier envoi spatial
         self._travel: float | None = None  # temps de vol lu avant le dernier lancement spatial
         self._purpose = ""  # bâtiment que l'envoi en cours doit payer : écrit au journal avec le transport
 
     def cooling(self, planet: str) -> bool:
-        return self._until.get(planet, 0.0) > time.monotonic()
+        return self._until.get(planet, 0.0) > time.monotonic() or self.arrival(planet) is not None
 
     def arrival(self, planet: str) -> float | None:
         """Heure (epoch) d'arrivée d'un transport spatial en route vers `planet` ; None s'il n'y en a pas (ou s'il est arrivé)."""
@@ -153,8 +156,11 @@ class TransportPass(ExplorationPass):
                 self.release(name)
 
     def release(self, name: str) -> None:
-        if self.bookings.pop(name, None):
-            self._arrivals.pop(name, None)
+        if name in self.bookings:
+            try:
+                self.trips.release(name)
+            except OSError:
+                self.bot.log("Transport : suppression du compteur de voyages impossible.", "warn", event=True)
             self._until.pop(name, None)
             if (self.bot.builder._states.get(name) or {}).get("wait"):
                 self.bot.builder._states.pop(name)
@@ -195,6 +201,13 @@ class TransportPass(ExplorationPass):
         for name in settings["donors"]:
             if name == target:
                 continue
+            remaining = self.trips.remaining(target, name, settings["max_trips"])
+            if not remaining:
+                self._excluded[name] = "maximum de voyages atteint pour ce chantier"
+                continue
+            if self.trips.returning(target, name):
+                self._excluded[name] = "retour des transporteurs attendu"
+                continue
             if name in self.bookings or self.bot.builder._occupied(name):
                 if name in self.bookings:
                     self._excluded[name] = "réservée pour un chantier"
@@ -224,7 +237,7 @@ class TransportPass(ExplorationPass):
                     self._excluded[name] = str(exc)
                     self.bot.log(f"Transport : {name} écartée ({exc}).", "warn", event=True)
             if offer.capacity:
-                offers[name] = offer
+                offers[name] = replace(offer, trips=remaining)
         return offers
 
     async def _fleet_capacity(self, name: str, ships: list[str]) -> int:
@@ -268,7 +281,8 @@ class TransportPass(ExplorationPass):
         out["note"] = " ; ".join(reasons)
         left = Counter(missing) - Counter(out["sent"])
         if left and out["sent"]:
-            why = out["note"] or "cause non déterminée"
+            why = out["note"] or ("nouveau calcul après le retour des transporteurs"
+                                  if s["max_trips"] > 1 else "cause non déterminée")
             self.bot.log(f"Transport partiel vers {target} — reste {quantities(left)} pour {purpose}. {why}", event=True,
                          transport={**out["details"], "state": "partial", "remaining": dict(left)})
         if self.arrival(target):
@@ -338,10 +352,9 @@ class TransportPass(ExplorationPass):
         """Un clic au résultat incertain doit lui aussi empêcher une double expédition."""
         self._gave.add(donor)
         self._offers.pop(donor, None)
-        self.bookings[target] = objective
         wait = transit_wait(self._travel)
         self.hold(target, wait)
-        self._arrivals[target] = max(self._arrivals.get(target, 0), time.time() + wait)
+        self.trips.reserve(target, donor, objective, wait, self._travel or TRANSIT_FALLBACK_SECONDS)
         self._log_transit(target, self._arrivals[target] - time.time())
 
     def _still_requested(self, name: str, objective: tuple[str, int]) -> bool:
@@ -359,6 +372,20 @@ class TransportPass(ExplorationPass):
         if unknown:
             return "stock illisible — " + ", ".join(unknown)
         return f"stock insuffisant pour le plan, prévu {quantities(remaining)}, mobilisable {quantities(wanted)}"
+
+    async def _check_departure(self, donor: str, target: str, objective: tuple[str, int] | None,
+                               settings: dict | None) -> str:
+        room, why = await self._room(target)
+        if room <= 0:
+            return f"plus de place de mission ({why})"
+        if not objective or self.bot.transports.get() != settings or not self._still_requested(target, objective):
+            return "réglages modifiés"
+        if norm(await self._current_planet()) != norm(donor):
+            return "la planète active a changé"
+        if not self.trips.remaining(target, donor, settings["max_trips"]) or self.trips.returning(target, donor):
+            return "voyage supplémentaire indisponible"
+        self._reserve_flight(donor, target, objective)
+        return ""
 
     async def _send(self, donor: str, target: str, coords: str, remaining: dict[str, int], method: str,
                     choice: list[str], objective: tuple[str, int] | None = None,
@@ -394,19 +421,16 @@ class TransportPass(ExplorationPass):
         await self._guard()
         await human.think(self.settings)
         if method == "FLEET":
-            room, why = await self._room(target)
-            if room <= 0:
-                return {}, f"plus de place de mission ({why})"
-            if not objective or self.bot.transports.get() != settings or not self._still_requested(target, objective):
-                return {}, "réglages modifiés"
-            if norm(await self._current_planet()) != norm(donor):
-                return {}, "la planète active a changé"
-            self._reserve_flight(donor, target, objective)
+            why = await self._check_departure(donor, target, objective, settings)
+            if why:
+                return {}, why
         await human.click(page, go.first, self.settings)
         sentence = ", ".join(f"{qty} {name}" for name, qty in sent.items()) + f" de {donor} vers {target} ({METHODS[method]})"
         if self._purpose:
             sentence += f", pour {self._purpose}"
         context = {"target": target, "purpose": self._purpose, "origin": donor, "method": method}
+        if method == "FLEET" and settings["max_trips"] > 1:
+            sentence += f" (voyage {self.trips.counts[target][donor]}/{settings['max_trips']} depuis {donor})"
         return await self._confirm_send(before, rates, at, sent, sentence, context)
 
     async def _confirm_send(self, before: dict, rates: dict, at: float, sent: dict[str, int], sentence: str,

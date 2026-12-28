@@ -27,6 +27,7 @@ from .discord_routes import build_discord, install_discord
 from .components import COMPONENTS
 from .constructions import BUILDINGS, ConstructionError
 from .transports import MARGIN_STEP as TRANSPORT_MARGIN_STEP
+from .transports import MAX_TRIPS
 from .transports import MAX_MARGIN as TRANSPORT_MAX_MARGIN
 from .transports import TransportError
 from .populations import POPULATIONS, PopulationError
@@ -147,6 +148,7 @@ class TransportRequest(BaseModel):
     method: str = Field(default="PILLARS", max_length=10)
     ships: list[str] = Field(default_factory=list, max_length=20)
     margin: float = Field(default=0.0, ge=0, le=TRANSPORT_MAX_MARGIN)
+    max_trips: int = Field(default=1, strict=True, ge=1, le=MAX_TRIPS)
 
 
 class TransportScanRequest(BaseModel):
@@ -750,6 +752,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "methods": METHODS,
             "margin_step": TRANSPORT_MARGIN_STEP,
             "margin_max": TRANSPORT_MAX_MARGIN,
+            "trips_max": MAX_TRIPS,
             "persistent": bot.transports.persistent,
         }
 

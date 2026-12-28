@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations, islice
 from math import ceil
 
@@ -19,6 +19,11 @@ class Offer:
     capacity: int
     # Une planète qui ne peut encore rien payer peut partager son budget en dernier recours.
     flexible: bool = False
+    trips: int = 1
+
+    @property
+    def total_capacity(self) -> int:
+        return self.capacity * self.trips
 
     def available(self, share: bool) -> Counter[str]:
         return +self.stocks if share and self.flexible else self.stocks - self.reserve
@@ -56,7 +61,7 @@ def _allocate(names: tuple[str, ...], offers: dict[str, Offer], free: dict[str, 
     for key in need:
         edges[key] = Counter({end: need[key]})
     for i, name in enumerate(names):
-        edges[start][i] = offers[name].capacity
+        edges[start][i] = offers[name].total_capacity
         edges[i] = free[name] & need
     _fill(edges, start, end)
     if edges[end] != need:
@@ -71,7 +76,7 @@ def _allocate(names: tuple[str, ...], offers: dict[str, Offer], free: dict[str, 
 
 def _choose(offers: dict[str, Offer], free: dict[str, Counter], need: Counter,
             slots: int) -> dict[str, Counter]:
-    useful = {n: min(o.capacity, sum((free[n] & need).values())) for n, o in offers.items()}
+    useful = {n: min(o.total_capacity, sum((free[n] & need).values())) for n, o in offers.items()}
     names = tuple(sorted((n for n in useful if useful[n]), key=useful.get, reverse=True))
     if slots <= 0 or sum(useful[n] for n in names[:slots]) < sum(need.values()):
         return {}
@@ -93,6 +98,7 @@ def plan(offers: dict[str, Offer], missing: dict[str, float], margin: float, slo
     """La marge et le correctif d'affichage restent facultatifs, sans vol supplémentaire."""
     need = Counter({r: ceil(v) for r, v in missing.items() if v > 0})
     free = {name: offer.available(False) for name, offer in offers.items()}
+    single = {n: replace(o, trips=1) for n, o in offers.items()} if any(o.trips > 1 for o in offers.values()) else {}
     for share in (False, True):
         if share:
             # Avant de mutualiser les budgets incomplets, préserver les chantiers
@@ -101,12 +107,20 @@ def plan(offers: dict[str, Offer], missing: dict[str, float], margin: float, slo
             for name, offer in offers.items():
                 if offer.flexible and not _choose(offers, surplus, offer.reserve - offer.stocks, slots):
                     free[name] = offer.available(True)
-        result = _choose(offers, free, need, slots)
+        # Éviter un aller-retour si les soutes à quai suffisent ensemble.
+        result = (single and _choose(single, free, need, slots)) or _choose(offers, free, need, slots)
         if not result:
             continue
         extra = Counter(with_margin(missing, margin)) - need
         for name, cargo in result.items():
-            room = offers[name].capacity - sum(cargo.values())
+            # Seul le premier chargement part. Le prochain passage relira les stocks.
+            room = offers[name].capacity
+            for key, amount in list(cargo.items()):
+                if not room:
+                    del cargo[key]
+                    continue
+                cargo[key] = min(room, amount)
+                room -= cargo[key]
             surplus = offers[name].available(False) - cargo
             for key in RESOURCES:
                 qty = min(room, surplus[key], extra[key])

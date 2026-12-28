@@ -441,3 +441,40 @@ def test_second_flight_refused_then_objective_removed(game_client, game) -> None
     _run(game_client)
     assert not transport.bookings and not transport.cooling(CONCORDE)
     assert _bot(game_client).builder.next_due() is None
+
+
+def test_multi_trip_rechecks_destination_and_stops_at_limit(game_client, game) -> None:
+    _scan(game_client)
+    game.set_stocks(0, Fer=0, Cristal=0)
+    assert game_client.put("/api/constructions", json={"queue": [MINE_CONCORDE]}).is_success
+    _set(game_client, method="FLEET", ships=[LENTUS], max_trips=2)
+    bot = _bot(game_client)
+    transport = bot.transporter
+    _run(game_client)
+    [first] = _transports(game)
+    assert sum(first["cargo"].values()) == 2 * (10**8 - 480)
+    _run(game_client)
+    assert _transports(game) == [first]
+    # Le faux site ne crédite pas les vols. On simule la livraison et la production locale.
+    game.set_stocks(0, Fer=201_765_000, Cristal=40_441_000)
+    # Entre l’arrivée et le retour, puis après chaque retour estimé.
+    for returned, expected in ((False, 1), (True, 2), (True, 2)):
+        bot.builder._states.clear()
+        transport._until.clear()
+        transport._arrivals[CONCORDE] = 0
+        if returned:
+            transport.trips.returns[CONCORDE][EGIDE] = 0
+        _run(game_client)
+        assert len(_transports(game)) == expected
+    assert _transports(game)[1]["cargo"] == {"Cristal": 10_000_000 + DISPLAY_SLACK}
+    assert transport.trips.remaining(CONCORDE, EGIDE, 2) == 0
+
+
+def test_trip_setting_is_strict_and_persistent(tmp_path) -> None:
+    store = TransportSettings(str(tmp_path))
+    assert store.replace(BASE)["max_trips"] == 1
+    store.replace({**BASE, "max_trips": 3})
+    assert TransportSettings(str(tmp_path)).get()["max_trips"] == 3
+    for invalid in (False, 0, -1, 1.5, "3", 101):
+        with pytest.raises(TransportError):
+            validate({**BASE, "max_trips": invalid})

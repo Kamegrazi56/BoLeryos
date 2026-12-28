@@ -17,12 +17,12 @@ def _limits(offers: dict[str, Offer], free: dict[str, Counter], need: Counter, s
     for key, required in need.items():
         stock = sum(row[key] for row in free.values())
         held = sum(offer.stocks[key] - free[name][key] for name, offer in offers.items())
-        usable = sum(min(free[name][key], offer.capacity) for name, offer in offers.items())
+        usable = sum(min(free[name][key], offer.total_capacity) for name, offer in offers.items())
         if stock < required:
             reasons.append(f"{key} disponible {stock}/{required}, manque {required - stock}, réserve locale {held}")
         if usable < min(required, stock):
             reasons.append(f"{key} transportable au maximum {usable}/{required} avec les soutes sur place")
-    room = sum(o.capacity for o in offers.values())
+    room = sum(o.total_capacity for o in offers.values())
     if room < sum(need.values()):
         reasons.append(f"soute totale {room}/{sum(need.values())}")
     if not reasons:
@@ -30,7 +30,7 @@ def _limits(offers: dict[str, Offer], free: dict[str, Counter], need: Counter, s
         if not full:
             reasons.append("répartition incompatible des stocks et des soutes entre les donneuses")
         elif len(full) > slots:
-            useful = sorted((min(o.capacity, sum((free[n] & need).values())) for n, o in offers.items()), reverse=True)
+            useful = sorted((min(o.total_capacity, sum((free[n] & need).values())) for n, o in offers.items()), reverse=True)
             count = sum(n > 0 for n in useful)
             if sum(useful[:slots]) >= sum(need.values()) and comb(count, slots) > MAX_GROUPS:
                 reasons.append(f"limite de recherche atteinte, aucune combinaison trouvée dans les {MAX_GROUPS} examinées")
@@ -50,6 +50,6 @@ def refusal(offers: dict[str, Offer], free: dict[str, Counter], missing: dict, s
     rows = []
     for name, offer in offers.items():
         held = offer.stocks - free[name]
-        rows.append(f"{name} disponible {quantities(free[name])}, réservé {quantities(held)}, soute {offer.capacity}")
+        rows.append(f"{name} disponible {quantities(free[name])}, réservé {quantities(held)}, soute {offer.capacity} × {offer.trips} voyage(s)")
     cause = " ; ".join(reasons) or "cause indéterminée"
     return f"{cause}. Besoin {quantities(need)}, {slots} place(s) libres. " + " ; ".join(rows)

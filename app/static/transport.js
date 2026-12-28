@@ -112,6 +112,19 @@
     const none = "Aucun vaisseau relevé : utilisez « Relever les vaisseaux » ci-dessous.";
     const shipTitle = state.method === "PILLARS" ? "Vaisseaux de secours si les Piliers sont fermés" : "Vaisseaux à envoyer";
     parts.push(checks(`${shipTitle} (utilisés dans l'ordre où ils sont cochés)`, data.ships.names || [], state.ships, none, shipDetail));
+    const title = "Maximum de voyages par planète";
+    const trips = el("input", { type: "number", min: "1", max: String(data.trips_max), step: "1",
+      required: true, value: state.max_trips, ariaLabel: title });
+    trips.addEventListener("input", () => {
+      if (!trips.checkValidity()) {
+        say(`Indiquez un nombre entier de 1 à ${data.trips_max} voyages.`, "error");
+        return;
+      }
+      state.max_trips = trips.valueAsNumber;
+      change();
+    });
+    parts.push(el("label", { className: "tr-check" }, title + " ", trips),
+      el("p", { className: "muted", textContent: "Par construction et par planète donneuse. Avec 1, aucun deuxième départ. Au-delà, la flotte peut repartir après son retour. Les Piliers restent inchangés." }));
     const margin = el("input", { type: "number", min: "0", max: String(data.margin_max), step: String(data.margin_step), value: state.margin, ariaLabel: "Marge en pourcentage" });
     margin.addEventListener("input", () => { if (margin.value !== "") { state.margin = Number(margin.value); change(); } });
     parts.push(el("label", { className: "tr-check" }, "Marge à ajouter au manque : ", margin, " %"));
