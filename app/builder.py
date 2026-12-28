@@ -97,32 +97,42 @@ MARK_PLANET_ENTRY_JS = r"""
 """
 PAGE_PATHS = {"Industrie": "buildings", "Infrastructures": "facilities"}
 
-# Cartes de la page : un bouton « Améliorer » par bâtiment. Niveau = premier nombre entier, nom = titre h3,
-# coûts = paires (Fer|Cristal|Éther, valeur), durée = valeur après « Durée ».
-READ_CARDS_JS = """
+# La fiche reste lisible quand le jeu remplace « Améliorer » par « File pleine ».
+READ_CARDS_JS = r"""
 () => {
-  const text = (el) => (el.textContent || '').replace(/\\s+/g, ' ').trim();
+  const text = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim();
   const out = [];
-  for (const b of document.querySelectorAll('button')) {
-    if (text(b).toLowerCase() !== 'améliorer') continue;
-    let card = b;
-    while (card.parentElement && card.querySelectorAll('h3').length !== 1) card = card.parentElement;
-    const leaves = [...card.querySelectorAll('*')].filter((e) => e.children.length === 0 && text(e) !== '').map(text);
-    const name = text(card.querySelector('h3'));
-    const level = leaves.find((t) => /^\\d+$/.test(t));
+  for (const title of document.querySelectorAll('h3')) {
+    let card = title.parentElement;
+    let priced = null;
+    while (card && card.querySelectorAll('h3').length === 1) {
+      if (/Durée|File pleine|En construction|Améliorer/i.test(text(card))) break;
+      if (!priced && [...card.querySelectorAll('*')].some(e => /^(Fer|Cristal|Éther)$/.test(text(e)))) priced = card;
+      card = card.parentElement;
+    }
+    if (!card || card.querySelectorAll('h3').length !== 1) card = priced;
+    if (!card) continue;
+    const buttons = [...card.querySelectorAll('button')];
+    const upgrade = buttons.find(b => text(b).toLowerCase() === 'améliorer');
+    const leaves = [...card.querySelectorAll('*')].filter(e => !e.children.length && text(e)).map(text);
+    const name = text(title);
+    const badge = leaves.slice(0, leaves.indexOf(name)).join(' ');
+    const level = /\bNiv\.\s*(\d+)/i.exec(leaves.join(' ')) || /(?:^|\s)(\d+)(?:\s*\+\s*\d+)?$/.exec(badge);
     const costs = {};
     let duration = '';
     const start = leaves.indexOf(name);
-    for (let i = start + 1; i < leaves.length - 1; i++) {
+    for (let i = start + 1; i < leaves.length; i++) {
       if (['Fer', 'Cristal', 'Éther'].includes(leaves[i])) {
         // Vrai jeu (23/11) : sur une carte grisée, la ressource qui manque est suivie de « Ressources insuffisantes » avant sa valeur.
         let j = i + 1;
         while (j < leaves.length - 1 && /insuffisant/i.test(leaves[j])) j++;
-        costs[leaves[i]] = leaves[j];
+        costs[leaves[i]] = leaves[j] || null;
       }
-      else if (leaves[i].toLowerCase() === 'durée') duration = leaves[i + 1];
+      else if (leaves[i].toLowerCase() === 'durée') duration = leaves[i + 1] || '';
     }
-    out.push({ name, level: level === undefined ? null : Number(level), costs, duration, disabled: b.disabled });
+    out.push({ name, level: level ? Number(level[1]) : null, costs, duration,
+      disabled: !upgrade || upgrade.disabled, hasUpgrade: !!upgrade,
+      busy: leaves.some(t => /^(file pleine|en construction)$/i.test(t)) });
   }
   return out;
 }
@@ -131,7 +141,7 @@ READ_CARDS_JS = """
 # Titres (h3) de toutes les cartes affichées, avec ou sans bouton « Améliorer » : sert à reconnaître l'onglet affiché.
 CARD_TITLES_JS = "() => [...document.querySelectorAll('h3')].map((e) => (e.textContent || '').replace(/\\s+/g, ' ').trim())"
 
-# Marque le bouton « Améliorer » de la carte dont le titre h3 correspond (même repérage que READ_CARDS_JS).
+# Marque le bouton « Améliorer » de la carte dont le titre h3 correspond.
 UPGRADE_MARK = "data-bot-upgrade"
 MARK_UPGRADE_JS = """
 ([wanted, attribute]) => {
@@ -187,6 +197,8 @@ class Card:
         self.name: str = raw["name"]
         self.level: int | None = raw["level"]
         self.reason: str = raw.get("reason", "bouton Améliorer grisé")
+        self.has_upgrade: bool = raw.get("hasUpgrade", True)
+        self.busy: bool = raw.get("busy", False)
         self.disabled: bool = bool(raw["disabled"])
         self.costs = {k: _amount(v) for k, v in raw["costs"].items()}
         self.duration_s = parse_duration(raw["duration"])
@@ -464,13 +476,14 @@ class ConstructionPass:
         if ignored:
             self.bot.log(f"Constructions : planète(s) inconnue(s) du scan, lignes ignorées : {', '.join(ignored)}.", "warn", event=True)
         lines = {planet: self._lines_for(planet, queue, targets) for planet in planets}
-        self.bot.transporter.begin(lines)
         launched: list[str] = []
         waiting = skipped = busy = 0
         self._reached = {}
         self._states = {p: st for p, st in self._states.items() if p in lines and lines[p]}  # planète retirée des réglages : oubliée
         try:
-            satisfied = self._satisfied(lines, await self._refresh_inventory())
+            fresh = await self._refresh_inventory()
+            self.bot.transporter.begin(lines, fresh)
+            satisfied = self._satisfied(lines, fresh)
             for planet in planets:
                 mine = lines[planet]
                 if not mine:  # aucune ligne ne vaut pour cette planète : on ne la visite pas
@@ -620,6 +633,8 @@ class ConstructionPass:
         cards = {}
         for tab in tabs:
             await self._open_page(tab)
+            if await self._left_planet(planet):
+                raise GameUiError(f"planète inattendue dans {tab}, lecture de {planet} annulée")
             cards.update({key: (tab, card) for key, card in (await self._read_cards()).items()})
         return end, cards
 
@@ -645,6 +660,10 @@ class ConstructionPass:
         if end is not None and end > time.time():  # file pleine : rien à lancer avant sa fin
             self._note(planet, end=end)
             return None
+        if any(card.busy for _, card in cards.values()):
+            self.bot.log(f"Construction sur {planet} — file occupée, heure de fin illisible.", event=True)
+            self._note(planet, loop=True)
+            return None
         lacking, cooled = False, 0.0
         caps = await self._capacities(planet)  # lu une fois par visite : la capacité ne change qu'en améliorant un hangar
         for line in queue:  # ordre de la liste = priorité
@@ -657,6 +676,11 @@ class ConstructionPass:
             if card.level is None:
                 self.bot.log(f"{label} sur {planet} — niveau illisible.", event=True)
             if card.level is None or card.level >= line["level"]:
+                continue
+            if not card.has_upgrade:
+                self.bot.log(f"Construction sur {planet} — {label} sans bouton Améliorer.", event=True)
+                if strict:
+                    break
                 continue
             cool = self._cooldown.get((planet, line["building"]), 0.0)
             if cool > time.monotonic():

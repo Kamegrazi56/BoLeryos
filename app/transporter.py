@@ -144,10 +144,15 @@ class TransportPass(ExplorationPass):
         self._until[planet] = max(self._until.get(planet, 0.0), time.monotonic() + seconds)
 
     # ------------------------------------------------------------------ envoi
-    def begin(self, lines: dict[str, list[dict]]) -> None:
+    def begin(self, lines: dict[str, list[dict]], fresh: list[dict] | None = None) -> None:
         """Les offres ne valent que pour un passage. Les réservations suivent le niveau financé."""
         self.counter_errors.clear()
-        self._lines = lines
+        # Une ligne déjà satisfaite ne doit pas bloquer un don si sa fiche est absente.
+        levels = {norm(row["name"]): row["levels"] for row in fresh or []}
+        self._lines = {
+            name: [line for line in rows if levels.get(norm(name), {}).get(line["building"], -1) < line["level"]]
+            for name, rows in lines.items()
+        }
         self._offers.clear()
         self._excluded.clear()
         self._gave.clear()
@@ -169,7 +174,7 @@ class TransportPass(ExplorationPass):
         """Lire les objectifs même si la donneuse vient après la destination dans la liste."""
         lines = self._lines.get(name, [])
         end, cards = await self._construction_cards(name, lines)
-        if end and end > time.time():
+        if (end and end > time.time()) or any(card.busy for _, card in cards.values()):
             self._excluded[name] = "chantier en cours"
             return None
         raw = await self._stocks()
@@ -190,7 +195,7 @@ class TransportPass(ExplorationPass):
                 self._excluded[name] = f"coût de {label} illisible"
                 return None
             cost = Counter({k: math.ceil(v) for k, v in card.costs.items()})
-            if not cost - stocks or not card.disabled:
+            if not cost - stocks:
                 return Offer(stocks, cost, 0)
             if first is None:
                 first = cost

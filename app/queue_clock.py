@@ -23,7 +23,8 @@ READ_QUEUE_JS = r"""
 () => {
   const text = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim();
   const leavesOf = (root) => [...root.querySelectorAll('*')].filter((e) => e.children.length === 0 && text(e) !== '');
-  const AT = /^\((\d{1,2}:\d{2}(?::\d{2})?)\)$/;
+  // Kael affiche aussi le jour et le mois. La durée restante départage les files de plusieurs jours.
+  const AT = /^\((?:\d{1,2}\/\d{1,2}\s+)?(\d{1,2}:\d{2}(?::\d{2})?)\)$/;
   const leaves = leavesOf(document);
   const clock = leaves.find((e) => /^\d{2}:\d{2}:\d{2}$/.test(text(e)) && e.closest('button'));
   const label = leaves.find((e) => /^FILE D.ATTENTE$/i.test(text(e)));

@@ -69,7 +69,10 @@ def _read(html: str) -> dict:
 
 def test_the_page_reader_takes_the_construction_line_not_the_separator():
     raw = _read(REAL_QUEUE_HTML.format(now="20:14:46", left="1h 13m", end="21:28:14"))
-    assert raw == {"now": "20:14:46", "end": "21:28:14", "left": "1h 13m"}  # « | » n'est pas pris pour la durée ; l'autre heure de la page est ignorée
+    assert raw == {
+        "now": "20:14:46", "end": "21:28:14", "left": "1h 13m",
+        "building": {"name": "Synthétiseur d'Éther", "level": 17},
+    }
     assert seconds_left(raw) == 4408.0
 
 
@@ -77,3 +80,10 @@ def test_the_page_reader_finds_nothing_without_a_queue():
     raw = _read("<header><button><span>20:14:46</span></button></header><main><p>En veille tactique</p><p>(12:00:00)</p></main>")
     assert raw == {"now": "20:14:46", "end": None, "left": None}
     assert seconds_left(raw) is None
+
+
+def test_kael_dated_queue_crosses_midnight_or_lasts_several_days() -> None:
+    raw = _read(REAL_QUEUE_HTML.format(now="18:55:50", left="12h 22m", end="29/12 07:18:31"))
+    assert seconds_left(raw) == 44561
+    raw = _read(REAL_QUEUE_HTML.format(now="18:55:50", left="1j 2h", end="29/12 21:48:33"))
+    assert seconds_left(raw) == 96763
