@@ -159,16 +159,16 @@ MARK_UPGRADE_JS = """
 }
 """
 
-# Stocks de la planète active (en-tête) : éléments au libellé « FER : 104,334 M ». La liste des planètes des utilitaires (même
-# fermée, elle est dans la page) porte les mêmes libellés pour TOUTES les planètes : on l'écarte, sinon une planète voisine
-# pourrait être lue à la place de la planète active (relevé Kael du 13/12).
+# Le bandeau, la liste des planètes et les prix du chantier utilisent les mêmes libellés.
+# Sans bandeau visible, laisser le stock inconnu plutôt que de retenir le prix du dernier modèle.
 READ_STOCKS_JS = """
 () => {
   const out = {};
+  const excluded = 'article, [data-testid="ship-production-control"], [data-testid="planet-utility-scroll"]';
   for (const el of document.querySelectorAll('[aria-label]')) {
-    if (el.closest('[data-testid="planet-utility-scroll"]')) continue;
     const m = /^(FER|CRISTAL|ÉTHER)\\s*:\\s*(.+)$/i.exec(el.getAttribute('aria-label') || '');
-    if (m) out[m[1][0].toUpperCase() + m[1].slice(1).toLowerCase()] = m[2];
+    if (!m || el.closest(excluded) || !el.getClientRects().length) continue;
+    out[m[1][0].toUpperCase() + m[1].slice(1).toLowerCase()] = m[2];
   }
   return out;
 }

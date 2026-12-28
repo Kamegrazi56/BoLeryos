@@ -89,6 +89,36 @@ def test_a_model_must_come_from_the_scan(game_client):
 
 
 # ------------------------------------------------------------------------------ Assemblages
+def test_ship_prices_never_replace_planet_stocks(game_client) -> None:
+    """Kael : le dernier modèle affiche son prix avec les mêmes libellés que le bandeau."""
+    bot = _bot(game_client)
+    call = game_client.portal.call
+    header = """<header><div aria-label="FER : 4,568 M">FER</div>
+        <div aria-label="CRISTAL : 126 597">CRISTAL</div><div aria-label="ÉTHER : 2,102 M">ÉTHER</div></header>"""
+    prices = """<main><article><span aria-label="FER : 1 527">1 527</span></article>
+        <article><section data-testid="ship-production-control">
+        <span aria-label="FER : 301 032">301 032</span><span aria-label="CRISTAL : 81 176">81 176</span>
+        <span aria-label="ÉTHER : 84 050">84 050</span></section></article></main>"""
+    call(bot._page.set_content, header + prices)
+    before = call(bot.shipper._stocks)
+    assert before == {"Fer": 4568000, "Cristal": 126597, "Éther": 2102000}
+    call(bot._page.set_content, header.replace("4,568", "4,268") + prices)
+    after = call(bot.shipper._stocks)
+    assert builder.debit_seen(before["Fer"], after["Fer"], 301032)
+    call(bot._page.set_content, prices)
+    assert call(bot.shipper._stocks) == {}
+
+
+def test_delayed_ship_confirmed_by_stock_debit(game_client, game) -> None:
+    game.reset(slow_build=True)
+    _scan(game_client)
+    _set(game_client, "ships", [_line("Anode", "fixed", 1, [CONCORDE], repeat=False)])
+    _ships(game_client)
+    assert _made(game, "ship") == [(CONCORDE, "Anode", 1)]
+    assert _queue(game_client, "ships") == []
+    assert any("Assemblages lancé : 1 × Anode" in log["msg"] for log in _bot(game_client).logs())
+
+
 def test_ships_are_built_with_resources_even_when_the_card_shows_the_assembly_mode(game_client, game):
     _scan(game_client)
     _set(game_client, "ships", [_line("Anode", "fixed", 5, [CONCORDE])])  # le faux jeu démarre en mode Assemblages
