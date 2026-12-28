@@ -85,3 +85,13 @@
   #panel-log .row { align-items: start; flex-direction: column; }
   #panel-log .switch { white-space: normal; }
 }
+.journal-notes { margin: 8px 0; padding-left: 18px; }
+.journal-notes li + li { margin-top: 5px; }
+.journal-notes li::marker, .journal-limits td:last-child { color: var(--ink); }
+.journal-limits { margin-top: 10px; width: 100%; max-width: 700px; font-variant-numeric: tabular-nums; border-collapse: collapse; }
+.journal-limits th, .journal-limits td { text-align: right; padding: 5px; border-bottom: 1px solid var(--border-strong); }
+.journal-limits th:first-child { text-align: left; }
+@media (max-width: 520px) {
+  .journal-limits { table-layout: fixed; font-size: 12px; }
+  .journal-limits th, .journal-limits td { padding: 5px 1px; }
+}

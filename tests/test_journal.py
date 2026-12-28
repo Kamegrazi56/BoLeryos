@@ -78,4 +78,43 @@ def test_partial_transport_and_reading_position(ui) -> None:
     page.get_by_text("Nouvelle ligne", exact=True).first.wait_for(timeout=6000)
     assert abs(anchor.bounding_box()["y"] - top) < 2
     assert row.locator(".donor-stocks[open]").count() == 1
+    page.select_option("#log-level", "warn")
+    assert row.is_visible()
+    assert not errors
+
+
+def test_journal_alerts_and_storage(ui) -> None:
+    page, errors, app = ui
+    log = app.state.bot.log
+    msg = ("Construction non lancée, aucun transport : Institut de Formation niveau 12 sur Colonie 9 — "
+           "Fer : capacité 508 800 pour un coût de 560 627 (Hangar de Fer à améliorer) ; "
+           "Cristal : capacité 339 200 pour un coût de 373 751 (Hangar de Cristal à améliorer).")
+    log(msg, "warn", True, kind="attention", feature="constructions")
+    log("Connexion : session expirée. Reconnectez-vous.", "error", True)
+    log("Réponse inconnue <img src=x>", event=True, kind="failure")
+    log("Débit non confirmé", event=True, kind="attention")
+    page.goto(page.base + "/suivi")
+    row = page.locator(".journal-entry").filter(has_text="Stockage insuffisant").first
+    row.locator("summary").first.click()
+    preview = row.locator(".journal-preview").inner_text().replace("\xa0", " ")
+    assert "51 827" in preview and "34 551" in preview
+    assert row.locator("tbody tr").count() == 2
+    assert "Hangar de Cristal" in row.inner_text()
+    row.locator(".journal-source summary").click()
+    assert row.locator(".journal-original").text_content() == msg
+    for width in (1300, 390, 320):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.locator("#log").evaluate("box => box.scrollWidth <= box.clientWidth")
+    for title, count in (("Connexion", 2), ("Réponse inconnue", 1), ("Débit non confirmé", 1)):
+        alert = page.locator(".journal-entry").filter(has_text=title).first
+        alert.locator("summary").first.click()
+        assert alert.locator(".journal-notes li").count() == count
+        assert alert.locator("img").count() == 0
+    page.select_option("#log-level", "warn")
+    assert page.get_by_text("Débit non confirmé", exact=True).first.is_visible()
+    assert row.is_visible()
+    page.select_option("#log-level", "error")
+    assert page.locator(".journal-entry.warn").count() == 0
+    assert page.locator(".journal-entry.err").filter(has_text="Réponse inconnue").count() == 1
+    assert page.locator(".journal-entry.err").filter(has_text="session expirée").count() == 1
     assert not errors

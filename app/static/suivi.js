@@ -19,7 +19,7 @@ function renderLog(reset = false) {
   heading();
   const details = $("log-details").checked, level = $("log-level").value, feature = $("log-feature").value;
   const rank = { info: 0, warn: 1, error: 2 };
-  const shown = logs.filter(e => (details || e.event) && (rank[e.level] ?? 0) >= (rank[level] ?? 0) && (!feature || e.feature === feature)).reverse();
+  const shown = logs.filter(e => (details || e.event) && rank[Journal.severity(e)] >= (rank[level] ?? 0) && (!feature || e.feature === feature)).reverse();
   const box = $("log");
   const top = box.getBoundingClientRect().top;
   const anchor = !reset && box.scrollTop > 8 && [...box.children].find(n => n.getBoundingClientRect().bottom > top);

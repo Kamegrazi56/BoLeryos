@@ -33,15 +33,76 @@
     return { ...totals, title, tone: "warn", badge: "Transport bloqué", text: short(readable(text)) };
   }
 
+  // Le journal conserve aussi les anciens avertissements, enregistrés uniquement en texte.
+  function storage(message) {
+    const match = /^Construction non lancée, aucun transport : (.+?) sur (.+?) — (.+)\.$/.exec(message);
+    if (!match) return null;
+    const limits = [];
+    for (const part of match[3].split(" ; ")) {
+      const row = /^(Fer|Cristal|Éther) : capacité ([\d ]+) pour un coût de ([\d ]+) \((.+) à améliorer\)$/.exec(part);
+      if (!row) return null;
+      const capacity = Number(row[2].replaceAll(" ", ""));
+      const cost = Number(row[3].replaceAll(" ", ""));
+      if (!Number.isSafeInteger(capacity) || !Number.isSafeInteger(cost) || capacity >= cost) return null;
+      limits.push({ resource: row[1], capacity, cost, gap: cost - capacity, building: row[4] });
+    }
+    const gaps = limits.map(l => l.resource + " +" + fmt(l.gap)).join(" · ");
+    return { title: match[2] + " · " + match[1], badge: "Stockage insuffisant", limits,
+      text: "Capacité à ajouter — " + gaps, notes: ["Améliorer : " + limits.map(l => l.building).join(", ")] };
+  }
+
+  function alertSummary(e, title, badge, tone) {
+    const limit = storage(e.msg);
+    if (limit) return { ...limit, tone };
+    const parts = e.msg.split(/\s*;\s+|\n+|(?<=[.!?])\s+(?=[A-ZÉÀ])/).map(s => s.trim()).filter(Boolean);
+    const first = parts[0] || "Aucun détail communiqué.";
+    const context = /^(.{1,90}?) (?:—|:) (.+)$/.exec(first);
+    const reason = context ? context[2] : first;
+    const notes = [reason, ...parts.slice(1)].map(readable);
+    return { title: context ? context[1] : title, badge, tone, notes, text: short(notes[0]) };
+  }
+
+  // Un échec ou une intervention peut être enregistré au niveau « info » par le bot.
+  function severity(e) {
+    if (e.level === "error" || e.kind === "failure") return "error";
+    if (e.level === "warn" || e.kind === "attention" ||
+        ["blocked", "partial", "uncertain"].includes(e.transport?.state)) return "warn";
+    return "info";
+  }
+
   function describe(e, label) {
     if (e.transport) return transport(e.transport);
     const title = label || e.feature || "Général";
+    const level = severity(e);
+    if (level === "error") return alertSummary(e, title, e.kind === "failure" ? "Échec" : "Erreur", "err");
+    if (level === "warn") return alertSummary(e, title, "À vérifier", "warn");
     const text = short(readable(e.msg));
-    if (e.level === "error") return { title, text, tone: "err", badge: "Erreur" };
-    if (e.kind === "failure") return { title, text, tone: "err", badge: "Échec" };
-    if (e.level === "warn" || e.kind === "attention") return { title, text, tone: "warn", badge: "À vérifier" };
     if (e.kind === "launch") return { title, text, tone: "ok", badge: "Action" };
     return { title, text, tone: "info", badge: e.event ? "Info" : "Technique" };
+  }
+
+  function storageTable(limits) {
+    const table = el("table", { className: "journal-limits" });
+    const head = el("tr");
+    for (const textContent of ["Type", "Capacité", "Coût", "Manque"]) {
+      head.append(el("th", { scope: "col", textContent }));
+    }
+    table.append(el("thead", {}, head));
+    const body = el("tbody");
+    for (const l of limits) {
+      body.append(el("tr", {}, el("th", { scope: "row", textContent: l.resource }),
+        ...[l.capacity, l.cost, l.gap].map(n => el("td", { textContent: fmt(n) }))));
+    }
+    table.append(body);
+    return table;
+  }
+
+  function alertDetails(box, e, summary, label) {
+    box.append(span("journal-cargo", [label || e.feature || "Général", date(e), e.ts].join(" · ")));
+    if (summary.limits) box.append(storageTable(summary.limits));
+    const list = el("ul", { className: "journal-notes" });
+    for (const textContent of summary.notes) list.append(el("li", { textContent }));
+    box.append(list);
   }
 
   function metrics(t, summary) {
@@ -78,8 +139,9 @@
     return list;
   }
 
-  function content(e, summary) {
+  function content(e, summary, label) {
     const box = el("div", { className: "journal-body" });
+    if (summary.notes) alertDetails(box, e, summary, label);
     const t = e.transport;
     if (t?.need) {
       box.append(metrics(t, summary), span("journal-cargo", "À livrer — " + quantities(t.need)));
@@ -110,8 +172,8 @@
     const time = el("time", { className: "ts", textContent: e.ts, title: date(e) });
     const toggle = el("span", { className: "journal-toggle", title: "Afficher ou masquer les détails" });
     const head = el("summary", {}, time, description, toggle);
-    const details = el("details", { className: "journal-entry " + s.tone }, head, content(e, s));
-    return el("div", { className: "log-line " + e.level }, details);
+    const details = el("details", { className: "journal-entry " + s.tone }, head, content(e, s, label));
+    return el("div", { className: "log-line " + severity(e) }, details);
   }
-  window.Journal = { row, date };
+  window.Journal = { row, date, severity };
 })();
