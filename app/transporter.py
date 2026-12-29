@@ -160,6 +160,10 @@ class TransportPass(ExplorationPass):
             if not any(row["building"] == building and row["level"] >= level for row in lines.get(name, [])):
                 self.release(name)
 
+    def forget_offer(self, name: str) -> None:
+        """Après une dépense, relire les stocks et la file avant tout don."""
+        self._offers.pop(name, None)
+
     def release(self, name: str) -> None:
         if name in self.bookings:
             try:
@@ -174,14 +178,15 @@ class TransportPass(ExplorationPass):
         """Lire les objectifs même si la donneuse vient après la destination dans la liste."""
         lines = self._lines.get(name, [])
         end, cards = await self._construction_cards(name, lines)
-        if (end and end > time.time()) or any(card.busy for _, card in cards.values()):
-            self._excluded[name] = "chantier en cours"
-            return None
         raw = await self._stocks()
         if any(raw.get(key) is None for key in RESOURCES):
             self._excluded[name] = "stock illisible " + ", ".join(k for k in RESOURCES if raw.get(k) is None)
             return None
         stocks = Counter({key: math.floor(raw[key]) for key in RESOURCES})
+        # Le chantier actif est déjà payé. Seule une file constatée sur le jeu
+        # dispense de réserver le prochain niveau, jamais un simple délai mémorisé.
+        if (end and end > time.time()) or any(card.busy for _, card in cards.values()):
+            return Offer(stocks, Counter(), 0)
         first = None
         for line in lines:
             _, card = cards.get(norm(self._labels[line["building"]]), (None, None))
@@ -213,12 +218,12 @@ class TransportPass(ExplorationPass):
             if self.trips.returning(target, name):
                 self._excluded[name] = "retour des transporteurs attendu"
                 continue
-            if name in self.bookings or self.bot.builder._occupied(name):
-                if name in self.bookings:
-                    self._excluded[name] = "réservée pour un chantier"
-                else:
-                    state = self.bot.builder._states.get(name, {})
-                    self._excluded[name] = "transport en route" if (state.get("wait") or 0) > time.time() else "file occupée"
+            if name in self.bookings:
+                self._excluded[name] = "réservée pour un chantier"
+                continue
+            state = self.bot.builder._states.get(name, {})
+            if (state.get("wait") or 0) > time.time():
+                self._excluded[name] = "transport en route"
                 continue
             if name not in self._offers:
                 self._offers[name] = None

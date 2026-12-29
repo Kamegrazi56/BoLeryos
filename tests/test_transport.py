@@ -478,3 +478,33 @@ def test_trip_setting_is_strict_and_persistent(tmp_path) -> None:
     for invalid in (False, 0, -1, 1.5, "3", 101):
         with pytest.raises(TransportError):
             validate({**BASE, "max_trips": invalid})
+
+
+def test_running_construction_donates_without_next_level_reserve(game_client, game) -> None:
+    game.reset(queue_seconds=10800)
+    _scan(game_client)
+    mine = {**MINE_CONCORDE, "planet": EGIDE, "level": 42}
+    assert game_client.put("/api/constructions", json={"queue": [mine]}).is_success
+    _run(game_client)
+    assert _built(game) == [(EGIDE, "Mine de Fer", 41)]
+    game.set_stocks(1, Fer=220_000_000, Cristal=60_000_000)
+    assert game_client.put("/api/constructions", json={"queue": [MINE_CONCORDE, mine]}).is_success
+    _set(game_client, method="FLEET", ships=[TESTO])
+    builder = _bot(game_client).builder
+    builder._note(EGIDE, end=time.time() + 10800)
+    assert "1 planète(s) occupée(s)" in _run(game_client)
+    [sent] = _transports(game)
+    assert sent["planet"] == EGIDE and sent["cargo"]["Fer"] == 143_765_000 + DISPLAY_SLACK
+    assert builder._occupied(EGIDE) and len(_built(game)) == 1
+
+
+def test_donor_waiting_for_delivery_or_booked_keeps_stocks(game_client) -> None:
+    bot = _bot(game_client)
+    transport = bot.transporter
+    settings = {**BASE, "max_trips": 1}
+    bot.builder._note(EGIDE, wait=time.time() + 300)
+    for reason in ("transport en route", "réservée pour un chantier"):
+        assert not game_client.portal.call(transport._fleet_offers, CONCORDE, settings, {"Fer": 100})
+        assert transport._excluded[EGIDE] == reason
+        bot.builder._note(EGIDE, end=time.time() + 300)
+        transport.bookings[EGIDE] = ("mine-de-fer", 41)

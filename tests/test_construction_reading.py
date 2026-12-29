@@ -44,8 +44,12 @@ def test_donor_reserves_without_upgrade_and_rejects_unknown_cost(game_client, mo
     assert read(donor._local_offer, PLANET) is None
     assert "coût" in donor._excluded[PLANET]
     card.busy = True
+    offer = read(donor._local_offer, PLANET)
+    assert not offer.reserve and offer.available(False)["Fer"] == 500
+    donor._stocks.return_value["Fer"] = None
     assert read(donor._local_offer, PLANET) is None
-    assert donor._excluded[PLANET] == "chantier en cours"
+    assert "stock illisible" in donor._excluded[PLANET]
+    donor._stocks.return_value["Fer"] = 500
     cards.clear()
     donor.begin(LINES, [{"name": PLANET, "levels": {"mine-de-fer": 28}}])
     assert read(donor._local_offer, PLANET).available(True)["Fer"] == 500

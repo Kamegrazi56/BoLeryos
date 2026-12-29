@@ -6,7 +6,7 @@ Un passage (`run_pass`) :
   actif, clique UNE fois, et vérifie que les ressources ont été débitées. Au plus une construction par planète et par passage.
 
 Minuteur par planète : le jeu affiche l'heure de fin de la file de chaque planète (« FILE D'ATTENTE (HH:MM:SS) », voir
-queue_clock.py). Le bot la retient (`_states`) : une planète occupée n'est plus visitée avant cette heure, et l'ordonnanceur
+queue_clock.py). Le bot la retient (`_states`) : aucun nouveau lancement avant cette heure, mais les dons restent possibles. L'ordonnanceur
 repasse à la plus proche fin (`next_due`). Une planète qui ne peut pas payer reste sur le minuteur du joueur (`needs_loop`),
 sauf si le bot lui a envoyé un transport : on repasse alors à l'arrivée de celui-ci.
 
@@ -617,9 +617,9 @@ class ConstructionPass:
         parts = [f"{len(launched)} construction(s) lancée(s)" + (" : " + ", ".join(launched) if launched else "")]
         parts.append(f"{waiting} planète(s) sans rien à lancer")
         if busy:
-            parts.append(f"{busy} planète(s) occupée(s) jusqu'à la fin de leur file (non visitées)")
+            parts.append(f"{busy} planète(s) occupée(s) jusqu'à la fin de leur file")
         if skipped:
-            parts.append(f"{skipped} planète(s) déjà au niveau (d'après l'inventaire, non visitées)")
+            parts.append(f"{skipped} planète(s) déjà au niveau (d'après l'inventaire)")
         if stop:
             parts.append(stop)
         return " ; ".join(parts)
@@ -758,6 +758,7 @@ class ConstructionPass:
         before = await self._stocks()
         await human.think(self.settings)
         await self._upgrade(label)
+        self.bot.transporter.forget_offer(planet)
         # Un seul clic par bâtiment tant que la construction n'est pas censée être finie.
         wait = (card.duration_s or 3600.0) * COOLDOWN_MARGIN + COOLDOWN_EXTRA_SECONDS
         self._cooldown[(planet, line["building"])] = time.monotonic() + wait
