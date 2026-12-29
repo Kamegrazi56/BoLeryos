@@ -20,12 +20,12 @@ def _summary(bot) -> dict:
 def install_points(app: FastAPI, bot, check_origin: Callable[[Request], None]) -> None:
     @app.get("/api/points")
     async def api_points():
-        """Un relevé par jour (points, classement), du plus ancien au plus récent, et la raison du dernier échec éventuel."""
+        """Un relevé par jour (points, rang, points du premier), du plus ancien au plus récent, et l'échec éventuel."""
         return JSONResponse(_summary(bot), headers=NO_STORE)
 
     @app.post("/api/points/refresh")
     async def api_points_refresh(request: Request):
-        """Relit tout de suite les points sur la page « Vue d'ensemble » (lecture seule ; le bot doit être dans une partie)."""
+        """Relit tout de suite les points du compte et du premier dans l'univers de l'instance."""
         check_origin(request)
         await bot.points_reader.refresh("manuel")
         return JSONResponse(_summary(bot), headers=NO_STORE)

@@ -1,4 +1,4 @@
-"""Points du compte : un relevé par jour (points et classement), lu sur la page « Vue d'ensemble » du jeu.
+"""Points du compte et du premier du classement général, réunis dans le même relevé quotidien.
 
 Page relevée sur le vrai jeu (Asterion, 2026-12-13) : le panneau de gauche (`aside.overview-panel`) affiche deux cartes
 « Points » puis « Classement » ; chaque carte est un `div` qui contient le libellé (petit texte) suivi, juste après, de sa
@@ -39,6 +39,25 @@ READ_OVERVIEW_JS = r"""
     return el && el.nextElementSibling ? text(el.nextElementSibling) : null;
   };
   return { points: after('Points'), rank: after('Classement') };
+}
+"""
+
+# Le classement s'ouvre parfois à la page du joueur. Seul le rang 1 du général nous intéresse.
+READ_LEADER_JS = r"""
+() => {
+  const players = document.querySelector('.ranking-players');
+  if (!players) return null;
+  const selected = [...players.querySelectorAll('.ranking-toolbar [role="tab"][aria-selected="true"]')]
+    .map(tab => tab.textContent.trim());
+  if (!selected.includes('Joueurs') || !selected.includes('Général')) return null;
+  const current = players.querySelector('nav button[aria-current="page"]');
+  if (current && current.getAttribute('aria-label') !== 'Page 1') return { changePage: true };
+  const rank = players.querySelector('tbody td.ranking-rank[data-rank="1"]');
+  if (!rank) return null;
+  const headers = [...rank.closest('table').querySelectorAll('thead th')];
+  const index = headers.findIndex(th => th.textContent.trim() === 'Puissance');
+  const score = rank.closest('tr').cells[index];
+  return score ? { points: score.textContent.trim() } : null;
 }
 """
 
@@ -83,12 +102,19 @@ def _int_or_none(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _leader_points(reading: dict) -> int | None:
+    """Un classement en retard sur le compte ne doit pas créer un écart négatif."""
+    leader = _int_or_none(reading.get("leader_points"))
+    return leader if leader is not None and leader >= reading["points"] else None
+
+
 def _clean_day(item) -> dict | None:
     """Un jour valide du fichier (date, points, classement facultatif) ; tout le reste est écarté."""
     if not isinstance(item, dict) or not isinstance(item.get("date"), str) or _int_or_none(item.get("points")) is None:
         return None
     read_at = item.get("read_at")
-    return {"date": item["date"], "points": item["points"], "rank": _int_or_none(item.get("rank")),
+    return {"date": item["date"], "points": item["points"], "leader_points": _leader_points(item),
+            "rank": _int_or_none(item.get("rank")),
             "players": _int_or_none(item.get("players")), "read_at": read_at if isinstance(read_at, (int, float)) else None}
 
 
@@ -113,7 +139,7 @@ class PointsStore:
         return self._path is not None
 
     def get(self) -> dict:
-        """{"days": [{date, points, rank, players, read_at}…] du plus ancien au plus récent, "last": dernier relevé ou None, "error"}."""
+        """Les jours du plus ancien au plus récent, le dernier relevé et l'erreur éventuelle."""
         days = copy.deepcopy(self._days)
         return {"days": days, "last": days[-1] if days else None, "error": self._error}
 
@@ -123,7 +149,7 @@ class PointsStore:
     def record(self, reading: dict, now: float | None = None) -> dict:
         """Enregistre le relevé du jour (remplace celui déjà pris le même jour) et rend l'entrée gardée."""
         moment = time.time() if now is None else now
-        entry = {"date": day_of(moment), **reading, "read_at": moment}
+        entry = {"date": day_of(moment), **reading, "leader_points": _leader_points(reading), "read_at": moment}
         self._days = [d for d in self._days if d["date"] != entry["date"]] + [entry]
         self._days = sorted(self._days, key=lambda d: d["date"])[-MAX_DAYS:]
         self._error = ""
@@ -153,7 +179,7 @@ class PointsStore:
 
 
 class PointsReader:
-    """Ouvre « Vue d'ensemble », lit les points et le classement, les enregistre. Lecture seule : aucun clic."""
+    """Lit la vue d'ensemble puis le classement du même univers, sans action de jeu."""
 
     def __init__(self, bot, store: PointsStore) -> None:
         self.bot = bot
@@ -164,17 +190,23 @@ class PointsReader:
         """Vrai si aucun relevé n'a encore été pris aujourd'hui (la courbe veut un point par jour)."""
         return self.store.last_day() != day_of(time.time())
 
-    async def _read(self) -> dict:
+    def _game_root(self) -> str:
         page = self.bot._page
         if page is None or page.is_closed():
             raise GameUiError("le navigateur n'est pas disponible")
         reason = self.bot.supervisor.game_blocker()
         if reason:
             raise Interrupted(reason)
-        root = page.url.split("/game/")[0] + "/game/" + page.url.split("/game/")[1].split("/")[0]
+        host, universe = page.url.split("/game/", 1)
+        return f"{host}/game/{universe.split('/')[0]}"
+
+    async def _read_overview(self, root: str) -> dict:
+        page = self.bot._page
         await page.goto(f"{root}/overview", wait_until="domcontentloaded", timeout=30_000)
         problem = "panneau absent"
         for _ in range(READ_ATTEMPTS):
+            if not page.url.startswith(f"{root}/"):
+                raise GameUiError("la vue d'ensemble ne correspond pas à l'univers demandé")
             try:
                 return parse_overview(await page.evaluate(READ_OVERVIEW_JS))
             except GameUiError as exc:
@@ -182,11 +214,36 @@ class PointsReader:
             await asyncio.sleep(READ_POLL_SECONDS)
         raise GameUiError(f"la « Vue d'ensemble » ne montre pas les points ({problem})")
 
+    async def _read_leader(self, root: str) -> int | None:
+        page = self.bot._page
+        if self.bot.supervisor.game_blocker() or not page.url.startswith(f"{root}/"):
+            return None
+        await page.goto(f"{root}/ranking", wait_until="domcontentloaded", timeout=30_000)
+        changed_page = False
+        for _ in range(READ_ATTEMPTS):
+            if self.bot.supervisor.game_blocker() or not page.url.startswith(f"{root}/ranking"):
+                return None
+            result = await page.evaluate(READ_LEADER_JS)
+            if result and result.get("changePage") and not changed_page:
+                # La lecture peut rendre la main après le passage en contrôle manuel.
+                if self.bot.supervisor.game_blocker():
+                    return None
+                first = page.locator('.ranking-players nav button[aria-label="Page 1"]').first
+                await first.click(timeout=2500)
+                changed_page = True
+            elif result and result.get("points"):
+                value = result["points"]
+                if re.fullmatch(r"[0-9]+|[0-9]{1,3}(?:[\s.,][0-9]{3})+", value):
+                    return parse_number(value)
+            await asyncio.sleep(READ_POLL_SECONDS)
+        return None
+
     async def update(self, source: str) -> dict | None:
         """Lit et enregistre ; rend le relevé, ou None si la lecture a échoué (la raison est gardée et journalisée).
         L'appelant tient `bot.work`. Seule une interruption (contrôle manuel…) remonte."""
         try:
-            reading = await self._read()
+            root = self._game_root()
+            reading = await self._read_overview(root)
         except Interrupted:
             raise
         except Exception as exc:  # noqa: BLE001 - GameUiError, mais aussi erreur de navigation : jamais fatal
@@ -194,9 +251,18 @@ class PointsReader:
             self.store.set_error(f"Relevé impossible : {reason}")
             self.bot.log(f"Points du compte : relevé impossible ({reason}).", "warn", event=True)
             return None
-        entry = self.store.record(reading)
+        moment = time.time()
+        try:
+            reading["leader_points"] = reading["points"] if reading["rank"] == 1 else await self._read_leader(root)
+        except Exception:  # noqa: BLE001 - une indisponibilité du classement ne doit pas faire perdre le relevé du compte
+            reading["leader_points"] = None
+        entry = self.store.record(reading, now=moment)
         rank = (f", classement {entry['rank']}" + (f" / {entry['players']}" if entry["players"] else "")) if entry["rank"] else ""
-        self.bot.log(f"Points du compte relevés ({source}) : {entry['points']:,}".replace(",", " ") + rank + ".", event=True)
+        leader = entry["leader_points"]
+        comparison = f"Premier du général à {leader:,} points." if leader is not None else "Points du premier indisponibles."
+        points = f"{entry['points']:,}".replace(",", " ")
+        message = f"Points du compte relevés ({source}) : {points}{rank}. " + comparison.replace(",", " ")
+        self.bot.log(message, "info" if leader is not None else "warn", event=True)
         return entry
 
     async def refresh(self, source: str) -> dict:

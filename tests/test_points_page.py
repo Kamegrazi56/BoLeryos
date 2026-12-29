@@ -7,12 +7,15 @@ from tests.test_ui_pages import ui  # noqa: F401 — fixture : application réel
 DAY = 86400.0
 
 
-def _seed(app, points: list[int]) -> None:
+def _seed(app, points: list[int], leaders: list[int | None] | None = None) -> None:
     """Un relevé par jour, le dernier étant celui d'aujourd'hui."""
     store = app.state.bot.account_points
     now = time.time()
     for i, value in enumerate(points):
-        store.record({"points": value, "rank": 40 - i, "players": 886}, now=now - (len(points) - 1 - i) * DAY)
+        reading = {"points": value, "rank": 40 - i, "players": 886}
+        if leaders:
+            reading["leader_points"] = leaders[i]
+        store.record(reading, now=now - (len(points) - 1 - i) * DAY)
 
 
 def _home(page):
@@ -52,6 +55,8 @@ def test_home_with_a_single_day_shows_a_dot_and_explains_the_curve_comes_tomorro
     page.wait_for_selector("#points-chart circle")
     assert page.locator("#points-chart circle").count() == 1 and page.locator("#points-chart polyline").count() == 0
     assert "dès le lendemain" in page.text_content("#points-hint")
+    assert "Indisponible" in page.text_content("#points-summary .points-leader")
+    assert page.locator(".points-gap").count() == 0
     assert errors == []
 
 
@@ -63,8 +68,54 @@ def test_the_read_now_button_reads_the_overview_page_and_draws_the_curve(ui, gam
     page.wait_for_selector("#points-chart circle", timeout=15000)
     summary = page.text_content("#points-summary").replace(" ", " ").replace(" ", " ")
     assert "2 468 000" in summary and "12 / 900" in summary
+    assert "9 876 543" in summary and "Écart de 7 408 543 points" in summary
     assert app.state.bot.account_points.get()["last"]["points"] == 2468000
     assert [a for a in game.actions() if a["kind"] != "view"] == []  # lecture seule
+    assert errors == []
+
+
+def test_comparison_uses_only_complete_readings_and_leaves_gaps(ui):  # noqa: F811
+    page, errors, app = ui
+    _seed(app, [100, 120, 160, 180, 215], [None, 200, 220, None, 255])
+    _home(page)
+    page.wait_for_selector("#points-chart .points-leader circle")
+    assert page.locator("#points-chart .points-account circle").count() == 5
+    assert page.locator("#points-chart .points-leader circle").count() == 3
+    segment = page.locator("#points-chart .points-leader polyline")
+    assert segment.count() == 1 and len(segment.get_attribute("points").split()) == 2
+    assert "Écart de 40 points · réduit de 20 depuis le" in page.text_content(".points-gap")
+    assert "1er du général à 255 points" in page.text_content("#points-chart desc")
+    assert errors == []
+
+
+def test_same_score_and_missing_score_are_distinct(ui, game):  # noqa: F811
+    page, errors, app = ui
+    _seed(app, [100, 120], [200, None])
+    _home(page)
+    page.wait_for_selector("#points-chart .points-leader circle")
+    assert "Indisponible" in page.text_content("#points-summary .points-leader")
+    assert page.locator(".points-gap").count() == 0
+    game.set_account(points=220, rank=1)
+    page.click("#points-read")
+    page.wait_for_selector(".points-gap")
+    assert "Écart de 0 points" in page.text_content(".points-gap")
+    assert page.locator("#points-chart .points-leader circle").count() == 2
+    assert errors == []
+
+
+def test_comparison_on_mobile_and_period_change(ui):  # noqa: F811
+    page, errors, app = ui
+    _seed(app, list(range(100, 108)), [400] + [None] * 6 + [9_931_357_123])
+    page.set_viewport_size({"width": 375, "height": 812})
+    _home(page)
+    page.wait_for_selector(".points-gap")
+    assert "depuis le" not in page.text_content(".points-gap")
+    assert page.locator("#points-chart .points-leader circle").count() == 1
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.select_option("#points-period", "30")
+    assert "creusé" in page.text_content(".points-gap")
+    assert page.locator("#points-chart .points-leader circle").count() == 2
+    assert page.locator("#points-chart polyline").count() == 1
     assert errors == []
 
 

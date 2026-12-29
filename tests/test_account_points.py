@@ -63,9 +63,10 @@ def test_the_day_is_the_french_day():
 def test_the_history_survives_a_restart(tmp_path):
     store = PointsStore(str(tmp_path))
     store.record(_reading(100), now=T0)
-    store.record(_reading(250, rank=None), now=T0 + DAY)
+    store.record({**_reading(250, rank=None), "leader_points": 500}, now=T0 + DAY)
     again = PointsStore(str(tmp_path))
     assert [(d["points"], d["rank"]) for d in again.get()["days"]] == [(100, 31), (250, None)]
+    assert [d["leader_points"] for d in again.get()["days"]] == [None, 500]
     assert again.persistent
 
 
@@ -74,7 +75,9 @@ def test_a_damaged_file_gives_an_empty_history_and_bad_lines_are_dropped(tmp_pat
     assert PointsStore(str(tmp_path)).get()["days"] == []
     good = {"date": "2026-12-01", "points": 5, "rank": 2, "players": 9, "read_at": 1.0}
     (tmp_path / account_points.FILE_NAME).write_text(json.dumps({"days": [good, {"date": "x"}, "oups", {"date": "2026-12-02", "points": True}]}), encoding="utf8")
-    assert [d["date"] for d in PointsStore(str(tmp_path)).get()["days"]] == ["2026-12-01"]
+    days = PointsStore(str(tmp_path)).get()["days"]
+    assert [d["date"] for d in days] == ["2026-12-01"]
+    assert days[0]["leader_points"] is None  # ancien fichier, sans classement général
 
 
 def test_the_history_is_capped(monkeypatch):
@@ -102,7 +105,8 @@ def test_the_bot_reads_points_and_rank_from_the_overview_page(game_client, game)
     assert data["error"] == "" and len(data["days"]) == 1
     last = data["last"]
     assert (last["points"], last["rank"], last["players"]) == (1234567, 31, 886) and last["date"] == day_of(time.time())
-    assert game_client.get("/api/points").json()["last"]["points"] == 1234567
+    assert last["leader_points"] == 9_876_543
+    assert game_client.get("/api/points").json()["last"] == last
     assert [a for a in game.actions() if a["kind"] != "view"] == []  # lecture seule : aucune action sur le jeu
     assert any("Points du compte relevés (manuel)" in e["msg"] for e in _bot(game_client).events(10))
 
@@ -116,9 +120,76 @@ def test_the_rank_alone_is_read_as_kael_shows_it(game_client, game):
 
 def test_a_second_reading_the_same_day_replaces_the_first(game_client, game):
     _refresh(game_client)
-    game.set_account(points=1_300_000, rank=29)
+    game.set_account(points=1_300_000, rank=29, leader_points=10_000_000)
     data = _refresh(game_client)
     assert len(data["days"]) == 1 and data["last"]["points"] == 1300000 and data["last"]["rank"] == 29
+    assert data["last"]["leader_points"] == 10_000_000
+
+
+def test_the_leader_is_on_the_first_page_even_if_the_account_is_not(game_client, game):
+    game.set_account(rank=77, players=None, leader_points=9_931_357_123)
+    last = _refresh(game_client)["last"]
+    assert last["rank"] == 77 and last["leader_points"] == 9_931_357_123
+    assert [a for a in game.actions() if a["kind"] != "view"] == []
+
+
+def test_no_extra_navigation_when_the_account_leads(game_client, game):
+    game.set_account(rank=1, points=2_000_000)
+    last = _refresh(game_client)["last"]
+    assert last["leader_points"] == last["points"] == 2_000_000
+    assert _bot(game_client)._page.url.endswith("/overview")
+
+
+def test_manual_takeover_prevents_changing_the_ranking_page(game_client, game, monkeypatch):
+    game.set_account(rank=77)
+    bot = _bot(game_client)
+    evaluate = bot._page.evaluate
+
+    async def take_over(expression: str, *args, **kwargs):
+        result = await evaluate(expression, *args, **kwargs)
+        if expression == account_points.READ_LEADER_JS and result:
+            bot._manual = True
+        return result
+
+    monkeypatch.setattr(bot._page, "evaluate", take_over)
+    last = _refresh(game_client)["last"]
+    assert bot._manual and last["points"] == 1_234_567 and last["leader_points"] is None
+    current = game_client.portal.call(evaluate, """document.querySelector('nav [aria-current="page"]').textContent""")
+    assert current == "2"
+
+
+@pytest.mark.parametrize("changes", [
+    {"category": "Armées"}, {"first_rank": 2}, {"leader_points": "1,5 M"},
+    {"leader_points": None}, {"leader_points": 100},
+])
+def test_no_unreliable_or_stale_comparison(game_client, game, monkeypatch, changes):
+    assert _refresh(game_client)["last"]["leader_points"] == 9_876_543
+    monkeypatch.setattr(account_points, "READ_ATTEMPTS", 4)
+    monkeypatch.setattr(account_points, "READ_POLL_SECONDS", 0.05)
+    game.set_account(points=2_000_000, **changes)
+    data = _refresh(game_client)
+    assert data["error"] == "" and data["last"]["points"] == 2_000_000
+    assert len(data["days"]) == 1 and data["last"]["leader_points"] is None
+    assert any("premier indisponibles" in e["msg"] for e in _bot(game_client).events(10))
+
+
+def test_failed_ranking_navigation_does_not_trigger_a_read_loop(game_client, monkeypatch):
+    bot = _bot(game_client)
+    visits = []
+    goto = bot._page.goto
+
+    async def unavailable(url: str, **kwargs):
+        if url.endswith("/ranking"):
+            visits.append(url)
+            raise TimeoutError("classement indisponible")
+        return await goto(url, **kwargs)
+
+    monkeypatch.setattr(bot._page, "goto", unavailable)
+    for _ in range(3):
+        game_client.portal.call(bot.supervisor._read_points)
+    data = bot.account_points.get()
+    assert len(visits) == 1
+    assert not data["error"] and data["last"]["points"] == 1_234_567 and data["last"]["leader_points"] is None
 
 
 def test_a_missing_panel_is_reported_and_keeps_the_old_history(game_client, game, monkeypatch):
@@ -148,6 +219,7 @@ def test_points_are_read_at_startup_once_per_connection(game_client, game):
     assert game_client.portal.call(runner.ensure_ready) is None
     data = bot.account_points.get()
     assert len(data["days"]) == 1 and data["last"]["points"] == 1234567
+    assert data["last"]["leader_points"] == 9_876_543
     assert any("Points du compte relevés (démarrage)" in e["msg"] for e in bot.events(40))
     read_at = data["last"]["read_at"]
     game_client.portal.call(runner.ensure_ready)
@@ -173,10 +245,11 @@ def test_a_new_day_while_connected_adds_a_point_to_the_curve(game_client, game, 
     game_client.portal.call(runner.ensure_ready)
     # Le jour a changé sans que le bot se reconnecte : le dernier relevé date d'hier.
     bot.account_points._days[-1]["date"] = day_of(time.time() - DAY)
-    game.set_account(points=1_400_000)
+    game.set_account(points=1_400_000, leader_points=10_010_000)
     game_client.portal.call(runner.ensure_ready)
     days = bot.account_points.get()["days"]
     assert [d["points"] for d in days] == [1234567, 1400000]
+    assert [d["leader_points"] for d in days] == [9_876_543, 10_010_000]
     assert any("Points du compte relevés (nouveau jour)" in e["msg"] for e in bot.events(40))
 
 

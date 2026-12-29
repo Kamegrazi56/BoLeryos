@@ -1,13 +1,28 @@
 /* ------------------------------------------------------------------ courbe des points du compte (Accueil) */
-.points-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-6); margin: var(--sp-3) 0; color: var(--text-secondary); font-size: var(--fs-label); }
-.points-now { color: var(--text-primary); font-family: var(--font-mono); font-size: var(--fs-h3); }
+.points-summary {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3);
+  margin: var(--sp-4) 0; color: var(--text-secondary); font-size: var(--fs-label);
+}
+.points-account { --series: var(--accent); }
+.points-leader { --series: var(--state-warn); }
+.points-summary > div { display: flex; flex-direction: column; gap: var(--sp-1); }
+.points-key { display: flex; align-items: center; gap: var(--sp-2); }
+.points-key::before { content: ""; width: 20px; border-top: 2px solid var(--series); }
+.points-leader .points-key::before { border-top-style: dashed; }
+.points-now { color: var(--text-primary); font-family: var(--font-mono); font-size: var(--fs-h3); overflow-wrap: anywhere; }
+.points-summary .points-gap { grid-column: 1 / -1; display: block; color: var(--text-primary); }
 .points-up { color: var(--state-ok); }
 .points-down { color: var(--state-err); }
 .points-chart { margin: var(--sp-3) 0; }
 .points-svg { display: block; max-width: 100%; height: auto; }
 .points-grid { stroke: var(--border); stroke-width: 1; }
 .points-axis { fill: var(--text-muted); font-family: var(--font-mono); font-size: 11px; }
-.points-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.points-dot { fill: var(--bg-surface); stroke: var(--accent); stroke-width: 2; }
-.points-dot:last-of-type { fill: var(--accent); }
-.points-dot:hover { fill: var(--accent); filter: var(--halo-filter); }
+.points-line { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.points-leader .points-line { stroke-dasharray: 5 5; }
+.points-dot { fill: var(--bg-surface); stroke: var(--series); stroke-width: 2; }
+.points-dot:last-of-type { fill: var(--series); }
+.points-dot:hover { fill: var(--series); filter: var(--halo-filter); }
+@media (max-width: 520px) {
+  .points-now { font-size: clamp(14px, 4vw, 18px); }
+  .points-key::before { width: 14px; }
+}

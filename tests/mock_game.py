@@ -15,6 +15,7 @@ import time
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from tests.mock_ranking import RANKING
 from tests.mock_site import SERVERS_PAGE
 
 
@@ -150,7 +151,7 @@ def initial_state():
         "hack": {"busy": False, "active": None, "no_effect": False},
         # Bonus d'activité : bouton présent seulement quand un gain est disponible (vrai jeu, 07/11)
         "bonus": False,
-        "account": {"points": 1234567, "rank": 31, "players": 886},  # page « Vue d'ensemble » : points du compte et classement (GRAZI-267)
+        "account": {"points": 1234567, "rank": 31, "players": 886, "leader_points": 9876543},
         # Recyclage des ruines (événement « Ruée de Ruines ») : désactivé par défaut, réglé par les tests (`/api/_ruins`)
         "ruins_on": False, "errant_rows": [], "errant_expire": False, "ruins": [], "recyclers": {}, "recycle_travel": {}, "recycle_blocked": False, "wave_popup": None,
         # Fonderie (événement « Fonderies Khar'Zul ») : attaques groupées affichées dans Opérations (`/api/_foundry`)
@@ -241,6 +242,7 @@ PAGE = """<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Mock
 button{min-width:36px;min-height:28px;margin:2px}.card{border:1px solid #888;margin:6px;padding:6px;width:300px}
 .top{position:relative;height:40px}.abs{position:absolute;bottom:2px;left:4px}.badge{float:right}</style></head>
 <body><div id="cookies"><button type="button" id="refuse">TOUT REFUSER</button></div><div id="root"></div>
+""" + RANKING + """
 <script>
 let state = null, overlayOpen = false, navOpen = false;
 // Onglet lent : pendant un instant après un clic d'onglet, la page affiche encore l'ancien onglet (même si elle se redessine).
@@ -792,6 +794,7 @@ function render() {
     + (state.bonus ? '<button type="button" data-guidance-target="activity-bonus" id="bonus"><span data-testid="navigation-bonus-pulse" aria-hidden="true"></span>Bonus</button>' : '')
     + (ui.bonusMsg ? `<div class="bonus-toast">${ui.bonusMsg}</div>` : '')
     + (state.popup ? '<div role="dialog"><button>Confirmer</button></div>' : '') + ruinOverlays();
+  if (s === 'ranking') renderRanking(state.account);
   wireRuins();
   document.getElementById('open-planets').onclick = () => { overlayOpen = true; render(); };
   document.getElementById('open-sensors').onclick = async () => { ui.sensorsOpen = !ui.sensorsOpen; if (!ui.sensorsOpen) ui.recallDialog = null; ui.sensorsAt = Date.now(); await load();
