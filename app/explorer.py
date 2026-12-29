@@ -21,7 +21,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
-from . import builder, excavation_pages, human, interruptions
+from . import builder, galaxy_pages, human, interruptions
 from .builder import UNCONFIRMED_LIMIT, ConstructionPass
 from .exploration_returns import ReturnsTimer
 from .exploration_quota import QuotaGuard
@@ -226,7 +226,6 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
     """Relevé du jour puis lancement des explorations, planète par planète, dans les limites du compte."""
 
     feature_id = "explorations"
-    track_list_pages = False
 
     def __init__(self, bot, store) -> None:
         super().__init__(bot)
@@ -354,14 +353,12 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
         fallback = await self._formula_breach(coords)
         if fallback is not None:
             return fallback
+        if self.map_view.get("incomplete"):
+            raise GameUiError("lecture de la galaxie incomplète, aucune brèche repérée")
         raise GameUiError(f"aucune brèche trouvée autour de la planète ({describe_view(self.map_view)})")
 
     async def _search_map(self, planet: str, pick):
-        """Galaxie recentrée sur la planète, puis dézooms : renvoie le premier résultat non vide de `pick(objets, bornes)`
-        sur une fenêtre détaillée de la carte (positions réelles reçues du serveur), ou None.
-
-        Le serveur ne livre que 25 objets par réponse, les emplacements libres en dernier : si `pick` ne trouve rien, la liste
-        est descendue (comme le ferait un joueur) pour charger les portions suivantes, puis `pick` regarde l'ensemble."""
+        """Recentrer puis dézoomer, en comparant toutes les pages disponibles de chaque fenêtre."""
         async with self._map_responses(planet) as (pending, portions):
             return await self._read_map(pick, pending, portions)
 
@@ -382,8 +379,7 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
 
         def on_response(response) -> None:
             if LIST_PAGE_PATH in response.url:
-                payload = excavation_pages.read_page(response) if self.track_list_pages else response.json()
-                portions.append(asyncio.ensure_future(payload))
+                portions.append(asyncio.ensure_future(galaxy_pages.read_page(response)))
             elif WINDOW_PATH in response.url:
                 pending.append(asyncio.ensure_future(response.json()))
 
@@ -393,37 +389,44 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
         finally:
             page.remove_listener("response", on_response)
 
-    async def _read_map(self, pick: Callable, pending: list, portions: list, issues: list[str] | None = None) -> dict | None:
-        action, seen_detail, views = "Recentrer la carte", False, 0
+    async def _read_map(self, pick: Callable, pending: list, portions: list) -> dict | None:
+        action, incomplete, views = "Recentrer la carte", False, 0
         for _ in range(ZOOM_STEPS + 2):
             before = len(pending)
             await self._click_named(action)
             projection = await self._next_window(pending, before)
             if projection is None:  # pas de nouvelle fenêtre (déjà centrée) : on élargit
-                if issues is not None and action != "Recentrer la carte":
-                    issues.append(action)
+                if action != "Recentrer la carte":
+                    incomplete = True
                 action = "Dézoomer"
                 continue
             objects = projection.get("objects") or []
             if projection.get("mode") == "DETAIL" or objects:
-                seen_detail = True
                 views += 1
-                self.map_view = self._view_of(projection, objects, views)
+                objects = await self._window_objects(projection, portions, views)
+                if self.map_view["truncated"]:
+                    incomplete = True
+                    self.bot.log(f"Galaxie · lecture incomplète ({describe_view(self.map_view)}).", "warn")
                 found = pick(objects, projection.get("boundsMilli"))
-                if not found and (projection.get("pagination") or {}).get("nextAfterRef"):
-                    objects = objects + await self._more_objects(projection, portions)
-                    if issues is not None and self.map_view["truncated"]:
-                        issues.append("liste")
-                    found = pick(objects, projection.get("boundsMilli"))
                 if found:
+                    self.map_view["incomplete"] = incomplete
                     return found
                 action = "Dézoomer"
                 continue
-            if not seen_detail and action != "Zoomer":  # vue d'ensemble trop éloignée : on se rapproche une fois
+            if not views and action != "Zoomer":  # vue d'ensemble trop éloignée : on se rapproche une fois
                 action = "Zoomer"
                 continue
             break
+        self.map_view["incomplete"] = incomplete or not views
         return None
+
+    async def _window_objects(self, projection: dict, portions: list, views: int) -> list[dict]:
+        raw = projection.get("objects")
+        objects = raw if isinstance(raw, list) else []
+        self.map_view = self._view_of(projection, objects, views)
+        if (projection.get("pagination") or {}).get("nextAfterRef"):
+            objects = objects + await self._more_objects(projection, portions)
+        return galaxy_pages.review(objects, self.map_view, isinstance(raw, list))
 
     def _view_of(self, projection: dict, objects: list, views: int) -> dict:
         """Résumé de la fenêtre reçue pour le journal : objets lus, total annoncé, planètes libres annoncées par le jeu."""
@@ -443,12 +446,7 @@ class ExplorationPass(QuotaGuard, ReturnsTimer, ConstructionPass):
         for _ in range(MAX_LIST_PAGES):
             if not after:
                 break
-            if self.track_list_pages:
-                data = await excavation_pages.next_page(portions, projection, after, seen, self._scroll_list, LIST_PAGE_WAIT_SECONDS)
-            else:
-                before = len(portions)
-                await self._scroll_list()
-                data = await self._next_payload(portions, before, "objects", LIST_PAGE_WAIT_SECONDS)
+            data = await galaxy_pages.next_page(portions, projection, after, seen, self._scroll_list, LIST_PAGE_WAIT_SECONDS)
             if data is None:
                 self.map_view["truncated"] = True
                 break

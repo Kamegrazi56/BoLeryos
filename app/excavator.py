@@ -343,7 +343,6 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
     """Relevé du jour puis lancement des Fouilles des lignes réglées, dans la limite des places de chaque ligne et du jeu."""
 
     feature_id = "excavations"
-    track_list_pages = True
     _over_budget = False  # le dernier lancement a été refusé pour son coût en RT (plafond réglé)
 
     # ------------------------------------------------------------------ relevé du jour
@@ -400,6 +399,8 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         announced = self.map_view.get("free_announced") or 0
         if announced and not self.map_view.get("free_read"):  # le jeu en annonce, le bot n'en lit aucun : lecture incomplète
             raise IncompleteSiteList(f"le jeu annonce {announced} planète(s) libre(s) mais aucune n'a pu être lue ({view})")
+        if self.map_view.get("incomplete"):
+            raise IncompleteSiteList(f"lecture de la galaxie incomplète, aucun emplacement repéré ({view})")
         raise GameUiError(f"aucun emplacement libre trouvé autour de la planète ({view})")
 
     # ------------------------------------------------------------------ page Fouille

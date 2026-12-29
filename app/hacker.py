@@ -127,6 +127,8 @@ class HackingPass(ExplorationPass):
     async def _find_errants(self, planet: str) -> list[dict]:
         coords = self._coords(planet)
         ranked = await self._search_map(planet, lambda objects, bounds: nearest_errants(objects, coords, bounds))
+        if not ranked and self.map_view.get("incomplete"):
+            raise GameUiError("lecture de la galaxie incomplète, aucun Errant repéré")
         if not ranked:
             raise GameUiError("aucun Errant sur la carte autour de la planète")
         rows = {r["address"]: r for r in await self._eval(TARGETS_JS)}  # liste « Ensemble » : Drone grisé = hors du ratio ×2

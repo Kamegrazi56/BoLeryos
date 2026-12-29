@@ -243,11 +243,10 @@ class MiningPass(ExplorationPass):
         def choose(objects: list, bounds: list) -> dict | None:
             return self.choose_site(objects, planet, bounds, s, busy, preferred)
 
-        issues: list[str] = []
         async with self._map_responses(planet) as (windows, pages):
-            site = await self._read_map(choose, windows, pages, issues)
+            site = await self._read_map(choose, windows, pages)
         views = self.map_view.get("views", 0)
-        warning = " · lecture incomplète" if issues or not views else ""
+        warning = " · lecture incomplète" if self.map_view["incomplete"] else ""
         self.bot.log(f"Forages depuis {planet} · {views} vue(s) locale(s){warning}.", event=True)
         return site
 

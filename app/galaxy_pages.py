@@ -1,4 +1,4 @@
-"""Pages de la carte des fouilles, parfois reçues avant le défilement du bot."""
+"""Pages de la galaxie, parfois reçues avant le défilement du bot."""
 
 import asyncio
 import time
@@ -53,3 +53,22 @@ async def next_page(portions: list[asyncio.Future], projection: dict, after: str
                 return page
             await asyncio.sleep(0.1)
     return matching_page(portions[start:], projection, after)
+
+
+def review(objects: list, view: dict, readable: bool) -> list[dict]:
+    """Une référence peut réapparaître en début de page. Garder les objets sans référence."""
+    seen: set[str] = set()
+    rows = []
+    for obj in objects:
+        if not isinstance(obj, dict):
+            continue
+        ref = obj.get("ref")
+        if isinstance(ref, str) and ref:
+            if ref in seen:
+                continue
+            seen.add(ref)
+        rows.append(obj)
+    view.update(objects=len(rows), free_read=sum(row.get("kind") == "FREE_SLOT" for row in rows))
+    if not readable or (view["total"] is not None and view["total"] != len(rows)):
+        view["truncated"] = True
+    return rows

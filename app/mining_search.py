@@ -64,6 +64,7 @@ class MiningSearch:
             site = await self.miner._find_site(planet, self.settings, self.busy, self.preferred)
             if site:
                 return planet, site
+            self.incomplete |= self.miner.map_view.get("incomplete", False)
             self.exhausted.add(planet)
         if not self.remaining:
             return None
@@ -135,10 +136,7 @@ class MiningSearch:
             if not reached(origin, view, nx, ny) or not isinstance(view.get("objects"), list):
                 break
             x, y = nx, ny
-            objects = view["objects"]
-            miner.map_view = miner._view_of(view, objects, 1)
-            if (view.get("pagination") or {}).get("nextAfterRef"):
-                objects = objects + await miner._more_objects(view, pages)
+            objects = await miner._window_objects(view, pages, 1)
             partial = miner.map_view["truncated"]
             self.incomplete |= partial
             label = f"Forages depuis {planet} · zone {index + 1} ({x:+d}, {y:+d})"
