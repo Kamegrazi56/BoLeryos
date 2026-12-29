@@ -29,6 +29,7 @@ from .excavator import stable_read, wait_enabled, wait_missions_loaded
 from .diagnostics import launch_reason
 from .explorer import LAUNCH_STATE_JS, CLEAR_MARK_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, ExplorationPass
 from .mining_search import MiningSearch
+from .mining_sectors import SectorSearch
 from .minings import DRILLS, RESOURCES
 from .planets import GameUiError, Interrupted
 
@@ -128,6 +129,19 @@ def sync_minings(tracked: list[dict], cards: list[dict], settings: dict, now: fl
     return out, finished
 
 
+def occupied_sites(cards: list[dict]) -> set[str]:
+    """Inclure les forages manuels, même depuis un départ non sélectionné."""
+    sites = set()
+    for card in cards:
+        side = "destination" if card["kind"] == "Forage" else "origin"
+        address = card[side]["address"]
+        if address:
+            sites.add(address)
+        elif card["kind"] == "Forage":
+            raise GameUiError("adresse d’un forage en cours illisible, départ suspendu")
+    return sites
+
+
 def pick_site(objects: list, planet_address: str | None, bounds, resources: list[str], busy: set[str], preferred: list[str]) -> dict | None:
     """Planète minière de la bonne ressource sans forage en cours : celle d'avant si elle existe encore, sinon la plus proche."""
     mines = [o for o in objects if isinstance(o, dict) and o.get("kind") == "MINING" and o.get("address")
@@ -180,10 +194,10 @@ class MiningPass(ExplorationPass):
     async def _current_sites(self, s: dict) -> tuple[list[dict], set[str], list[str]]:
         await self._open_mining()
         cards = await self._cards()
+        busy = occupied_sites(cards)
         tracked, finished = sync_minings(self.store.tracked(), cards, s, time.time())
         self.store.set_tracked(tracked)
-        busy = {t["site"] for t in tracked}
-        busy |= {c["destination"]["address"] if c["kind"] == "Forage" else c["origin"]["address"] for c in cards}
+        busy.update(t["site"] for t in tracked)
         preferred = [f["site"] for f in finished]  # relancer sur la même planète minière si elle existe encore
         return tracked, busy, preferred
 
@@ -195,7 +209,8 @@ class MiningPass(ExplorationPass):
         try:
             tracked, busy, preferred = await self._current_sites(s)
             need, empty = max(0, s["slots"] - len(tracked)), set()  # empty : planètes sans engin de forage permis
-            search = MiningSearch(self, s, busy, preferred)
+            reader = SectorSearch if self.bot.api_session else MiningSearch
+            search = reader(self, s, busy, preferred)
             while need > 0:
                 room, why = await self._mission_room()  # places gardées libres et priorités (onglet Places de mission)
                 if room <= 0:
@@ -271,6 +286,15 @@ class MiningPass(ExplorationPass):
             return None
         await self._guard()
         await human.think(self.settings)
+        cards = await self._cards()
+        if site in occupied_sites(cards):
+            raise GameUiError(f"mine {site} déjà occupée, départ annulé")
+        # Une mission peut apparaître plusieurs fois dans la page. Une adresse ne prend qu’une place.
+        taken = {t["site"] for t in self.store.tracked()}
+        taken.update(c["destination"]["address"] for c in cards if c["kind"] == "Forage" and c["origin"]["name"] in s["planets"])
+        if len(taken) >= s["slots"]:
+            raise GameUiError("places de forage déjà prises, départ annulé")
+        await self._guard()
         await human.click(page, go.first, self.settings)
         return drill if await self._confirm(planet, site, drill) else None
 

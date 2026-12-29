@@ -90,6 +90,7 @@ class MiningStore:
         self._settings = copy.deepcopy(DEFAULT_SETTINGS)
         self._tracked: list[dict] = []
         self.zone = 0
+        self.sector_cursor = 0
         self.pending_zones: list[tuple[str, int]] = []
         if self._path is not None:
             try:
@@ -101,6 +102,9 @@ class MiningStore:
                     self._settings = validate(saved.get("settings") or {})
                 except MiningError:
                     pass
+                cursor = saved.get("sector_cursor")
+                if type(cursor) is int and cursor >= 0:
+                    self.sector_cursor = cursor
                 zone = saved.get("zone")
                 if type(zone) is int and zone >= 0:
                     self.zone = zone
@@ -126,11 +130,16 @@ class MiningStore:
     def replace(self, data, known_planets: list[str] | None = None) -> dict:
         settings = validate(data, known_planets)
         if any(settings[key] != self._settings[key] for key in ("planets", "resources")):
-            self.zone = 0
+            self.zone = self.sector_cursor = 0
             self.pending_zones.clear()
         self._settings = settings
         self._save()
         return self.get()
+
+    def advance_sectors(self, settings: dict, count: int) -> None:
+        if all(settings[key] == self._settings[key] for key in ("planets", "resources")):
+            self.sector_cursor += count
+            self._save()
 
     def record_zone(self, settings: dict, planet: str, index: int, *, partial: bool, retry: bool) -> None:
         """Sauvegarde ensemble la progression et les lectures à reprendre, même après redémarrage."""
@@ -159,7 +168,7 @@ class MiningStore:
             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".minings-")
             with os.fdopen(fd, "w", encoding="utf8") as f:
                 data = {"settings": self._settings, "tracked": self._tracked, "zone": self.zone,
-                        "pending_zones": self.pending_zones}
+                        "pending_zones": self.pending_zones, "sector_cursor": self.sector_cursor}
                 json.dump(data, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self._path)
         except OSError:

@@ -1,8 +1,12 @@
 # Lire la galaxie pour le forage
 
-Étude GRAZI-441 du 29 décembre 2026. Les quatre fonctions partagent désormais la lecture des pages dans le code local. La vérification sur Kael reste à faire.
+## Forage par secteur
 
-## Méthode recommandée
+Sur Kael, le 29 décembre 2026, la consultation directe de deux sous-zones depuis la vue d’ensemble a renvoyé les adresses, les ressources et les positions des mines. Une mine en cours d’exploitation figurait toujours dans la liste. Le bot doit donc comparer les résultats aux missions du compte.
+
+Le lecteur `app/mining_sectors.py` utilise la session de l’univers courant. Il lit les références de la galaxie avec `GET /map/continuous/bootstrap`, recherche la position de chaque départ avec `POST /map/continuous/search`, puis lit `POST /galaxy/sectors/list` avec le filtre des mines. Chaque lettre comporte cinq sous-zones de vingt rangées. Toutes les pages d’une sous-zone gardent les mêmes paramètres, sauf le curseur `afterRef`. Le lecteur exige le total annoncé d’adresses distinctes et s’arrête après douze pages au maximum. Il ne demande aucun lancement au serveur par cette voie.
+
+## Lecture de la carte en secours
 
 Observer les réponses reçues par le navigateur dès l’ouverture de la carte. La liste visible peut ne montrer qu’une partie des objets. Le jeu peut aussi charger la suite avant le premier défilement.
 
@@ -11,7 +15,7 @@ Observer les réponses reçues par le navigateur dès l’ouverture de la carte.
 3. Regrouper les objets par `ref`. Comparer leur nombre au total annoncé avant filtrage. En cas de page manquante, de curseur répété ou de total incohérent, marquer la lecture incomplète. Signaler séparément un déplacement qui n’a pas atteint la zone.
 4. Retenir les objets de type `MINING` avec une adresse, une ressource demandée (`miningResourceType`) et une position (`positionMilli`). Exclure les adresses déjà occupées. Pour choisir la mine la plus proche, comparer toutes les pages de la zone à partir de la position du départ.
 
-## Comparaison sur le faux jeu
+## Comparaison des lecteurs de carte sur le faux jeu
 
 Dans `tests/mock_game.py`, la première page contient une planète et 24 Errants. La seconde contient l’unique mine de fer. Pour simuler le chargement anticipé, fournir cette seconde réponse à `_more_objects` avant tout défilement, sans nouvelle réponse ensuite.
 
