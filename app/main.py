@@ -32,6 +32,7 @@ from .transports import MAX_MARGIN as TRANSPORT_MAX_MARGIN
 from .transports import TransportError
 from .populations import POPULATIONS, PopulationError
 from .planets import GameUiError
+from .optimisation_snapshot import snapshot as optimisation_snapshot
 from .researches import RESEARCHES, ResearchError
 from .features import FEATURES, FeaturesError
 from .quest_catalog import EXPLORATION_GAINS, LEVELS, NEVER_ACCEPTED, QUEST_TYPES, declared_view, nature_of
@@ -675,6 +676,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install_probes(app, bot, _check_origin, _known_planets)
     install_devices(app, bot, _check_origin, _known_planets)
     install_points(app, bot, _check_origin)
+
+    @app.get("/api/optimisation")
+    async def api_optimisation():
+        """Conseils de l'instance sélectionnée, recalculés à partir des lectures du bot."""
+        return JSONResponse(optimisation_snapshot(bot), headers=NO_STORE)
 
     def _inventory() -> dict:
         return {**bot.inventory.get(), "reading": bot.inventory_reader.reading}

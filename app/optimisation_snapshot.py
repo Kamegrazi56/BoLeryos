@@ -1,0 +1,161 @@
+"""Relevés de l'instance courante. Aucun appel de jeu ni modification des listes."""
+
+from __future__ import annotations
+
+import time
+from collections import Counter
+from typing import TYPE_CHECKING
+
+from .explorations import plans
+from .optimisation import Activity, advise
+from .optimisation_rules import (
+    BUILD_COST,
+    LABELS,
+    RESOURCES,
+    UNIT_COST,
+    Planet,
+    levels,
+    number,
+    valid,
+)
+from .roi import PRODUCER_IDS
+from .scan_cache import is_fresh
+
+if TYPE_CHECKING:
+    from .bot import BotSession
+
+
+def _activity(bot: BotSession, tech: dict, now: float) -> Activity:
+    seen = bot.slots.seen()
+    full = (is_fresh(seen.get("at"), 3600, now) and valid(seen.get("max")) and valid(seen.get("active"))
+            and 0 < seen["max"] <= seen["active"])
+    research = bot.researches.get()
+    goals = tuple(row["research"] for row in research["queue"] if row["level"] > tech.get(row["research"], 0))
+    return Activity(
+        minings=sum(1 for m in bot.minings.tracked() if m.get("phase") in ("aller", "extraction", "retour")
+                    and (not m.get("end") or valid(m["end"]) and m["end"] > now)),
+        mining_limit=bot.minings.get()["slots"], quota_full=bot.explorer.quota_blocked(),
+        slots_full=full, lab=research["planet"], science_end=bot.researcher.next_due(), research_goals=goals,
+    )
+
+
+def _missions(bot: BotSession, p: Planet, plan: dict, now: float) -> None:
+    if not plan or plan["method"] != "PILLARS" or not bot.scheduler.store.get("explorations")["enabled"]:
+        return
+    # Le radar est commun au compte. En cas de doute, attendre pour toutes les origines concernées.
+    p.returning = any(t > now for t in bot.explorer._returns)
+    if plan["composition"] == "manual":
+        units = plan["units"]
+    elif plan["composition"] == "auto":
+        previous = bot.explorer.units_memory.last_sent(p.name) or {}
+        if not is_fresh(previous.get("at"), 86_400, now):
+            return
+        if not isinstance(previous.get("plan"), dict):
+            return
+        units = {k: v for k, v in previous["plan"].items() if k in plan["auto_units"]}
+    else:
+        return
+    for key in UNIT_COST:
+        n = units.get(LABELS[key])
+        if key in p.units and valid(n) and n * plan["copies"] > p.units[key]:
+            target = int(n * plan["copies"])
+            p.troops[key] = (target - p.units[key], f"Compléter les {number(target)} unités prévues pour la prochaine vague.")
+
+
+def _troops(bot: BotSession, p: Planet, lines: list[dict]) -> None:
+    p.training = any(name == p.name and end > time.monotonic() for (name, _), end in bot.recruiter._cooldown.items())
+    for line in bot.recruiter._lines_for(p.name, lines):
+        key = line["population"]
+        if key not in p.units or bot.populations.is_done(line, p.name):
+            continue
+        if line["mode"] == "target":
+            n = line["amount"] - p.units[key]
+            reason = f"Atteindre les {number(line['amount'])} unités demandées dans Population."
+        elif line["mode"] == "fixed":
+            n, reason = line["amount"], "Lot demandé dans Population, sous réserve des prochaines dépenses."
+        else:
+            continue  # MAX n'indique pas de besoin quantifié
+        if n > 0 and n > p.troops.get(key, (0, ""))[0]:
+            p.troops[key] = (n, reason)
+
+
+def _projects(bot: BotSession, p: Planet, settings: dict, now: float) -> None:
+    targets = settings["planets"] or [p.name]
+    lines = bot.builder._lines_for(p.name, settings["queue"], targets)
+    p.objectives = [ln["building"] for ln in lines if ln["level"] > p.buildings.get(ln["building"], 0)]
+    booking = bot.transporter.bookings.get(p.name)
+    if booking and booking[0] in BUILD_COST and booking[1] > p.buildings.get(booking[0], 0):
+        p.reserved = booking[0]
+    end = bot.builder._states.get(p.name, {}).get("end")
+    if end and end > now:
+        p.building_end = end
+
+
+def _planet(row: dict, scanned: dict, cards: dict, roi_newer: bool) -> Planet:
+    stock = {k: scanned[k] for k in RESOURCES if valid(scanned.get(k))}
+    units = {k: n for k, n in row.get("units", {}).items() if k in UNIT_COST and type(n) is int and valid(n)}
+    buildings = levels(row.get("levels", {}))
+    prices = {k: v for k, v in cards.items() if k in PRODUCER_IDS and isinstance(v, dict)
+              and v.get("level") == buildings.get(k) and isinstance(v.get("costs"), dict)}
+    pending = roi_newer and any(c.get("pending") for c in prices.values())
+    return Planet(row["name"], buildings, units, stock, prices, pending=pending)
+
+
+def _planets(bot: BotSession, scan: dict, inventory: dict, roi: dict, now: float) -> list[Planet]:
+    # Un inventaire partiel ne doit pas faire disparaître une planète connue.
+    seen = scan["planets"]
+    sources = list(seen)
+    names_seen = {p["name"] for p in seen}
+    matches = any(r["name"] in names_seen for r in inventory["planets"])
+    if not seen or (matches and (inventory["read_at"] or 0) > (scan["scanned_at"] or 0)):
+        coords_seen = {p["coords"] for p in seen if p.get("coords")}
+        sources.extend(r for r in inventory["planets"] if r["name"] not in names_seen and r.get("coords") not in coords_seen)
+    names = Counter(r["name"] for r in sources)
+    by_name = {r["name"]: r for r in inventory["planets"]}
+    by_coords = {r["coords"]: r for r in inventory["planets"] if r.get("coords")}
+    missions = {x["planet"]: x for x in plans(bot.explorations.get(), list(names))}
+    settings, troops = bot.constructions.get(), bot.populations.get()["queue"]
+    use_roi = is_fresh(roi["read_at"], 86400, now) and not roi["error"]
+    newer = use_roi and roi["read_at"] >= (inventory["read_at"] or 0)
+    planets = []
+    for item in sources:
+        name = item["name"]
+        row = by_coords.get(item.get("coords")) or by_name.get(name, {})
+        clash = row.get("coords") and item.get("coords") and row["coords"] != item["coords"]
+        if clash or row.get("name") != name or names[name] > 1:
+            row = {"name": name}
+        cards = roi["planets"].get(name, {}) if use_roi else {}
+        p = _planet(row, item if name in names_seen else {}, cards if isinstance(cards, dict) else {}, newer)
+        _projects(bot, p, settings, now)
+        _missions(bot, p, missions.get(name, {}), now)
+        _troops(bot, p, troops)
+        planets.append(p)
+    return planets
+
+
+def snapshot(bot: BotSession) -> dict:
+    now = time.time()
+    scan, inventory, roi = bot.supervisor.scan_summary(), bot.inventory.get(), bot.roi.get()
+    planets = _planets(bot, scan, inventory, roi, now)
+    tech = levels(inventory["researches"]) if any(p.buildings for p in planets) else {}
+    activity = _activity(bot, tech, now)
+    result = advise(planets, tech, activity)
+    warnings = []
+    if scan["error"] or inventory["error"]:
+        warnings.append("Dernier relevé incomplet. Les valeurs précédentes sont conservées.")
+    if not is_fresh(scan["scanned_at"], 3600, now) or not is_fresh(inventory["read_at"], 3600, now):
+        warnings.append("Stocks ou inventaire absents ou vieux de plus d’une heure. Relire le jeu avant de dépenser.")
+    if any(not p.buildings or len(p.stock) < 3 for p in planets):
+        warnings.append("Certaines planètes ont des données incomplètes ou ne correspondent plus au scan.")
+    if planets and not tech:
+        warnings.append("Niveaux de recherche indisponibles. Les bonus inconnus sont exclus des estimations.")
+    if warnings:
+        decisions = [result["research"]] + [row[k] for row in result["planets"] for k in ("building", "army")]
+        for choice in decisions:
+            if choice["status"] == "Finançable":
+                choice["status"] = "À confirmer"
+    return {
+        **result, "inventory_at": inventory["read_at"], "stocks_at": scan["scanned_at"],
+        "prices_at": roi["read_at"], "reading": scan["scanning"] or bot.inventory_reader.reading,
+        "warnings": warnings, "minings": activity.minings, "quota_full": activity.quota_full,
+    }

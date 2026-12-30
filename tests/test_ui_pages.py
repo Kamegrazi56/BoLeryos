@@ -112,12 +112,16 @@ def test_the_removed_features_have_no_settings_and_no_routes(ui):
     page, _, _ = ui
     page.goto(page.base + "/reglages")
     tabs = [t.strip().lower() for t in page.locator("[role=tab]").all_inner_texts()]
-    assert tabs == ["compte et univers", "fonctionnalités", "planning", "discord", "constructions", "recherches", "population", "assemblages", "composants", "places de mission", "exploration", "fouilles", "piratage", "forages", "piliers", "flottes", "errants", "ruines", "fonderie", "jetons d'alliance"]
+    assert tabs == ["compte et univers", "fonctionnalités", "planning", "discord", "optimisation", "constructions",
+                    "recherches", "population", "assemblages", "composants", "appareils spé", "places de mission",
+                    "exploration", "fouilles", "piratage", "forages", "piliers", "fleet save", "flottes", "errants",
+                    "recyclage de combat", "ruines", "évènement fouilles", "fonderie", "quêtes", "jetons d'alliance"]
     for tab in tabs:  # aucune section supprimée ne réapparaît, quel que soit l'onglet
         page.click(f'[role=tab]:has-text("{tab}")', strict=False)
         # titres seulement : « Expéditions simultanées » (Exploration) est un réglage, pas l'ancienne section Expéditions
         shown = [t.strip().lower() for t in page.locator("main h2:visible, main h3:visible, [role=tab]").all_inner_texts()]
-        titles = " ".join(shown)
+        # Ce sous-titre de Recyclage de combat est distinct de l'ancienne page Attaques.
+        titles = " ".join(t for t in shown if t != "attaques groupées hors fonderie")
         for word in ("expéditions", "attaques", "alertes"):
             assert word not in titles
         assert "horaires" not in shown  # l'ancienne section « Horaires » ; « Horaires du piratage » est la nouvelle
@@ -678,12 +682,14 @@ def test_minings_panel_chooses_the_drills(ui):
     assert errors == []
 
 
-def test_settings_page_has_twenty_four_tabs_and_only_one_panel_shows_at_a_time(ui):
+def test_settings_page_has_only_one_panel_at_a_time(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages")
     # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines, Appel des profondeurs, Fonderie), Missions (quêtes), Alliance
-    ids = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "devices", "slots", "explorations", "excavations", "hackings", "minings", "pillars", "fleets", "errants", "combat", "ruins", "digevent", "foundry", "quests", "alliance"]
-    assert page.locator("[role=tab]").count() == 24
+    ids = ["account", "features", "planning", "discord", "optimisation", "constructions", "researches", "populations",
+           "ships", "components", "devices", "slots", "explorations", "excavations", "hackings", "minings", "pillars",
+           "fleet-save", "fleets", "errants", "combat", "ruins", "digevent", "foundry", "quests", "alliance"]
+    assert page.locator("[role=tab]").count() == len(ids)
     for tab in ids:
         page.click(f"#tab-{tab}")
         assert page.get_attribute(f"#tab-{tab}", "aria-selected") == "true"
@@ -697,6 +703,53 @@ def test_settings_page_has_twenty_four_tabs_and_only_one_panel_shows_at_a_time(u
     page.press("#tab-account", "ArrowUp")
     assert page.locator("#panel-alliance").is_visible()
     assert errors == []
+
+
+def test_optimisation_live_read_only_and_responsive(ui, game):
+    page, errors, app = ui
+    bot = app.state.bot
+    stores = [bot.constructions, bot.researches, bot.populations]
+    saved = [store.get() for store in stores]
+    game.reset(empire_reversed=True)
+    page.goto(page.base + "/reglages#optimisation")
+    page.wait_for_selector("#op-scan:enabled")
+    page.click("#op-scan")
+    page.wait_for_function("document.querySelectorAll('#op-planets article').length === 3", timeout=25000)
+    page.wait_for_selector("#op-planets .op-choice details")
+    assert page.locator("#op-research .op-choice").count() == 1
+    name = page.locator("#op-planets h4").first.inner_text()
+    page.select_option("#op-filter", name)
+    assert page.locator("#op-planets article").count() == 1
+    page.click("#op-planets .op-name summary")
+    bot.builder._states[name] = {"end": time.time() + 1200, "wait": None, "loop": False}
+    page.wait_for_selector("#op-planets :text('Chantier en cours')", timeout=10000)
+    assert page.locator("#op-filter").input_value() == name
+    assert page.locator("#op-planets .op-name details[open]").count() == 1
+    for width in (1320, 960, 375, 320):
+        page.set_viewport_size({"width": width, "height": 820})
+        assert page.locator("#panel-optimisation").evaluate("p => p.scrollWidth <= p.clientWidth + 1")
+    assert saved == [store.get() for store in stores]
+    assert errors == []
+
+
+def test_optimisation_only_reads_the_game_after_opt_in_and_stops_when_hidden(ui):
+    page, errors, _ = ui
+    requests = []
+    def observe(request):
+        if request.method == "POST":
+            requests.append(request.url)
+
+    page.on("request", observe)
+    page.goto(page.base + "/reglages#optimisation")
+    page.wait_for_function("!document.getElementById('op-time').textContent.includes('Calcul')")
+    assert requests == []
+    page.check("#op-follow")
+    page.wait_for_selector("#op-scan:enabled", timeout=25000)
+    assert [url.split("/api/")[-1] for url in requests] == ["planets/scan", "constructions/inventory/refresh"]
+    page.click("#tab-constructions")
+    page.click("#tab-optimisation")
+    assert not page.is_checked("#op-follow")
+    assert len(requests) == 2 and errors == []
 
 
 def _menu_ids(page):

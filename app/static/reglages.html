@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/static/tokens.css">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/icons.css">
+  <link rel="stylesheet" href="/static/optimisation.css">
 </head>
 <body class="reglages-page">
   <header class="top">
@@ -36,6 +37,7 @@
         <button role="tab" id="tab-planning" data-tab="planning" aria-controls="panel-planning">Planning</button>
         <button role="tab" id="tab-discord" data-tab="discord" aria-controls="panel-discord">Discord</button>
         <p class="side-group" aria-hidden="true">Économie</p>
+        <button role="tab" id="tab-optimisation" data-tab="optimisation" aria-controls="panel-optimisation">Optimisation</button>
         <button role="tab" id="tab-constructions" data-tab="constructions" aria-controls="panel-constructions">Constructions<span class="dot" data-dot="constructions" aria-hidden="true"></span></button>
         <button role="tab" id="tab-researches" data-tab="researches" aria-controls="panel-researches">Recherches<span class="dot" data-dot="researches" aria-hidden="true"></span></button>
         <button role="tab" id="tab-populations" data-tab="populations" aria-controls="panel-populations">Population<span class="dot" data-dot="populations" aria-hidden="true"></span></button>
@@ -104,6 +106,47 @@
       </header>
       <p id="bot-line" class="status-line" role="status" aria-live="polite"></p>
       <ol id="features" class="features"></ol>
+    </section>
+
+    <section class="tabpanel card" id="panel-optimisation" role="tabpanel" aria-labelledby="tab-optimisation" hidden>
+      <header class="panel-head">
+        <div>
+          <p class="eyebrow">Économie</p>
+          <h2>Optimisation</h2>
+          <p class="lede">Conseils en direct, sans lancement ni changement de vos listes.</p>
+        </div>
+        <div class="op-actions">
+          <button type="button" class="secondary" id="op-scan" title="Relire les stocks puis l’inventaire dans le jeu">Relire le jeu</button>
+          <label><input id="op-follow" type="checkbox" autocomplete="off"> Relire toutes les 5 min</label>
+        </div>
+      </header>
+      <div class="op-meta">
+        <span id="op-time" role="status">Calcul des conseils…</span>
+        <details class="op-help">
+          <summary>Comment sont faits les choix ?</summary>
+          <p>Le calcul utilise les derniers relevés du bot toutes les 5 secondes. « Relire le jeu » consulte les stocks puis l’inventaire. La lecture toutes les 5 minutes est facultative et s’arrête en quittant ce panneau. Les prix des mines se relèvent dans <a href="#constructions">Constructions</a>.</p>
+          <p>Le calcul compare les gains de production, les paliers proches, l’énergie, le stockage et les travaux prévus. Il réserve le prochain chantier, puis une recherche civile commune. Le solde local limite le recrutement. Ces réserves servent au calcul uniquement.</p>
+          <p>Les besoins des Piliers et les objectifs chiffrés de Population passent avant les spécialistes, proposés par lots de 5 000 au plus. Les Soldats sont produits par la Caserne.</p>
+          <p>Estimations à vitesse de base, hors primes de faction, cases libres, réglages individuels des mines, butin futur et convois à venir. Vérifiez les files non suivies avant de lancer une action.</p>
+        </details>
+      </div>
+      <p class="op-warning" id="op-error" role="alert" hidden></p>
+      <p class="op-warning" id="op-warning" hidden></p>
+      <div id="op-content" hidden>
+        <section class="op-lab" aria-labelledby="op-lab-title">
+          <h3 id="op-lab-title">Recherche du compte</h3>
+          <div id="op-research"></div>
+        </section>
+        <div class="op-controls">
+          <h3 id="op-planets-title">Priorités par planète</h3>
+          <select id="op-filter" aria-label="Afficher une planète"></select>
+        </div>
+        <div class="op-grid op-headings" aria-hidden="true">
+          <span>Planète</span><span>Construction</span><span>Armée à produire</span>
+        </div>
+        <div id="op-planets" aria-labelledby="op-planets-title"></div>
+      </div>
+      <p id="op-empty" hidden>Aucune planète relevée. Connectez cette instance au jeu, puis utilisez « Relire le jeu ».</p>
     </section>
 
     <section class="tabpanel card" id="panel-constructions" role="tabpanel" aria-labelledby="tab-constructions" hidden>
@@ -779,6 +822,7 @@
   <script src="/static/shell.js"></script>
   <script src="/static/side-tabs.js"></script>
   <script src="/static/reglages.js"></script>
+  <script src="/static/optimisation.js"></script>
   <script src="/static/fonctionnalites.js"></script>
   <script src="/static/planet-choice.js"></script>
   <script src="/static/constructions.js"></script>

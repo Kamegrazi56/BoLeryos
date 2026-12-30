@@ -1,0 +1,79 @@
+/* Même grille pour toutes les décisions, y compris dans la colonne étroite des réglages. */
+#panel-optimisation { container: optimisation / inline-size; overflow-wrap: anywhere; }
+#panel-optimisation .panel-head { align-items: center; margin-bottom: var(--sp-3); }
+#panel-optimisation .lede { font-size: var(--fs-label); }
+.op-actions { display: grid; gap: var(--sp-2); justify-items: end; }
+.op-actions label {
+  display: flex; align-items: center; gap: var(--sp-2); font: inherit; color: var(--text-secondary);
+  font-size: var(--fs-label); cursor: pointer;
+}
+.op-actions input { margin: 0; accent-color: var(--accent); }
+#panel-optimisation :where(p, h4, dl, dd) { margin: 0; }
+#panel-optimisation summary {
+  color: var(--accent); cursor: pointer; font-size: var(--fs-label); width: fit-content;
+}
+#panel-optimisation summary:hover { text-decoration: underline; }
+#panel-optimisation summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+#panel-optimisation details[open] > summary { margin-bottom: var(--sp-2); }
+.op-meta, .op-controls, .op-title {
+  display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+}
+.op-meta, .op-choice p, .op-amounts, #op-empty {
+  font-size: var(--fs-label); line-height: 1.5; color: var(--text-secondary);
+}
+.op-help[open] { flex: 1 1 100%; }
+.op-help p { max-width: 77ch; padding-top: var(--sp-2); }
+.op-help a { color: var(--accent); }
+#panel-optimisation .op-warning {
+  color: var(--state-warn); font-size: var(--fs-label); line-height: 1.45;
+  margin-top: var(--sp-3); border-left: 2px solid currentColor; padding-left: var(--sp-3);
+}
+#panel-optimisation #op-error { color: var(--state-err); }
+#op-empty { padding-block: var(--sp-6); }
+.op-lab {
+  margin-top: var(--sp-6); background: var(--accent-faint); border-left: 3px solid var(--accent);
+  padding: var(--sp-4) var(--sp-6);
+}
+#panel-optimisation h3 { margin: 0; padding: 0; font-size: var(--fs-h3); }
+#panel-optimisation .op-lab h3 { font-size: var(--fs-label); color: var(--accent); margin-bottom: var(--sp-2); }
+.op-controls { align-items: center; margin: var(--sp-8) 0 var(--sp-4); }
+#op-filter { width: auto; max-width: 100%; min-width: 0; }
+.op-grid {
+  display: grid; grid-template-columns: minmax(124px, 1fr) repeat(2, minmax(0, 2fr));
+  column-gap: var(--sp-6); padding: var(--sp-4) 0;
+  border-bottom: 1px solid var(--border-strong);
+}
+.op-headings, .op-kind { font-size: var(--fs-label); font-weight: 600; color: var(--text-secondary); }
+.op-headings { padding-block: var(--sp-2); }
+.op-kind { display: none; }
+.op-title { justify-content: flex-start; line-height: 1.35; gap: var(--sp-1) var(--sp-2); }
+.op-site { font-weight: 500; color: var(--text-secondary); }
+.op-state, .op-hold { font-weight: 600; font-size: var(--fs-label); color: var(--state-warn); }
+.op-state.op-ok { color: var(--state-ok); }
+.op-hold { color: var(--text-primary); font-size: var(--fs-body); }
+.op-lab .op-state { margin-left: auto; }
+.op-lab strong { font-size: var(--fs-h3); }
+.op-choice p { padding-top: var(--sp-1); max-width: 78ch; }
+.op-grid details, .op-lab details { margin-top: var(--sp-2); }
+.op-amounts {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-1) var(--sp-2);
+  max-width: 270px; font-size: var(--fs-small);
+}
+.op-amounts dd { color: var(--text-primary); text-align: right; font-family: var(--font-mono); }
+@container optimisation (max-width: 700px) {
+  .op-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+  .op-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-4); }
+  .op-headings { display: none; }
+  .op-name { grid-column: 1 / -1; display: flex; gap: var(--sp-4); justify-content: space-between; }
+  .op-name details { margin: 0; }
+  .op-kind { display: block; margin-bottom: var(--sp-1); }
+  .op-lab { padding: var(--sp-4); }
+  .op-lab .op-state { margin: 0; }
+}
+@container optimisation (max-width: 475px) {
+  .op-grid { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+  .op-name h4 { color: var(--accent); font-size: var(--fs-h3); }
+  .op-controls { margin-bottom: var(--sp-1); }
+  #op-filter { width: 100%; }
+}

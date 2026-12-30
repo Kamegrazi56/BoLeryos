@@ -189,6 +189,17 @@ def test_management_routes_refuse_a_foreign_origin(data_client):
     assert data_client.delete("/api/instances/principale", headers=headers).status_code == 403
 
 
+def test_optimisation_is_specific_to_the_selected_instance(data_client):
+    orion = next(i for i in _create(data_client, "Orion")["instances"] if i["universe"] == "Orion")
+    url = f"/api/i/{orion['id']}/optimisation"
+    assert data_client.get(url).status_code == 409
+    assert data_client.post(f"/api/instances/{orion['id']}/start").is_success
+    other = data_client.app.state.manager.resolve(orion["id"])
+    other.inventory.set([{"name": "Orion A", "levels": {"mine-de-fer": 9}, "units": {}}], "manuel")
+    assert data_client.get(url).json()["planets"][0]["name"] == "Orion A"
+    assert data_client.get("/api/optimisation").json()["planets"] == []
+
+
 def test_scoped_routes_reach_the_named_instance_only(data_client):
     orion = next(i for i in _create(data_client, "Orion")["instances"] if i["universe"] == "Orion")
     assert data_client.get(f"/api/i/{orion['id']}/status").status_code == 409  # arrêtée
