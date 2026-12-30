@@ -29,6 +29,7 @@ from .excavator import wait_enabled
 from .explorations import METHODS
 from .explorer import CLEAR_MARK_JS, LAUNCH_STATE_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, TARGET_VALUE_JS, ExplorationPass
 from .numbers import norm, parse_amount
+from .optimisation_pass import reserved
 from .fleet_funding import Offer, plan
 from .funding_diagnostics import quantities, refusal
 from .planets import GameUiError, Interrupted
@@ -218,7 +219,7 @@ class TransportPass(ExplorationPass):
             if self.trips.returning(target, name):
                 self._excluded[name] = "retour des transporteurs attendu"
                 continue
-            if name in self.bookings:
+            if name in self.bookings or reserved(self.bot, name):
                 self._excluded[name] = "réservée pour un chantier"
                 continue
             state = self.bot.builder._states.get(name, {})
@@ -306,7 +307,7 @@ class TransportPass(ExplorationPass):
         for name in s["donors"]:
             if not remaining:
                 break
-            if name == target or name in self.bookings:
+            if name == target or name in self.bookings or reserved(self.bot, name):
                 reasons.append(f"{name} — " + ("planète destinataire" if name == target else "réservée pour un chantier"))
                 continue
             if _closed_piliers(self.bot, name):

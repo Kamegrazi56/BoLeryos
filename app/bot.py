@@ -39,6 +39,7 @@ from .explore import MAX_SNAPSHOTS, SNAPSHOT_JS, Recorder, should_skip_host
 from .preferences import Preferences
 from .builder import UNCONFIRMED_LIMIT, ConstructionPass
 from .constructions import ConstructionSettings
+from .optimisation_control import OptimisationControl
 from .account_points import PointsReader, PointsStore
 from .inventory import InventoryReader, InventoryStore
 from .roi_reader import RoiReader, RoiStore
@@ -195,6 +196,7 @@ class BotSession:
         # Préférences non secrètes (univers, délai de connexion) et supervision : connexion automatique et scan des planètes
         self.supervisor = ConnectionSupervisor(self, Preferences(settings.data_dir))
         self.constructions = ConstructionSettings(settings.data_dir)  # liste d'objectifs de construction
+        self.optimisation = OptimisationControl(settings.data_dir)
         self.builder = ConstructionPass(self)  # lancement des constructions (clic sur « Améliorer »)
         self.crew_report = CrewReport(settings.data_dir)
         self.fleet_report = FleetReportStore(settings.data_dir)

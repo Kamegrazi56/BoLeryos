@@ -9,6 +9,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from math import ceil, isfinite
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .optimisation_control import Order
 
 from .constructions import BUILDINGS
 from .populations import POPULATIONS
@@ -157,6 +161,8 @@ class Planet:
     unknown_unit: str = ""
     stock_at: float | None = None
     stock_warning: str = ""
+    priority: Order | None = None
+    single_plant: bool = False
 
     def request_units(self, key: str, amount: int, reason: str, *, fixed: bool = False) -> None:
         """Conserver la priorité du premier besoin, même si son effectif reste à relever."""

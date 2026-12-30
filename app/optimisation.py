@@ -47,6 +47,8 @@ class Activity:
     lab: str = ""
     science_end: float | None = None
     research_goals: tuple[str, ...] = ()
+    managed: frozenset[str] | None = None
+    priority_lab: str = ""
 
 
 def _pressure(planets: list[Planet], tech: dict) -> dict[str, float]:
@@ -120,7 +122,7 @@ def _power(p: Planet, tech: dict, mine: Advice) -> Advice | None:
     gap = (used if used > made else needed) - made
     reason = "actuellement" if used > made else f"avec {LABELS[mine.key]} {mine.target}"
     options = [SOLAR]
-    if (IMPULSE in p.buildings and not missing(IMPULSE, p.buildings | tech)
+    if (not p.single_plant and IMPULSE in p.buildings and not missing(IMPULSE, p.buildings | tech)
             and p.stock.get("ether", 0) > 24 * 12 * (p.buildings[IMPULSE] + 1) * 1.1**p.buildings[IMPULSE]):
         options.append(IMPULSE)
 
@@ -177,6 +179,12 @@ def _objective(p: Planet, tech: dict, key: str, reason: str) -> Advice | None:
 
 
 def building(p: Planet, tech: dict, develop_lab: bool, weights: dict | None = None) -> Advice | None:
+    if p.priority:
+        order = p.priority
+        if (order.domain != "constructions" or p.buildings.get(order.item) != order.target - 1
+                or missing(order.item, p.buildings | tech) or p.reserved and p.reserved != order.item):
+            return None
+        return p.construction(order.item, "Ordre ponctuel. Les ressources de cette planète sont réservées.")
     rates = output(p.buildings, tech, p.units.get("mineur", 0))
     if p.reserved:
         return _objective(p, tech, p.reserved, "Un ravitaillement est déjà réservé pour cet objectif.")
@@ -259,6 +267,13 @@ def _science_options(planets: list[Planet], tech: dict, activity: Activity) -> d
 def science(planets: list[Planet], tech: dict, activity: Activity, budgets: dict) -> tuple[Planet | None, Advice | None]:
     if activity.science_end:
         return None, None
+    if activity.priority_lab:
+        site = next((p for p in planets if p.name == activity.priority_lab), None)
+        order = site.priority if site else None
+        if (not order or order.domain != "researches" or tech.get(order.item) != order.target - 1
+                or missing(order.item, tech | site.buildings)):
+            return None, None
+        return site, Advice(order.item, order.target, "Ordre ponctuel du compte.", price(order.item, order.target - 1))
     scores = _science_options(planets, tech, activity)
     choices = []
     for key, (priority, reason) in scores.items():
@@ -266,7 +281,7 @@ def science(planets: list[Planet], tech: dict, activity: Activity, budgets: dict
             continue
         cost = price(key, tech[key])
         for p in planets:
-            if missing(key, tech | p.buildings):
+            if p.priority or missing(key, tech | p.buildings):
                 continue
             funds = budgets[p.name]
             remaining = value(shortages(funds, cost)) / value(cost) if cost.keys() <= funds.keys() else 1.
@@ -343,7 +358,13 @@ def army(p: Planet, tech: dict, funds: dict, lab: bool, works: Advice | None) ->
     return Advice(key, qty, why, price(key, quantity=qty)).show(funds)
 
 
-def _construction_plans(planets: list[Planet], tech: dict) -> tuple[dict, dict, dict]:
+def _hold(p: Planet) -> dict:
+    if p.priority:
+        return wait(f"Priorité à {LABELS[p.priority.item]}. Vérifier le niveau et les prérequis.", "Réservé")
+    return wait("Relever les niveaux des mines, des centrales et des bâtiments requis.")
+
+
+def _construction_plans(planets: list[Planet], tech: dict, reserve: bool) -> tuple[dict, dict, dict]:
     best = max(planets, key=lambda p: p.buildings.get(LAB, -1), default=None)
     weights = _pressure(planets, tech)
     projects, rows, budgets = {}, {}, {}
@@ -355,16 +376,18 @@ def _construction_plans(planets: list[Planet], tech: dict) -> tuple[dict, dict, 
         develop_lab = p is best and p.buildings.get(LAB, 0) < 3 and bool(tech)
         project = building(p, tech, develop_lab, weights)
         if not project:
-            rows[p.name] = wait("Relever les niveaux des mines, des centrales et des bâtiments requis.")
+            rows[p.name] = _hold(p)
             continue
         projects[p.name] = project
         rows[p.name] = project.show(p.stock)
-        budgets[p.name] = subtract(p.stock, project.cost)
+        if reserve:
+            budgets[p.name] = subtract(p.stock, project.cost)
     return projects, rows, budgets
 
 
 def advise(planets: list[Planet], tech: dict, activity: Activity) -> dict:
-    projects, buildings, budgets = _construction_plans(planets, tech)
+    reserve = activity.managed is None or "constructions" in activity.managed
+    projects, buildings, budgets = _construction_plans(planets, tech, reserve)
     lab, research = science(planets, tech, activity, budgets)
     if activity.science_end:
         study = wait("Attendre la fin de la recherche commune.", "En recherche", activity.science_end)
@@ -378,11 +401,14 @@ def advise(planets: list[Planet], tech: dict, activity: Activity) -> dict:
         study = research.show(stock, status=status) | {"planet": lab.name}
         if blocked:
             study["reason"] += f" Vérifier la capacité du bâtiment {LABELS[STORAGE[blocked][0]]}."
-        budgets[lab.name] = subtract(stock, research.cost)
+        if activity.managed is None or "researches" in activity.managed:
+            budgets[lab.name] = subtract(stock, research.cost)
     rows = []
     for p in planets:
         project = projects.get(p.name)
-        if not p.buildings or not project and not (p.pending or p.building_end):
+        if p.priority and (p.priority.domain != "populations" or not p.troops):
+            recruitment = _hold(p)
+        elif not p.buildings or (not p.priority and reserve and not project and not (p.pending or p.building_end)):
             recruitment = wait("Relever l’inventaire avant d’engager les ressources de cette planète.")
         else:
             recruitment = army(p, tech, budgets[p.name], p is lab, project)

@@ -23,7 +23,7 @@ from datetime import datetime
 
 from playwright.async_api import Error as PlaywrightError
 
-from . import hangars, human, interruptions
+from . import hangars, human, interruptions, optimisation_pass
 from .constructions import BUILDINGS, MODE_ORDER, mode_of
 from .durations import parse_duration  # noqa: F401 - réexporté : d'autres modules l'importent d'ici
 from .numbers import norm, parse_amount
@@ -462,6 +462,8 @@ class ConstructionPass:
         return names or self.bot.supervisor.prefs.get()["catalog"]["planets"]
 
     async def run_pass(self) -> str:
+        if optimisation_pass.automatic(self.bot, "constructions"):
+            return await optimisation_pass.run(self.bot, "constructions")
         settings = self.bot.constructions.get()
         queue = settings["queue"]
         if not queue:
@@ -470,6 +472,10 @@ class ConstructionPass:
         targets = self._targets(settings)
         if not targets:
             return "aucune planète connue : lancez un scan des planètes (Réglages › Compte et univers)"
+        return await self._run_list(settings, targets)
+
+    async def _run_list(self, settings: dict, targets: list[str]) -> str:
+        queue = settings["queue"]
         known = {norm(p["name"]) for p in self.bot.supervisor.scanned_planets} or {norm(t) for t in targets}
         planets = self._with_own_planets(targets, queue, known)  # + les planètes qui n'ont que des lignes à elles
         ignored = sorted({ln["planet"] for ln in queue if ln.get("planet") and norm(ln["planet"]) not in known and norm(ln["planet"]) not in {norm(t) for t in targets}})
@@ -486,7 +492,7 @@ class ConstructionPass:
             satisfied = self._satisfied(lines, fresh)
             for planet in planets:
                 mine = lines[planet]
-                if not mine:  # aucune ligne ne vaut pour cette planète : on ne la visite pas
+                if not mine or optimisation_pass.list_paused(self.bot, "constructions", planet):
                     continue
                 if planet in satisfied:  # tout ce qui est demandé y est déjà au niveau : inutile de la visiter
                     self.bot.transporter.release(planet)
@@ -532,6 +538,8 @@ class ConstructionPass:
 
     def needs_loop(self) -> bool:
         """Vrai si une planète attend des ressources sans transport en route : le minuteur du joueur sert alors de contrôle."""
+        if optimisation_pass.automatic(self.bot, "constructions"):
+            return any(not self._occupied(p["name"]) for p in self.bot.supervisor.scanned_planets)
         return any(st["loop"] for st in self._states.values())
 
     async def _learn_end(self, planet: str, estimate: float) -> float:
@@ -664,6 +672,9 @@ class ConstructionPass:
             self.bot.log(f"Construction sur {planet} — file occupée, heure de fin illisible.", event=True)
             self._note(planet, loop=True)
             return None
+        return await self._choose(planet, queue, cards, after_transport, strict)
+
+    async def _choose(self, planet: str, queue: list[dict], cards: dict, after_transport: bool, strict: bool) -> str | None:
         lacking, cooled = False, 0.0
         caps = await self._capacities(planet)  # lu une fois par visite : la capacité ne change qu'en améliorant un hangar
         for line in queue:  # ordre de la liste = priorité
@@ -693,15 +704,15 @@ class ConstructionPass:
                 continue
             if card.disabled:
                 lacking = True
-                if after_transport:
-                    await self._blocked_card(planet, label, card.costs, "Améliorer encore grisé après retour sur la planète")
+                if after_transport or line.get("pilot"):
+                    reason = card.reason if line.get("pilot") else "Améliorer encore grisé après retour sur la planète"
+                    await self._blocked_card(planet, label, card.costs, reason)
                 else:
                     arrived = await self._supplied(planet, label, card, line["building"])
                     if self.bot.transporter.arrival(planet):
                         self._note_unlaunched(planet, True, 0)
                         return None
-                    # Un envoi part d'une AUTRE planète : le bot y a changé la planète active et le jeu y reste. Les cartes lues
-                    # plus haut sont celles de la planète à construire : sans retour, le clic suivant améliorerait la donneuse.
+                    # Après l'envoi, revenir sur la cible pour ne pas améliorer la donneuse.
                     if arrived or await self._left_planet(planet):
                         return await self._planet(planet, queue, after_transport=True, strict=strict)  # on revient, on relit
                 if strict:
@@ -757,6 +768,10 @@ class ConstructionPass:
             raise GameUiError(f"la page affiche « {await self._current_planet()} » au lieu de « {planet} », rien n'a été cliqué")
         before = await self._stocks()
         await human.think(self.settings)
+        if pilot := line.get("pilot"):
+            await pilot.verify(self)
+        elif optimisation_pass.list_paused(self.bot, "constructions", planet):
+            raise Interrupted("priorités modifiées")
         await self._upgrade(label)
         self.bot.transporter.forget_offer(planet)
         # Un seul clic par bâtiment tant que la construction n'est pas censée être finie.

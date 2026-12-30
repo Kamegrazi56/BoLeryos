@@ -1,4 +1,4 @@
-// Lecture seule. Seul le bouton de relevé demande au bot de consulter le jeu.
+// L’affichage recalcule les conseils sans lancer de dépense.
 (() => {
   const { el, ago } = window.ui;
   const get = id => document.getElementById("op-" + id);
@@ -18,6 +18,7 @@
   let reading = false;
   let nextRead = 0;
   const visible = () => !panel.hidden && !document.hidden;
+  const controls = window.createOptimisationControls(get, update, cancel);
   const text = (tag, content, className = "") => el(tag, { textContent: content, className });
 
   function displayMessage(id, message) {
@@ -106,7 +107,7 @@
 
   const age = value => value ? ago(value).toLocaleLowerCase("fr") : "indisponibles";
   async function update() {
-    if (!visible() || reading || pending) return;
+    if (!visible() || reading || pending || controls.busy()) return;
     const controller = new AbortController();
     pending = controller;
     const timer = setTimeout(() => controller.abort(), 10000);
@@ -116,6 +117,7 @@
       const key = JSON.stringify(data);
       if (key !== signature) {
         latest = data;
+        controls.update(data);
         render();
         signature = key;
       }
@@ -142,7 +144,7 @@
   }
 
   async function readGame() {
-    if (reading || !visible() || scan.disabled) return;
+    if (reading || !visible() || scan.disabled || controls.busy()) return;
     cancel();
     reading = scan.disabled = true;
     const instance = window.Instance.current();

@@ -32,11 +32,15 @@ def _activity(bot: BotSession, tech: dict, now: float) -> Activity:
             and 0 < seen["max"] <= seen["active"])
     research = bot.researches.get()
     goals = tuple(row["research"] for row in research["queue"] if row["level"] > tech.get(row["research"], 0))
+    control = bot.optimisation
+    active = frozenset(fid for fid in control.policy.domains if bot.scheduler.store.get(fid)["enabled"])
+    priority_lab = next((o.planet for o in control.priorities().values() if o.domain == "researches"), "")
     return Activity(
         minings=sum(1 for m in bot.minings.tracked() if m.get("phase") in ("aller", "extraction", "retour")
                     and (not m.get("end") or valid(m["end"]) and m["end"] > now)),
         mining_limit=bot.minings.get()["slots"], quota_full=bot.explorer.quota_blocked(),
         slots_full=full, lab=research["planet"], science_end=bot.researcher.next_due(), research_goals=goals,
+        managed=active if control.policy.enabled else None, priority_lab=priority_lab,
     )
 
 
@@ -68,6 +72,8 @@ def _troops(bot: BotSession, p: Planet, lines: list[dict]) -> None:
     p.training = any(name == p.name and end > time.monotonic() for (name, _), end in bot.recruiter._cooldown.items())
     for line in bot.recruiter._lines_for(p.name, lines):
         key = line["population"]
+        if bot.optimisation.manages("populations") and line["mode"] != "target":
+            continue  # Les lots fixes et MAX restent dans la liste, jamais répétés par le pilote.
         if bot.populations.is_done(line, p.name) or line["mode"] not in ("target", "fixed"):
             continue
         if line["mode"] == "target":
@@ -130,6 +136,7 @@ def _planets(bot: BotSession, scan: dict, inventory: dict, roi: dict, now: float
     by_coords = {r["coords"]: r for r in inventory["planets"] if r.get("coords")}
     missions = {x["planet"]: x for x in plans(bot.explorations.get(), list(names))}
     settings, troops = bot.constructions.get(), bot.populations.get()["queue"]
+    priorities = bot.optimisation.priorities()
     use_roi = is_fresh(roi["read_at"], 86400, now) and not roi["error"]
     newer = use_roi and roi["read_at"] >= (inventory["read_at"] or 0)
     planets = []
@@ -146,6 +153,11 @@ def _planets(bot: BotSession, scan: dict, inventory: dict, roi: dict, now: float
         _projects(bot, p, settings, now)
         _missions(bot, p, missions.get(name, {}), now)
         _troops(bot, p, troops)
+        p.priority = priorities.get(name)
+        p.single_plant = bot.optimisation.manages("constructions") and not p.buildings.get("centrale-a-impulsion")
+        if p.priority and p.priority.domain == "populations":
+            p.troops, p.unknown_unit = {}, ""
+            p.request_units(p.priority.item, p.priority.target, "Ordre ponctuel. Atteindre l’effectif demandé.")
         planets.append(p)
     return planets
 
@@ -175,6 +187,9 @@ def snapshot(bot: BotSession) -> dict:
     tech = levels(inventory["researches"]) if any(p.buildings for p in planets) else {}
     activity = _activity(bot, tech, now)
     result = advise(planets, tech, activity)
+    for row, p in zip(result["planets"], planets):
+        row["levels"] = p.buildings
+        row["units"] = p.units
     warnings = []
     if scan["error"] or inventory["error"]:
         warnings.append("Dernier relevé incomplet. Les valeurs précédentes sont conservées.")
@@ -187,7 +202,7 @@ def snapshot(bot: BotSession) -> dict:
         warnings.append("Niveaux de recherche indisponibles. Les bonus inconnus sont exclus des estimations.")
     _check_funding(result, planets, warnings)
     return {
-        **result, "inventory_at": inventory["read_at"], "stocks_at": stocks_at,
+        **result, "technologies": tech, "inventory_at": inventory["read_at"], "stocks_at": stocks_at,
         "prices_at": roi["read_at"], "reading": scan["scanning"] or bot.inventory_reader.reading,
         "warnings": warnings, "minings": activity.minings, "quota_full": activity.quota_full,
     }

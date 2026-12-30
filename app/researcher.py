@@ -17,7 +17,7 @@ import asyncio
 import time
 from datetime import datetime
 
-from . import human
+from . import human, optimisation_pass
 from .builder import COOLDOWN_EXTRA_SECONDS, COOLDOWN_MARGIN, UNCONFIRMED_LIMIT, Card, ConstructionPass
 from .numbers import norm
 from .planets import GameUiError, Interrupted
@@ -148,10 +148,14 @@ class ResearchPass(ConstructionPass):
 
     # ------------------------------------------------------------------ un passage
     async def run_pass(self) -> str:
+        if optimisation_pass.automatic(self.bot, "researches"):
+            return await optimisation_pass.run(self.bot, "researches")
         settings = self.bot.researches.get()
         if not settings["queue"]:
             return "aucune ligne de recherche réglée, rien à faire"
         planet = settings["planet"]
+        if optimisation_pass.reserved(self.bot, planet):
+            return "ressources réservées à un ordre ponctuel"
         if not planet:
             return "aucune planète chargée des recherches : choisissez-la (Réglages › Recherches)"
         remaining = self._busy_until - time.monotonic()
@@ -225,7 +229,7 @@ class ResearchPass(ConstructionPass):
             for ln in queue
             if (e := found.get(norm(self._labels[ln["research"]]))) is not None and e[1].level is not None and e[1].level >= ln["level"]
         ]
-        for research, level in self.bot.researches.drop(finished):  # niveau cible atteint : la ligne est retirée de la liste
+        for research, level in self._drop_finished(queue, finished):
             self.bot.log(f"Recherche : {self._labels[research]} a atteint le niveau {level}, ligne retirée de la liste.", event=True, kind="launch")
         queue = [ln for ln in queue if (ln["research"], ln["level"]) not in set(finished)]
         for line in queue:  # ordre de la liste = priorité
@@ -241,8 +245,13 @@ class ResearchPass(ConstructionPass):
                 await self._blocked_card(planet, label, card.costs, card.reason)
             if card.level is None or card.level >= line["level"] or card.disabled:
                 continue
-            return await self._launch_research(planet, label, tab, card)
+            return await self._launch_research(planet, label, tab, card, line.get("pilot"))
         return None
+
+    def _drop_finished(self, queue: list[dict], finished: list[tuple[str, int]]) -> list:
+        if not finished or any(line.get("pilot") for line in queue):
+            return []
+        return self.bot.researches.drop(finished)
 
     # ------------------------------------------------------------------ lancement
     async def _click_research(self, label: str) -> None:
@@ -255,10 +264,15 @@ class ResearchPass(ConstructionPass):
         finally:
             await page.evaluate(CLEAR_MARK_JS, TARGET_ATTRIBUTE)
 
-    async def _launch_research(self, planet: str, label: str, tab: str, card: Card) -> str:
+    async def _launch_research(self, planet: str, label: str, tab: str, card: Card,
+                               pilot: optimisation_pass.Payment | None = None) -> str:
         await self._read_tab(tab)  # l'onglet de la recherche doit être celui affiché
         before = await self._stocks()
         await human.think(self.settings)
+        if pilot:
+            await pilot.verify(self)
+        elif optimisation_pass.list_paused(self.bot, "researches", planet):
+            raise Interrupted("priorités modifiées")
         await self._click_research(label)
         # Une seule recherche à la fois : on n'en tente pas d'autre avant sa fin. Estimation d'abord (durée de la carte), puis
         # l'heure de fin donnée par le jeu quand la file s'affiche.

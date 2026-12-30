@@ -60,8 +60,9 @@
 
   /** `compact` (tuile de la liste) : sans « Prochain passage » ni « Désactivée » — la page de la fonctionnalité les garde. */
   function statusText(f, waiting, compact = false) {
-    if (f.running) return "Passage en cours…";
     const parts = [];
+    if (f.optimised) parts.push(compact ? "Optimisation" : "Pilotage par Optimisation · liste conservée");
+    if (f.running) return [...parts, "Passage en cours…"].join(" · ");
     if (compact) {
       if (f.enabled && f.paused) parts.push(`En pause : ${f.paused}`);
       else if (f.enabled && waiting && f.next_in_s === 0) parts.push(`En attente : ${waiting}`);

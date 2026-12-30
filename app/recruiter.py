@@ -19,7 +19,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from . import builder, human
+from . import builder, human, optimisation_pass
 from .dialogs import click_launch
 from .builder import COOLDOWN_EXTRA_SECONDS, COOLDOWN_MARGIN, UNCONFIRMED_LIMIT, ConstructionPass, parse_duration
 from .numbers import norm, parse_amount
@@ -273,16 +273,23 @@ class PopulationPass(ConstructionPass):
         return await reader.update("passage") if reader is not None else None
 
     async def run_pass(self) -> str:
+        if optimisation_pass.automatic(self.bot, "populations"):
+            return await optimisation_pass.run(self.bot, "populations")
         queue = self.bot.populations.get()["queue"]
         if not queue:
             return "aucune ligne de population réglée, rien à faire"
         planets = self._planets()
         if not planets:
             return "aucune planète connue : lancez un scan des planètes (Réglages › Compte et univers)"
+        return await self._run_list(queue, planets)
+
+    async def _run_list(self, queue: list[dict], planets: list[str]) -> str:
         report = Report()
         try:
             inventory = await self._refresh_inventory()
             for planet in planets:
+                if optimisation_pass.list_paused(self.bot, "populations", planet):
+                    continue
                 now = time.monotonic()
                 mine = self._lines_for(planet, queue)
                 if self._at_target(planet, mine, inventory):  # objectifs déjà atteints d'après l'inventaire : la planète n'est pas visitée
@@ -314,6 +321,9 @@ class PopulationPass(ConstructionPass):
         except GameUiError as exc:
             self.bot.log(f"Population : {exc}.", "warn", event=True, kind="failure")
             return self._report(report, f"arrêté ({exc})")
+        return self._finish_list(report, planets)
+
+    def _finish_list(self, report: Report, planets: list[str]) -> str:
         dropped = self.bot.populations.drop_done(planets)
         for line in dropped:  # faites partout : la ligne disparaît de la liste
             what = self._pops[line["population"]].label
@@ -367,13 +377,14 @@ class PopulationPass(ConstructionPass):
             why = f"{card.queued} déjà en cours d'entraînement"
             self.bot.log(f"Population : « {pop.label} » sur {planet} : rien lancé ({why}).", event=True)
             return None
-        sentence = await self._recruit(planet, pop, card, wanted)
+        sentence = await self._recruit(planet, pop, card, wanted, line.get("pilot"))
         if sentence is not None and line["mode"] == "target" and self._last_qty == wanted:
             self.bot.populations.mark_done(line, planet)  # tout ce qui manquait est lancé : l'effectif sera atteint
         return sentence
 
     # ------------------------------------------------------------------ recrutement
-    async def _recruit(self, planet: str, pop, card: PopCard, wanted: int | None) -> str | None:
+    async def _recruit(self, planet: str, pop, card: PopCard, wanted: int | None,
+                       pilot: optimisation_pass.Payment | None = None) -> str | None:
         page = self.page
         await self._guard()
         if not await page.evaluate(MARK_POP_JS, [norm(pop.label), TARGET_ATTRIBUTE]):
@@ -406,7 +417,11 @@ class PopulationPass(ConstructionPass):
                 self.bot.log(f"{pop.label} sur {planet} — bouton de lancement {why} pour {qty} unité(s).", event=True)
                 await clear_quantity(quantity)
                 return None
-            await self._guard()
+            try:
+                await self._verify_recruitment(pilot, planet, qty)
+            except (optimisation_pass.Deferred, Interrupted):
+                await clear_quantity(quantity)
+                raise
             await click_launch(page, go, self.settings, self.bot.log)  # file > 1 jour : le jeu demande de confirmer
         finally:
             await page.evaluate(CLEAR_MARK_JS, TARGET_ATTRIBUTE)
@@ -416,6 +431,13 @@ class PopulationPass(ConstructionPass):
         sentence = f"{qty} × {pop.label} sur {planet}"
         await self._confirm(pop, card, qty, before, sentence)
         return sentence
+
+    async def _verify_recruitment(self, pilot: optimisation_pass.Payment | None, planet: str, qty: int) -> None:
+        await self._guard()
+        if pilot:
+            await pilot.verify(self, qty)
+        elif optimisation_pass.list_paused(self.bot, "populations", planet):
+            raise Interrupted("priorités modifiées")
 
     async def _confirm(self, pop, card: PopCard, qty: int, before: dict, sentence: str) -> None:
         """Débit visible des ressources, ou effectif + file d'attente en hausse ; sinon le recrutement est « non confirmé »."""

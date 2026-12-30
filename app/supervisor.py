@@ -128,10 +128,14 @@ class ConnectionSupervisor:
         if reason:
             self.scan_error = reason[0].upper() + reason[1:]
             return self.scan_summary()
+        async with self.bot.work:
+            return await self.scan_locked(source)
+
+    async def scan_locked(self, source: str) -> dict:
+        """L'appelant détient déjà bot.work, notamment pendant le pilotage économique."""
         self.scanning = True
         try:
-            async with self.bot.work:  # jamais en même temps qu'un passage de fonctionnalité
-                planets = await self.bot.engine.scan_planets()
+            planets = await self.bot.engine.scan_planets()
         except (Interrupted, GameUiError) as exc:
             self.scan_error = f"Scan impossible : {exc}"
             self.bot.log(f"Scan des planètes impossible : {exc}.", "warn", event=True)

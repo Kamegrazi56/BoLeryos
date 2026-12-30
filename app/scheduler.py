@@ -441,12 +441,14 @@ class Scheduler:
     def summary(self) -> dict:
         now = self._clock()
         items = []
+        control = getattr(self.bot, "optimisation", None)
         for fid in self.store.order:
             f, rt, entry = self._features[fid], self._runtime[fid], self.store.get(fid)
             items.append({
                 "id": fid,
                 "label": f.label,
                 "description": f.description,
+                "optimised": bool(control and control.manages(fid)),
                 "timer_label": f.timer_label,
                 "self_timed": f.self_timed,
                 "game_timed": not f.self_timed and f.next_due is not None,  # repasse à l'heure du jeu ; le minuteur sert de contrôle
