@@ -89,6 +89,7 @@ class PlanetInfo:
     name: str
     coords: str
     stocks: tuple[float | None, float | None, float | None]  # Fer, Cristal, Éther
+    stock_source: str = "menu"
 
 
 def _amount(raw: str | None) -> float | None:

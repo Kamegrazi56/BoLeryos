@@ -662,8 +662,8 @@ function empireMain() {
   const row = (label, cells, total) => `<tr class="hover"><td>${label}</td>${cells.map((c) => `<td>${c}</td>`).join('')}<td>${total}</td></tr>`;
   const level = (pl, name) => (pl.buildings.find((b) => b.name === name) || {level: 0}).level;
   let body = section('Caractéristiques') + row('Cases', cols.map((pl, i) => `${100 + i * 15} / 240`), '558 / 901');
-  body += section('Ressources en stock') + ['Fer', 'Cristal', 'Éther'].map((r) => row(r, cols.map((pl) => num(Math.round(pl.stocks[r] / 1e3))),
-    num(Math.round(cols.reduce((a, pl) => a + pl.stocks[r], 0) / 1e3)))).join('');
+  body += section('Ressources en stock') + ['Fer', 'Cristal', 'Éther'].map((r) => row(r, cols.map((pl) => num(Math.floor(pl.stocks[r]))),
+    num(Math.floor(cols.reduce((a, pl) => a + pl.stocks[r], 0))))).join('');
   EMPIRE_GROUPS.forEach(([title, names]) => {
     body += section(title) + names.map((n) => row(n === 'Tour à Résonance' ? 'Tour à résonance' : n, cols.map((pl) => level(pl, n)),
       cols.reduce((a, pl) => a + level(pl, n), 0))).join('');

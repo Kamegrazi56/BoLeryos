@@ -142,7 +142,8 @@ class ConnectionSupervisor:
             self.bot.log(f"Scan des planètes : erreur technique ({type(exc).__name__}).", "error", event=True)
         else:
             self.scanned_planets = [
-                {"name": p.name, "coords": p.coords, "fer": p.stocks[0], "cristal": p.stocks[1], "ether": p.stocks[2]}
+                {"name": p.name, "coords": p.coords, "fer": p.stocks[0], "cristal": p.stocks[1], "ether": p.stocks[2],
+                 "stock_source": p.stock_source}
                 for p in planets
             ]
             self.scan_at, self.scan_source, self.scan_error = time.time(), source, ""

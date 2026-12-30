@@ -154,6 +154,19 @@ class Planet:
     training: bool = False
     pending: bool = False
     returning: bool = False
+    unknown_unit: str = ""
+    stock_at: float | None = None
+    stock_warning: str = ""
+
+    def request_units(self, key: str, amount: int, reason: str, *, fixed: bool = False) -> None:
+        """Conserver la priorité du premier besoin, même si son effectif reste à relever."""
+        if key not in self.units:
+            if not self.troops and not self.unknown_unit:
+                self.unknown_unit = key
+            return
+        quantity = amount if fixed else amount - self.units[key]
+        if quantity > self.troops.get(key, (0, ""))[0]:
+            self.troops[key] = (quantity, reason)
 
     def construction(self, key: str, reason: str) -> Advice:
         level = self.buildings[key]

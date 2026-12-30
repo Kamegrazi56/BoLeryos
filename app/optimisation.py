@@ -280,7 +280,7 @@ def science(planets: list[Planet], tech: dict, activity: Activity, budgets: dict
     return site, choice
 
 
-def _administration(p: Planet, tech: dict, lab: bool, works: Advice | None) -> list[tuple[str, int, str]]:
+def _administration(p: Planet, tech: dict, lab: bool, works: Advice | None) -> tuple[str, int | None, str] | None:
     # Un lot maximum. Quand le laboratoire ou le chantier travaille longtemps,
     # gagner du temps peut être préférable à un supplément de production.
     options = []
@@ -292,8 +292,20 @@ def _administration(p: Planet, tech: dict, lab: bool, works: Advice | None) -> l
     options.append(("mineur", 1_000_000, "Augmenter la production locale des trois ressources."))
     if works and not any(k == "ingenieur" for k, _, _ in options):
         options.append(("ingenieur", 500_000, "Raccourcir les prochaines constructions."))
-    return [(k, min(5000, cap - p.units[k]), why) for k, cap, why in options
-            if k in p.units and p.units[k] < cap and not missing(k, tech | p.buildings)]
+    # Privilégier un lot calculable. Si rien ne l'est, indiquer quel effectif manque pour décider.
+    unknown = None
+    for key, cap, why in options:
+        if missing(key, tech | p.buildings):
+            continue
+        if key not in p.units:
+            unknown = unknown or (key, None, why)
+        elif p.units[key] < cap:
+            return key, min(5000, cap - p.units[key]), why
+    return unknown
+
+
+def _unknown_count(key: str) -> dict:
+    return wait(f"Vérifier la ligne « {LABELS[key]} » dans l’inventaire.", "Effectif inconnu")
 
 
 def army(p: Planet, tech: dict, funds: dict, lab: bool, works: Advice | None) -> dict:
@@ -301,12 +313,19 @@ def army(p: Planet, tech: dict, funds: dict, lab: bool, works: Advice | None) ->
         return wait("Une formation est déjà suivie. Recompter à sa fin.", "En formation")
     if p.returning:
         return wait("Attendre les retours des expéditions avant de remplacer les effectifs absents.", "Retour attendu")
-    choices = [(key, qty, why) for key, (qty, why) in p.troops.items()]
-    if not choices:
-        choices = _administration(p, tech, lab, works)
-    if not choices:
-        return wait("Aucun besoin confirmé. Vérifier les effectifs et les prérequis de formation.", "En réserve")
-    key, quantity, why = choices[0]
+    if p.unknown_unit:
+        return _unknown_count(p.unknown_unit)
+    if not p.units:
+        return wait("Relire l’inventaire pour connaître les effectifs présents.", "Effectifs inconnus")
+    if p.troops:
+        key, (quantity, why) = next(iter(p.troops.items()))
+    else:
+        choice = _administration(p, tech, lab, works)
+        if not choice:
+            return wait("Aucun besoin confirmé. Vérifier les effectifs et les prérequis de formation.", "En réserve")
+        key, quantity, why = choice
+        if quantity is None:
+            return _unknown_count(key)
     needed = missing(key, tech | p.buildings)
     if needed:
         requirements = ", ".join(f"{LABELS[k]} {n}" for k, n in needed.items())

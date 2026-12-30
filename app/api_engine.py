@@ -51,7 +51,8 @@ def planet_infos(state: dict) -> list[PlanetInfo]:
     for planet in state.get("planets") or []:
         res = planet.get("resources") or {}
         coords = (planet.get("spatialLocation") or {}).get("address") or ""
-        out.append(PlanetInfo(str(planet.get("name") or ""), str(coords), tuple(_number(res.get(k)) for k in ("fer", "cristal", "ether"))))  # type: ignore[arg-type]
+        stocks = (_number(res.get("fer")), _number(res.get("cristal")), _number(res.get("ether")))
+        out.append(PlanetInfo(str(planet.get("name") or ""), str(coords), stocks, stock_source="api"))
     return [p for p in out if p.name]
 
 
@@ -96,6 +97,14 @@ def crew_model_infos(state: dict) -> list[dict]:
     return models
 
 
+def _unit_counts(raw: object) -> dict[str, int]:
+    """Un effectif absent ou illisible reste inconnu tant que le tableau ne l'a pas confirmé."""
+    if not isinstance(raw, dict):
+        return {}
+    return {UNIT_IDS[k]: int(v) for k, v in raw.items()
+            if k in UNIT_IDS and type(v) in (int, float) and 0 <= v <= 10**18 and v == int(v)}
+
+
 def inventory_planets(state: dict) -> list[dict]:
     """Même forme que le relevé de la page Inventaire : nom, coordonnées, niveaux de bâtiments, effectifs de population."""
     out = []
@@ -103,7 +112,7 @@ def inventory_planets(state: dict) -> list[dict]:
         # Le jeu n'indique pas les bâtiments jamais construits : niveau 0 (comme la page Inventaire).
         levels = dict.fromkeys(BUILDING_IDS.values(), 0)
         levels.update({BUILDING_IDS[k]: _count(v) for k, v in (planet.get("buildings") or {}).items() if k in BUILDING_IDS})
-        units = {UNIT_IDS[k]: _count(v) for k, v in (planet.get("groundUnits") or {}).items() if k in UNIT_IDS}
+        units = _unit_counts(planet.get("groundUnits"))
         coords = (planet.get("spatialLocation") or {}).get("address") or ""
         out.append({"name": str(planet.get("name") or ""), "coords": str(coords), "levels": levels, "units": units})
     return [p for p in out if p["name"]]

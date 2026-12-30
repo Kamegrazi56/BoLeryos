@@ -4,6 +4,8 @@ import time
 
 import pytest
 
+from app.api_engine import inventory_planets
+from app.inventory import parse_inventory
 from app.optimisation import Activity, advise, army, building
 from app.optimisation_rules import (
     BUILD_COST,
@@ -18,6 +20,7 @@ from app.optimisation_rules import (
     Planet,
     price,
 )
+from app.planets import GameUiError
 
 TECH = dict.fromkeys(SCIENCE_COST, 12) | {
     ENERGY: 15, "technologie-laser": 12, "technologie-plasma": 10, "forage-orbital": 7,
@@ -35,7 +38,7 @@ def colony(name="Nord", iron=29):
 
 
 def record(bot, *planets):
-    bot.supervisor.scanned_planets = [{"name": p.name, **p.stock} for p in planets]
+    bot.supervisor.scanned_planets = [{"name": p.name, "stock_source": "api", **p.stock} for p in planets]
     bot.supervisor.scan_at = time.time()
     bot.inventory.set([{"name": p.name, "levels": p.buildings, "units": p.units}
                        for p in reversed(planets)], "manuel", TECH)
@@ -231,3 +234,217 @@ def test_unreadable_stock_is_not_a_zero_or_free_money(client, stock):
     assert "fer" not in row["stock"]
     assert row["army"]["id"] is None
     assert row["building"]["status"] == "Stock inconnu"
+
+
+def test_only_the_complete_stock_section_supplies_a_budget():
+    head = [{"text": v} for v in ("Objet", "Nord", "Sud", "Total")]
+    rows = [
+        ["Caractéristiques"], ["Fer", "0", "0", "0"],
+        ["Ressources en stock"], ["Fer", "304 653", "12", "304 665"],
+        ["Cristal", "1 511 508", "—", "1 511 508"], ["Éther", "0", "25", "25"],
+        ["Production quotidienne de ressources"], ["Fer", "916 349", "20", "916 369"],
+        ["Installations minières"], ["Mine de fer", "29", "25", "54"],
+        ["Unités terrestres"], ["Mineur", "0", "—", "0"],
+    ]
+    north, south = parse_inventory({"head": head, "rows": rows})
+    assert north["stocks"] == {"fer": 304_653, "cristal": 1_511_508, "ether": 0}
+    assert north["units"] == {"mineur": 0}
+    assert "stocks" not in south and "mineur" not in south["units"]
+    del rows[3]  # la production de fer ne remplace jamais le stock
+    assert all("stocks" not in p for p in parse_inventory({"head": head, "rows": rows}))
+
+
+def test_unreadable_api_headcounts_are_not_explicit_zeros():
+    data = {"groundUnits": {"mineur": None, "pilote": -1, "spectre": True, "ingenieur": 1.5, "scientifique": 0}}
+    row, = inventory_planets({"planets": [{"name": "Nord", **data}]})
+    assert row["units"] == {"scientifique": 0}
+
+
+def test_hybrid_first_miners_use_confirmed_zeros_only(client, monkeypatch):
+    bot = client.app.state.bot
+    client.put("/api/preferences", json={"engine": "hybrid"}).raise_for_status()
+    a, b = colony("Nord"), colony("Sud")
+    a.stock["fer"], b.stock["fer"] = 580_187, 853_318
+    record(bot, a, b)
+    for r, coords in zip(bot.supervisor.scanned_planets, ["A01 01 01", "B02 02 02"]):
+        r["coords"] = coords
+        bot.builder._states[r["name"]] = {"end": time.time() + 1200}
+    bot.researcher._queue_end = time.time() + 1200
+    rows = [{"name": r["name"], "coords": r["coords"], "levels": a.buildings, "units": {}}
+            for r in bot.supervisor.scanned_planets]
+    table = [{**r, "units": {"mineur": 0}} for r in reversed(rows)]
+
+    async def api():
+        return rows, {}
+
+    async def browser():
+        return table, TECH
+
+    monkeypatch.setattr(bot.api_engine, "read_inventory", api)
+    monkeypatch.setattr(bot.inventory_reader, "read", browser)
+
+    def armies():
+        planets, tech = client.portal.call(bot.engine.read_inventory)
+        bot.inventory.set(planets, "manuel", tech)
+        return [r["army"] for r in client.get("/api/optimisation").json()["planets"]]
+
+    assert [(a["id"], a["target"]) for a in armies()] == [("mineur", 1933), ("mineur", 2844)]
+    table[0]["coords"] = "B03 03 03"
+    table[1]["units"] = {}
+    assert all(a["status"] == "Effectifs inconnus" for a in armies())
+    assert rows[0]["units"] == {}  # aucune modification du relevé original
+
+
+def test_hybrid_keeps_api_counts_and_fills_gaps_from_the_real_table_layout(game_client, game, monkeypatch):
+    bot = game_client.app.state.bot
+    game.reset(empire_reversed=True, units={"0": {"Mineur": 0}, "1": {"Mineur": 23}})
+    game_client.put("/api/preferences", json={"engine": "hybrid"}).raise_for_status()
+    calls = []
+
+    async def api_state(*, fresh):
+        calls.append(fresh)
+        return {"planets": [
+            {"name": "8-50-Concorde", "spatialLocation": {"address": "Z25 95 16"},
+             "groundUnits": {"pilote": 77}, "buildings": {"mineFer": 14}},
+            {"name": "6-79-Egide", "spatialLocation": {"address": "M69 38 06"}, "groundUnits": {}},
+        ]}
+
+    monkeypatch.setattr(bot.api_engine, "state", api_state)
+    inv = game_client.post("/api/constructions/inventory/refresh").json()["inventory"]
+    first, second = inv["planets"]
+    assert first["levels"][IRON] == 14 and first["units"]["pilote"] == 77
+    assert first["units"]["mineur"] == 0 and second["units"]["mineur"] == 23
+    assert first["stocks"]["fer"] == 58_000_000 and second["stocks"]["fer"] == 4_121_000_000
+    assert inv["researches"] and calls == [True] and not game.actions()
+
+
+@pytest.mark.parametrize("mission", [True, False])
+def test_missing_target_or_expedition_count_is_not_a_free_zero(client, mission):
+    bot = client.app.state.bot
+    p = colony()
+    del p.units["rempart-de-fer"]
+    if mission:
+        bot.explorations.replace({"method": "PILLARS", "composition": "manual", "copies": 2,
+                                  "units": {"Rempart de Fer": 10}}, [p.name])
+        bot.scheduler.store.update("explorations", {"enabled": True, "min_minutes": 5, "max_minutes": 8})
+    else:
+        bot.populations.replace({"queue": [
+            {"population": "rempart-de-fer", "planets": [], "mode": "target", "amount": 20},
+        ]})
+    record(bot, p)
+    assert client.get("/api/optimisation").json()["planets"][0]["army"]["status"] == "Effectif inconnu"
+    p.units["rempart-de-fer"] = 0
+    record(bot, p)
+    army = client.get("/api/optimisation").json()["planets"][0]["army"]
+    assert (army["id"], army["target"]) == ("rempart-de-fer", 20)
+
+
+def test_missing_lower_priority_does_not_replace_a_confirmed_fixed_order(client):
+    bot = client.app.state.bot
+    p = colony()
+    record(bot, p)
+    bot.populations.replace({"queue": [
+        {"population": "mineur", "planets": [], "mode": "fixed", "amount": 250},
+        {"population": "pilote", "planets": [], "mode": "target", "amount": 40},
+    ]})
+    proposal = client.get("/api/optimisation").json()["planets"][0]["army"]
+    assert (proposal["id"], proposal["target"]) == ("mineur", 250)
+
+
+def test_partial_administration_reading_identifies_missing_miners_and_keeps_other_options():
+    p = colony()
+    p.units = {"pilote": 1}
+    unknown = army(p, TECH, p.stock, False, None)
+    assert unknown["status"] == "Effectif inconnu" and "Mineur" in unknown["reason"]
+    p.units["ingenieur"] = 499_999
+    work = building(p, TECH, False)
+    alternate = army(p, TECH, p.stock, False, work)
+    assert (alternate["id"], alternate["target"]) == ("ingenieur", 1)
+    p.units["mineur"] = 0
+    assert army(p, TECH, p.stock, False, work)["id"] == "mineur"
+    p.units["mineur"] = 1_000_000
+    assert army(p, TECH, p.stock, False, None)["status"] == "En réserve"
+
+
+def test_fallback_costs_and_science_use_inventory_without_mixing_readings(client, monkeypatch):
+    bot = client.app.state.bot
+    p = colony(iron=30)
+    p.stock = {"fer": 3_900_000, "cristal": 4_100_000, "ether": 2_400_000}
+    record(bot, p)
+    bot.supervisor.scanned_planets[0]["stock_source"] = "menu"
+    bot.transporter.bookings[p.name] = ("centrale-a-impulsion", 1)
+    monkeypatch.setattr(bot.minings, "tracked", lambda: [{"phase": "extraction"}] * 3)
+    url = "/api/optimisation"
+    pending = client.get(url).json()
+    assert pending["warnings"] and pending["research"]["status"] == "À confirmer"
+    stocks = {"fer": 304_653, "cristal": 1_511_508, "ether": 1_479_012}
+    bot.inventory.set([{"name": p.name, "levels": p.buildings, "units": p.units, "stocks": stocks}], "manuel", TECH)
+    checked = client.get(url).json()
+    assert checked["stocks_at"] == checked["inventory_at"]
+    assert checked["planets"][0]["stock"] == stocks
+    assert any("divergent" in message for message in checked["warnings"])
+    assert checked["planets"][0]["building"]["status"] == "À confirmer"
+    assert checked["research"]["id"] == "forage-orbital" and checked["research"]["status"] == "À financer"
+    assert checked["research"]["lacks"] == {"fer": 1_177_600 + 900 - 304_653}
+    assert checked["planets"][0]["army"]["status"] == "Épargner"
+    # Un inventaire plus ancien ne doit pas recouvrir un nouveau scan direct.
+    bot.supervisor.scan_at = time.time()
+    bot.supervisor.scanned_planets[0]["stock_source"] = "api"
+    current = client.get(url).json()
+    assert current["planets"][0]["stock"] == p.stock
+    assert not current["warnings"] and current["research"]["status"] == "Finançable"
+
+
+def test_browser_fallback_423_uses_the_matching_empire_column(game_client, game, monkeypatch):
+    bot = game_client.app.state.bot
+    game_client.put("/api/preferences", json={"engine": "hybrid"}).raise_for_status()
+
+    async def unavailable(*, fresh):
+        raise GameUiError("l'API du jeu a répondu 423")
+
+    monkeypatch.setattr(bot.api_engine, "state", unavailable)
+    before = game.actions()
+    scan = game_client.post("/api/planets/scan").json()
+    assert not scan["error"] and scan["planets"][0]["stock_source"] == "menu"
+    game.reset(empire_reversed=True, stocks={"0": {"Fer": 304_653}, "1": {"Fer": 4_121_000_000}})
+    inv = game_client.post("/api/constructions/inventory/refresh").json()["inventory"]
+    assert not inv["error"] and inv["planets"][0]["name"] == scan["planets"][-1]["name"]
+    advice = game_client.get("/api/optimisation").json()
+    assert [r["stock"]["fer"] for r in advice["planets"]] == [304_653, 4_121_000_000, 7_300_000]
+    assert len(advice["warnings"]) == 1 and scan["planets"][0]["name"] in advice["warnings"][0]
+    assert scan["planets"][1]["name"] not in advice["warnings"][0]
+    assert game.actions() == before
+
+
+def test_incomplete_stock_confirmation_is_local_and_never_blends_resource_amounts(client):
+    bot = client.app.state.bot
+    a, b = colony("Nord"), colony("Sud")
+    record(bot, a, b)
+    for r in bot.supervisor.scanned_planets:
+        r["stock_source"] = "menu"
+    north, south = reversed(bot.inventory.get()["planets"])
+    north["stocks"] = {"fer": 1, "cristal": 0}
+    south["stocks"] = {**b.stock, "fer": b.stock["fer"] - 50}
+    bot.inventory.set([south, north], "manuel", TECH)
+    result = client.get("/api/optimisation").json()
+    first, second = result["planets"]
+    assert first["stock"] == a.stock and first["building"]["status"] == "À confirmer"
+    assert second["stock"] == south["stocks"] and second["building"]["status"] == "Finançable"
+    assert result["stocks_at"] == bot.supervisor.scan_at
+    assert len(result["warnings"]) == 1 and "Nord" in result["warnings"][0]
+
+
+@pytest.mark.parametrize(("delay", "before", "after", "warn"), [
+    (60, 100, 89, True), (60, 100, 90, False), (60, 1, 0, False), (61, 100, 89, False),
+])
+def test_stock_warning_tolerates_rounding_or_elapsed_time(client, delay, before, after, warn):
+    bot = client.app.state.bot
+    p = colony()
+    p.stock["fer"] = before
+    record(bot, p)
+    stocks = {**p.stock, "fer": after}
+    bot.inventory.set([{"name": p.name, "levels": p.buildings, "units": p.units, "stocks": stocks}], "manuel", TECH)
+    bot.supervisor.scan_at = bot.inventory.get()["read_at"] - delay
+    result = client.get("/api/optimisation").json()
+    assert result["planets"][0]["stock"] == stocks
+    assert bool(result["warnings"]) == warn

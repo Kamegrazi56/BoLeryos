@@ -65,6 +65,7 @@ READ_INVENTORY_JS = r"""
 _IDS = {norm(b.label): b.id for b in BUILDINGS}
 _RESEARCH_IDS = {norm(r.label): r.id for r in RESEARCHES}
 _POPULATION_IDS = {norm(p.label): p.id for p in POPULATIONS}  # le Soldat (automatique) n'y est pas
+_STOCK_IDS = {"fer": "fer", "cristal": "cristal", "éther": "ether"}
 _COORDS_RE = re.compile(r"^(.*?)\s*([A-Z]\d{2} \d{2} \d{2})$")
 
 
@@ -83,8 +84,27 @@ def _level(cell: str) -> int | None:
     return int(digits) if digits.isdecimal() else None  # « — » : pas de niveau ; isdecimal : « ² » n'est pas convertible
 
 
+def _read_stocks(rows: list, columns: dict[int, dict], width: int) -> None:
+    """Les mêmes libellés reviennent pour les bonus et la production. Ne garder que la rubrique des stocks."""
+    in_stock = False
+    amounts = {}
+    for row in rows:
+        if len(row) == 1:
+            in_stock = norm(row[0]) == "ressources en stock"
+        elif in_stock and len(row) == width:
+            key = _STOCK_IDS.get(norm(row[0]))
+            if key:
+                amounts[key] = row
+    if len(amounts) != 3:
+        return
+    for i, planet in columns.items():
+        stock = {key: _level(row[i]) for key, row in amounts.items()}
+        if None not in stock.values():
+            planet["stocks"] = stock
+
+
 def parse_inventory(raw: dict) -> list[dict]:
-    """Planètes dans l'ordre du jeu : [{"name", "coords", "levels": {id du bâtiment: niveau}, "units": {id de la population: effectif}}].
+    """Planètes dans l'ordre du jeu avec niveaux, effectifs et stocks si les trois ressources sont lisibles.
     Colonnes repérées par leur en-tête (jamais par leur rang : le joueur peut les réordonner) ; lignes tronquées écartées.
     Lève GameUiError si le tableau n'est pas celui de l'inventaire ou ne contient aucun bâtiment."""
     head = raw.get("head") or []
@@ -112,6 +132,7 @@ def parse_inventory(raw: dict) -> list[dict]:
     planets = list(columns.values())
     if not any(p["levels"] for p in planets):
         raise GameUiError("aucun niveau de bâtiments lu dans le tableau de l'inventaire")
+    _read_stocks(raw.get("rows") or [], columns, len(head))
     return planets
 
 

@@ -68,6 +68,24 @@ class BrowserEngine:
         return await self._inventory.read()
 
 
+def _complete_inventory(planets: list[dict], table: list[dict]) -> list[dict]:
+    """L'API omet des effectifs nuls. Le tableau déjà lu pour les recherches contient les zéros explicites."""
+    result = []
+    for planet in planets:
+        # Le jeu peut réordonner les colonnes ou afficher brièvement le tableau d'un autre univers.
+        matches = [row for row in table if row.get("coords") and row["coords"] == planet.get("coords")
+                   and row["name"] == planet["name"]]
+        if len(matches) != 1:
+            result.append(planet)
+            continue
+        row = matches[0]
+        merged = {**planet, "units": {**row.get("units", {}), **planet.get("units", {})}}
+        if "stocks" in row:
+            merged["stocks"] = row["stocks"]
+        result.append(merged)
+    return result
+
+
 class HybridEngine:
     """Lit l'état par l'API du jeu (sans ouvrir de page), agit par le navigateur. Si l'API ne répond pas (session pas encore
     reprise, jeton expiré), la lecture retombe sur le navigateur et le journal le dit : jamais de lecture inventée."""
@@ -96,11 +114,11 @@ class HybridEngine:
         return await self._read("modèles", self._api.scan_models, self._browser.scan_models)
 
     async def read_inventory(self) -> tuple[list[dict], dict[str, int]]:
-        """Niveaux de bâtiments par l'API ; niveaux de recherche (pas encore lus par l'API) et repli : par le navigateur."""
-        async def both():
+        """Complète les données de l'API avec l'inventaire du navigateur, sans deuxième visite."""
+        async def both() -> tuple[list[dict], dict[str, int]]:
             planets, _ = await self._api.read_inventory()
-            _, researches = await self._browser.read_inventory()
-            return planets, researches
+            table, researches = await self._browser.read_inventory()
+            return _complete_inventory(planets, table), researches
 
         return await self._read("inventaire", both, self._browser.read_inventory)
 
