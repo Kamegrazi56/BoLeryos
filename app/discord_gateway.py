@@ -6,7 +6,7 @@ Pas à pas :
   1. lire l'application (identifiant et propriétaire) et les serveurs où le bot est invité ; y déclarer les commandes ;
   2. ouvrir la passerelle (WebSocket), s'identifier, battre le « cœur » à la cadence demandée ; déclarer aussi les
      commandes sur tout serveur où le bot est invité plus tard ;
-  3. publier (ou remettre à jour) le panneau de boutons dans le salon choisi, une seule fois (`discord_panel.py`) ;
+  3. publier le panneau et les alertes dans le seul salon choisi sur le serveur ;
   4. à chaque commande ou clic : vérifier que l'auteur est le propriétaire de l'application (ou membre de son équipe), répondre
      « en cours », exécuter (`CommandRunner`), puis remplacer la réponse par le résultat — visible de lui seul.
 """
@@ -67,6 +67,7 @@ class DiscordClient:
         self._panel = panel_mod.Panel(runner)
         self._panel_lock = asyncio.Lock()  # deux synchronisations en même temps publieraient deux panneaux
         self._panel_error = ""
+        self._server_channel = ""  # identifiant vérifié auprès de Discord pour cette connexion
         self._seq: int | None = None
         self._session_id = ""
         self._resume_url = ""
@@ -223,11 +224,6 @@ class DiscordClient:
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
     # ------------------------------------------------------------------ interactions
-    def _allowed(self, data: dict) -> bool:
-        """Seul le propriétaire de l'application Discord peut commander, et seulement depuis un serveur."""
-        user = (data.get("member") or {}).get("user") or {}
-        return bool(data.get("guild_id")) and user.get("id") in self._owners
-
     async def _on_interaction(self, data: dict) -> None:
         try:
             await self._handle(data)
@@ -235,8 +231,11 @@ class DiscordClient:
             pass  # réponse impossible (délai de 3 s dépassé, Discord coupé) : la commande suivante repartira proprement
 
     async def _handle(self, data: dict) -> None:
+        if not data.get("guild_id"):
+            return  # Même un refus de commande ne doit pas partir en message privé.
         kind = data.get("type")
-        if not self._allowed(data):
+        user = (data.get("member") or {}).get("user") or {}
+        if user.get("id") not in self._owners:
             if kind == INTERACTION_AUTOCOMPLETE:
                 await self._callback(data, 8, {"choices": []})
             else:
@@ -339,8 +338,11 @@ class DiscordClient:
             return
         async with self._panel_lock:
             try:
-                await self._publish_panel(channel, message_id)
-                self._panel_error = ""
+                if await self._is_server_channel(channel):
+                    await self._publish_panel(channel, message_id)
+                    self._panel_error = ""
+                else:
+                    self._panel_error = "Panneau et alertes indisponibles. Choisissez un salon de votre serveur Discord."
             except DiscordRefused:
                 self._panel_error = ("Panneau non publié : le bot manque de droits dans le salon "
                                      "(voir le salon, envoyer des messages, lire l'historique).")
@@ -378,21 +380,32 @@ class DiscordClient:
                 return message
         return None
 
-    # ------------------------------------------------------------------ messages envoyés sans qu'on les ait demandés
-    async def notify_owners(self, text: str) -> bool:
-        """Message privé à chaque propriétaire (alerte d'attaque). True si au moins un l'a reçu.
-        Faux si le client n'est pas connecté ou si Discord refuse (messages privés fermés)."""
-        if self.state != "connected" or self._http is None or not self._owners:
+    # ------------------------------------------------------------------ salon du panneau et des alertes
+    async def _is_server_channel(self, channel: str) -> bool:
+        """Un identifiant numérique peut aussi désigner une conversation privée."""
+        if not channel:
             return False
-        sent = False
-        for owner in sorted(self._owners):
-            try:
-                channel = (await self._call("POST", "/users/@me/channels", json={"recipient_id": owner})).json()["id"]
-                await self._call("POST", f"/channels/{channel}/messages", json={"content": text[:MAX_MESSAGE]})
-                sent = True
-            except (httpx.HTTPError, DiscordFatal, KeyError, ValueError):
-                continue  # ce destinataire n'a pas reçu le message ; les autres peuvent encore le recevoir
-        return sent
+        if channel != self._server_channel:
+            info = (await self._call("GET", f"/channels/{channel}")).json()
+            if not isinstance(info, dict) or info.get("id") != channel or not info.get("guild_id"):
+                return False
+            self._server_channel = channel
+        return channel == self._store.panel()[0]
+
+    async def notify_channel(self, text: str) -> bool:
+        """Une alerte par événement dans le salon du panneau, sans autre destinataire en cas de refus."""
+        if self.state != "connected" or self._http is None:
+            return False
+        channel, _ = self._store.panel()
+        try:
+            if not await self._is_server_channel(channel):
+                return False
+            # Un nom de planète ou un texte du jeu ne doit pas mentionner des membres du serveur.
+            body = {"content": text[:MAX_MESSAGE], "allowed_mentions": {"parse": []}}
+            await self._call("POST", f"/channels/{channel}/messages", json=body)
+        except (httpx.HTTPError, DiscordFatal, ValueError):
+            return False
+        return True
 
     # ------------------------------------------------------------------ appels REST
     async def _call(self, method: str, path: str, **kwargs) -> httpx.Response:
@@ -452,16 +465,16 @@ class DiscordService:
             self._task = asyncio.create_task(self._client.run())
 
     def can_test_alert(self) -> bool:
-        """Le test manuel est réservé à une application connectée avec un seul destinataire."""
+        """Le test suit la même destination que les alertes, quel que soit le nombre de propriétaires."""
         client = self._client
-        return client is not None and client.state == "connected" and len(client._owners) == 1
+        return client is not None and client.state == "connected" and bool(self._store.panel()[0])
 
     async def notify(self, text: str) -> bool | None:
-        """Envoie un message privé aux propriétaires. None : le pilotage est coupé (rien à envoyer), sinon réussi ou non."""
+        """Envoie au salon du panneau. Renvoie None quand le pilotage est coupé."""
         client = self._client
         if client is None:
             return None
-        return await client.notify_owners(text)
+        return await client.notify_channel(text)
 
     async def shutdown(self) -> None:
         task, self._task = self._task, None

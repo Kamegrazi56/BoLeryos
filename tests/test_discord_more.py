@@ -1,5 +1,5 @@
 """Commandes Discord ajoutées (GRAZI-57) : /prochain /flottes /planetes /pause /connexion /scan /fonction statut|lancer,
-et message privé envoyé aux propriétaires."""
+et alertes envoyées au seul salon du panneau."""
 
 import asyncio
 import time
@@ -15,8 +15,7 @@ from app.pause import BotPause
 from app.discord_scan import Reading, scan_all
 from app.discord_views import amount, span
 from app.features import FEATURES
-from tests.mock_discord import OWNER_ID
-from tests.test_discord import _command, _drive, _manager, _runner, _store, _wait, fake_discord  # noqa: F401 (fixture)
+from tests.test_discord import CHANNEL, OWNER, _command, _drive, _manager, _runner, _store, _wait, fake_discord  # noqa: F401 (fixture)
 
 TIMER = {"enabled": True, "min_minutes": 30, "max_minutes": 60}
 
@@ -299,33 +298,46 @@ def test_the_end_of_the_last_slot_sends_no_report(settings, tmp_path, monkeypatc
     assert sent == []
 
 
-# ------------------------------------------------------------------ Discord : message privé et commande de bout en bout
-def test_owners_receive_an_instance_message_as_a_private_message(settings, tmp_path, fake_discord):
-    async def steps(manager, client):
-        manager.message_sink = client.notify_owners
-        info = manager.summary()["instances"][0]
-        assert await manager._send_private_message(info["id"], "Alerte test") is True
-
-    _drive(settings, tmp_path, fake_discord, steps)
-    assert fake_discord.dms == [{"to": OWNER_ID, "content": "**Asterion**\nAlerte test"}]
-
-
-def test_a_refused_private_message_is_reported_as_not_sent(settings, tmp_path, fake_discord):
-    fake_discord.dm_refused = True
+# ------------------------------------------------------------------ Discord : alertes et commande de bout en bout
+def test_one_instance_alert_in_the_panel_channel_even_for_a_team(settings, tmp_path, fake_discord):
+    fake_discord.team_members = [OWNER, "777777777777777777"]
+    fake_discord.guilds.append("666666666666666666")
 
     async def steps(manager, client):
-        assert await client.notify_owners("texte") is False
+        manager.message_sink = client.notify_channel
+        await _wait(lambda: fake_discord.channel_messages.get(CHANNEL))
+        assert await manager.resolve().on_alert("Alerte @everyone") is True
 
-    _drive(settings, tmp_path, fake_discord, steps)
-    assert fake_discord.dms == []
+    _drive(settings, tmp_path, fake_discord, steps, panel_channel=CHANNEL)
+    assert set(fake_discord.channel_messages) == {CHANNEL}
+    panel, alert = fake_discord.channel_messages[CHANNEL]
+    assert panel["components"] and alert["content"] == "**Asterion**\nAlerte @everyone"
+    assert alert["allowed_mentions"] == {"parse": []}
+    assert not fake_discord.dm_requests
+
+
+@pytest.mark.parametrize("case", ["missing", "private", "refused"])
+def test_unavailable_channel_never_falls_back_to_private_messages(settings, tmp_path, fake_discord, case):
+    if case == "refused":
+        fake_discord.refused_channels.add(CHANNEL)
+    elif case == "private":
+        fake_discord.private_channels.add(CHANNEL)
+
+    async def steps(manager, client):
+        if case != "missing":
+            await _wait(lambda: client.status()["error"])
+        assert await client.notify_channel("texte") is False
+
+    _drive(settings, tmp_path, fake_discord, steps, panel_channel="" if case == "missing" else CHANNEL)
+    assert not fake_discord.channel_messages and not fake_discord.dm_requests
 
 
 def test_without_a_connection_there_is_nothing_to_send(settings, tmp_path):
     store, manager = _store(tmp_path), _manager(settings, tmp_path)
     service = DiscordService(store, CommandRunner(manager, lambda: True))
     assert asyncio.run(service.notify("texte")) is None  # pilotage coupé : le bot n'en parle pas
-    assert asyncio.run(DiscordClient(store, CommandRunner(manager, lambda: True)).notify_owners("texte")) is False
-    assert asyncio.run(manager._send_private_message(manager.default_id, "texte")) is None
+    assert asyncio.run(DiscordClient(store, CommandRunner(manager, lambda: True)).notify_channel("texte")) is False
+    assert asyncio.run(manager.resolve().on_alert("texte")) is None
 
 
 def test_a_new_command_answers_through_discord(settings, tmp_path, fake_discord):

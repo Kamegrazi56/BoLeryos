@@ -3,8 +3,11 @@ d'action dans le jeu. Le texte d'une vraie carte d'attaque n'a pas pu être rele
 structure connue des cartes (type de mission en première ligne)."""
 
 import time
+from functools import partial
 
 from app.attacks import AlertMemory, alert_text, incoming_attacks
+from app.discord_gateway import DiscordClient
+from tests.test_discord import CHANNEL, TOKEN, _wait, fake_discord  # noqa: F401 (fixture)
 
 MINE = {"M69 38 06", "Z25 95 16"}
 
@@ -96,3 +99,27 @@ def test_a_refused_message_is_retried_at_the_next_pass(game_client, game):
     assert "0 signalée(s)" in _run(game_client)
     assert "1 signalée(s)" in _run(game_client)
     assert len(sent) == 2
+
+
+def test_attack_retries_only_in_the_current_panel_channel(game_client, game, fake_discord, monkeypatch):
+    local = partial(DiscordClient, api=f"http://127.0.0.1:{fake_discord.port}")
+    monkeypatch.setattr("app.discord_gateway.DiscordClient", local)
+    settings = {"enabled": True, "token": TOKEN, "panel_channel": CHANNEL}
+    assert game_client.put("/api/discord", json=settings).is_success
+    game_client.portal.call(_wait, lambda: fake_discord.channel_messages.get(CHANNEL))
+    game_client.post("/api/planets/scan").raise_for_status()
+    game.set_movements([_attack()])
+
+    fake_discord.refused_channels.add(CHANNEL)
+    assert "0 signalée(s)" in _run(game_client)
+    assert any("vérifiez la connexion, le salon" in entry["msg"] for entry in game_client.app.state.bot.logs())
+    new_channel = "555555555555555555"
+    assert game_client.put("/api/discord", json={"panel_channel": new_channel}).is_success
+    game_client.portal.call(_wait, lambda: fake_discord.channel_messages.get(new_channel))
+    assert "1 signalée(s)" in _run(game_client)
+    assert "déjà signalée" in _run(game_client)
+    [alert] = fake_discord.alerts(new_channel)
+    assert "Q10 20 30" in alert["content"] and "M69 38 06" in alert["content"]
+    assert set(fake_discord.channel_messages) == {CHANNEL, new_channel}
+    assert not fake_discord.alerts(CHANNEL) and not fake_discord.dm_requests
+    assert game.actions() == []

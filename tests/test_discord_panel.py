@@ -10,6 +10,7 @@ from app.discord_panel import ALL, Panel
 from app.discord_store import DiscordSettingsError, DiscordStore
 from tests.test_discord import (  # noqa: F401 (fixture)
     OWNER, TOKEN, _drive, _interaction, _runner, _store, _wait, fake_discord, web)
+from tests.test_ui_pages import ui  # noqa: F401 (fixture)
 
 PANEL = "555555555555555555"  # salon du panneau
 OTHER = "666666666666666666"
@@ -324,6 +325,28 @@ def test_the_panel_channel_is_part_of_the_settings_api(web):
     assert web.put("/api/discord", json={"panel_channel": "abc"}).status_code == 422
     saved = web.put("/api/discord", json={"token": TOKEN, "enabled": True, "panel_channel": PANEL})
     assert saved.status_code == 200 and saved.json()["settings"]["panel_channel"] == PANEL
+
+
+def test_settings_explain_the_alert_channel_and_warn_when_missing(ui, monkeypatch):
+    from app.discord_gateway import DiscordClient
+
+    async def offline(self) -> None:
+        self.state = "connected"
+
+    monkeypatch.setattr(DiscordClient, "run", offline)
+    page, errors, _ = ui
+    api = page.base + "/api/discord"
+    assert page.request.put(api, data={"token": TOKEN, "enabled": True}).ok
+    page.goto(page.base + "/reglages#discord")
+    page.locator("#dc-status", has_text="Choisissez un salon").wait_for()
+    assert "panneau et des alertes" in page.locator("#dc-panel").get_attribute("aria-label")
+    assert "aucun message privé" in page.locator("#dc-title .help-wide").get_attribute("data-help")
+    page.fill("#dc-panel", PANEL)
+    page.click("#dc-save")
+    page.locator("#dc-msg", has_text="Enregistré").wait_for()
+    assert page.request.get(api).json()["settings"]["panel_channel"] == PANEL
+    assert "Choisissez un salon" not in page.inner_text("#dc-status")
+    assert not errors
 
 
 # ------------------------------------------------------------------ réponses qui ne s'accumulent pas sous le panneau (GRAZI-65)

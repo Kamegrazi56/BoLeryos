@@ -239,13 +239,15 @@ def test_client_registers_commands_on_every_invited_server_and_answers(settings,
 def test_client_ignores_other_people_and_private_messages(settings, tmp_path, fake_discord):
     async def steps(manager, client):
         bot = manager.resolve()
-        fake_discord.outbox.append(_command("bot", "demarrer") | {"member": {"user": {"id": "999999999999999999"}}})
-        fake_discord.outbox.append(_interaction(2, {"name": "bot", "options": [{"type": 1, "name": "demarrer"}]}, guild=None))
-        await _wait(lambda: len(fake_discord.callbacks) == 2)
-        assert not bot.scheduler.on and not fake_discord.edits
-        assert all(c["body"]["type"] == 4 and "réservée" in c["body"]["data"]["content"] for c in fake_discord.callbacks)
+        private = _command("bot", "demarrer") | {"guild_id": None}
+        stranger = _command("bot", "demarrer") | {"member": {"user": {"id": "999999999999999999"}}}
+        fake_discord.outbox.extend([private, stranger])
+        await _wait(lambda: any(c["id"] == stranger["id"] for c in fake_discord.callbacks))
+        assert not bot.scheduler.on and not fake_discord.edits and not fake_discord.dm_requests
 
     _drive(settings, tmp_path, fake_discord, steps)
+    [refusal] = fake_discord.callbacks
+    assert refusal["body"]["type"] == 4 and "réservée" in refusal["body"]["data"]["content"]
 
 
 def test_client_accepts_every_member_of_the_owning_team(settings, tmp_path, fake_discord):

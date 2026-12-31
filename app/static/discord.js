@@ -1,4 +1,4 @@
-// Pilotage par Discord : jeton, salon du panneau de boutons, qui peut commander, confirmation avant d'arrêter, état de la connexion.
+// Le panneau et les alertes de toutes les instances partagent le même salon Discord.
 (() => {
   const $ = (id) => document.getElementById(id);
   const api = "/api/discord";
@@ -9,6 +9,7 @@
   function render({ settings: s, status }) {
     const parts = [STATE_TEXT[status.state] || status.state];
     if (status.error) parts.push(status.error);
+    if (s.enabled && !s.panel_channel) parts.push("Choisissez un salon pour recevoir les alertes.");
     if (!s.persistent) parts.push("dossier de données absent : rien ne sera conservé");
     $("dc-status").textContent = parts.join(" — ");
     $("dc-token").placeholder = s.has_token ? `Jeton enregistré (…${s.token_hint}) : laissez vide pour le garder` : "Collez le jeton ici";

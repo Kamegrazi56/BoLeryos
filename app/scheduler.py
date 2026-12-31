@@ -340,7 +340,7 @@ class Scheduler:
                          event=True, feature=feature.id)
 
     async def test_failure_alert(self) -> bool:
-        """Même envoi privé qu'un échec réel, sans exécuter la fonctionnalité."""
+        """Même envoi dans le salon qu'un échec réel, sans exécuter la fonctionnalité."""
         return await self._notify_failure(None, ("Aucune action de jeu effectuée.",))
 
     async def _notify_failure(self, feature: Feature | None, failures: tuple[str, ...]) -> bool:
@@ -354,9 +354,9 @@ class Scheduler:
             sent = False
         if sent:
             label = "Test" if feature is None else feature.label
-            self.bot.log(f"Discord : message privé accepté ({label}).", event=True, feature="" if feature is None else feature.id)
+            self.bot.log(f"Discord : message accepté dans le salon ({label}).", event=True, feature="" if feature is None else feature.id)
         elif sent is False:
-            self.bot.log("Discord : alerte d’échec non envoyée. Vérifiez la connexion et les messages privés.",
+            self.bot.log("Discord : alerte d’échec non envoyée. Vérifiez la connexion, le salon et le droit d’y écrire.",
                          "warn", event=True, feature="" if feature is None else feature.id)
         return bool(sent)
 

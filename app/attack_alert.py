@@ -1,4 +1,4 @@
-"""Passage « Alerte d'attaque » : lit les Capteurs et prévient par Discord (message privé) de chaque attaque entrante.
+"""Passage « Alerte d'attaque » : lit les Capteurs et signale les attaques entrantes dans le salon Discord.
 
 Fleet Save, si actif, peut évacuer les vaisseaux dès cette lecture.
 """
@@ -59,7 +59,7 @@ class AttackAlertPass:
                 if ok is None:
                     reasons.add("envoi Discord non configuré")
                 elif not ok:
-                    reasons.add("Discord n’a confirmé aucun message privé, cause non précisée")
+                    reasons.add("envoi non confirmé par Discord, vérifiez la connexion, le salon et le droit d’y écrire")
             except Exception as exc:  # noqa: BLE001 - un envoi raté ne doit pas faire échouer le passage
                 reasons.add(technical_error(exc, "envoi Discord"))
                 ok = False

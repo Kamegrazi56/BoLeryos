@@ -26,14 +26,14 @@ class DiscordRequest(BaseModel):
     enabled: bool | None = None
     token: SecretStr | None = Field(default=None, max_length=200)
     confirm: bool | None = None
-    panel_channel: str | None = Field(default=None, max_length=40)  # "" : retire le panneau
+    panel_channel: str | None = Field(default=None, max_length=40)  # "" désactive le panneau et les alertes
 
 
 def build_discord(data_dir: str | None, manager: InstanceManager) -> tuple[DiscordStore, DiscordService]:
     store = DiscordStore(data_dir)
     runner = CommandRunner(manager, lambda: store.get()["confirm"])
     service = DiscordService(store, runner)
-    manager.message_sink = service.notify  # les alertes partent par message privé
+    manager.message_sink = service.notify
     return store, service
 
 
@@ -45,7 +45,7 @@ def install_discord(app: FastAPI, store: DiscordStore, service: DiscordService, 
         nonlocal next_test
         check_origin(request)
         if instance_id == LOBBY_ID or not service.can_test_alert():
-            raise HTTPException(409, "Il faut une instance de jeu et un seul propriétaire Discord connecté.")
+            raise HTTPException(409, "Il faut une instance de jeu, une connexion à Discord et un salon pour les alertes.")
         bot = app.state.manager.resolve(instance_id)
         if time.monotonic() < next_test:
             raise HTTPException(429, "Un seul test Discord toutes les cinq minutes.")

@@ -34,10 +34,14 @@ class DiscordState:
     callbacks: list[dict] = field(default_factory=list)  # {"id", "body"}
     edits: list[dict] = field(default_factory=list)  # contenus de « @original »
     deleted: list[str] = field(default_factory=list)  # jetons dont la réponse « @original » a été effacée
-    dm_refused: bool = False  # messages privés fermés : la création du salon répond 403
-    dms: list[dict] = field(default_factory=list)  # messages privés reçus : {"to", "content"}
+    dm_requests: list[dict] = field(default_factory=list)  # toute tentative, même sans envoi du message
+    private_channels: set[str] = field(default_factory=set)  # conversations privées déjà ouvertes
     channel_messages: dict[str, list[dict]] = field(default_factory=dict)  # messages d'un salon : {"id", "author", "content", "components"}
     refused_channels: set[str] = field(default_factory=set)  # salons qui répondent 403 (droits manquants)
+
+    def alerts(self, channel: str) -> list[dict]:
+        """Les alertes et le panneau de boutons partagent le même salon."""
+        return [message for message in self.channel_messages.get(channel, []) if not message.get("components")]
 
 
 def create_mock_discord(state: DiscordState) -> FastAPI:
@@ -86,16 +90,20 @@ def create_mock_discord(state: DiscordState) -> FastAPI:
 
     @app.post("/users/@me/channels")
     async def open_dm(request: Request):
-        if state.dm_refused:
-            return JSONResponse({"message": "Cannot send messages to this user", "code": 50007}, status_code=403)
-        return {"id": "dm-" + (await request.json())["recipient_id"]}
+        state.dm_requests.append(await request.json())
+        return _missing_access()
+
+    @app.get("/channels/{channel_id}")
+    async def channel(channel_id: str):
+        if channel_id in state.refused_channels:
+            return _missing_access()
+        if channel_id in state.private_channels:
+            return {"id": channel_id, "type": 1}
+        return {"id": channel_id, "type": 0, "guild_id": GUILD_ID}
 
     @app.post("/channels/{channel_id}/messages")
     async def send_message(channel_id: str, request: Request):
         body = await request.json()
-        if channel_id.startswith("dm-"):
-            state.dms.append({"to": channel_id.removeprefix("dm-"), "content": body["content"]})
-            return {}
         if channel_id in state.refused_channels:
             return _missing_access()
         messages = state.channel_messages.setdefault(channel_id, [])

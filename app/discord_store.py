@@ -70,7 +70,7 @@ class DiscordStore:
         return bool(d["enabled"] and d["token"])
 
     def panel(self) -> tuple[str, str]:
-        """(salon du panneau, message du panneau) ; salon vide : pas de panneau."""
+        """Salon commun au panneau et aux alertes, puis identifiant du message du panneau."""
         return self._data["panel_channel"], self._data["panel_message"]
 
     def set_panel_message(self, message_id: str) -> None:
@@ -101,7 +101,7 @@ class DiscordStore:
         if "panel_channel" in patch:
             channel = str(patch["panel_channel"] or "").strip()
             if channel and not ID_RE.match(channel):
-                errors.append("Salon du panneau : identifiant numérique attendu (clic droit sur le salon › Copier l'identifiant).")
+                errors.append("Indiquez le numéro du salon du panneau et des alertes (clic droit sur le salon › Copier l'identifiant).")
             elif channel != merged["panel_channel"]:
                 merged["panel_channel"], merged["panel_message"] = channel, ""  # autre salon : un autre panneau
         if merged["enabled"] and not errors:

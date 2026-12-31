@@ -65,7 +65,7 @@ class InstanceManager:
         self._lobby: BotSession | None = None
         self._startup_task: asyncio.Task | None = None
         self._auto_scan_task: asyncio.Task | None = None
-        self.message_sink: Callable[[str], Awaitable[bool | None]] | None = None  # envoi des alertes (message privé Discord)
+        self.message_sink: Callable[[str], Awaitable[bool | None]] | None = None  # salon Discord commun aux instances
         self._load()
         for info in self._infos:  # les instances qui tournaient au dernier arrêt reprennent (sans lancer le navigateur ici)
             if info["autostart"]:
@@ -166,11 +166,11 @@ class InstanceManager:
     def _make_bot(self, instance_id: str) -> BotSession:
         bot = BotSession(self._settings_for(instance_id), self._host, self._account)
         bot.after_new_page = self.refront
-        bot.on_alert = lambda text: self._send_private_message(instance_id, text)  # message privé préfixé du nom de l'instance
+        bot.on_alert = lambda text: self._send_alert(instance_id, text)
         return bot
 
-    async def _send_private_message(self, instance_id: str, text: str) -> bool | None:
-        """Envoie un message privé Discord au nom d'une instance (alerte d'attaque). None : aucun canal d'envoi (Discord coupé), rien à dire."""
+    async def _send_alert(self, instance_id: str, text: str) -> bool | None:
+        """Indique l'instance en tête de chaque alerte du salon commun."""
         sink = self.message_sink
         if sink is None:
             return None
