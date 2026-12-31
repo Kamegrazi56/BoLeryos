@@ -310,7 +310,7 @@ class BotSession:
         """Pourquoi une fonctionnalité ne doit rien lancer maintenant : hors du planning général (sauf si sa case
         « Fonctionner hors planning » est cochée), ou hors de ses horaires propres (Piratage, Exploration)."""
         if self.optimisation.manages(feature_id):
-            return self._planning_off() or planning.pause_reason(self.optimisation.policy.schedule())
+            return self._planning_off()
         if feature_id == "excavations":
             if self.excavations.night_wait():
                 return "repos nocturne des Fouilles de l’évènement"
@@ -332,9 +332,7 @@ class BotSession:
         """Secondes avant que la fonctionnalité puisse de nouveau lancer (0 : tout de suite ; None : aucune plage prévue).
         Estimation : on attend la plus tardive des deux reprises (planning général, horaires propres)."""
         if self.optimisation.manages(feature_id):
-            own = planning.resume_in(self.optimisation.policy.schedule())
-            general = planning.resume_in(self.planning.get()) if self._planning_off() else 0
-            return None if own is None or general is None else max(own, general)
+            return planning.resume_in(self.planning.get()) if self._planning_off() else 0
         waits = [self.feature_hours.resume_in(feature_id)]
         if feature_id == "excavations":
             waits.append(self.excavations.night_wait())

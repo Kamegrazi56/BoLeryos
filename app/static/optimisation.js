@@ -189,6 +189,10 @@
     else cancel();
   }
   document.addEventListener("outil-selectionne", onVisibility);
+  document.addEventListener("fonction-modifiee", () => {
+    cancel();
+    update();
+  });
   document.addEventListener("visibilitychange", onVisibility);
   setInterval(() => {
     if (visible() && follow.checked && !scan.disabled && Date.now() >= nextRead) readGame();

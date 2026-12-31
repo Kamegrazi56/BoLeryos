@@ -265,6 +265,22 @@ class FeatureStore:
         self._save()
         return dict(cleaned)
 
+    def transfer(self, patches: dict[str, dict], commit: Callable[[], None]) -> None:
+        """Changer les interrupteurs et le pilotage ensemble, sans réveiller une ancienne liste."""
+        entries = self._entries.copy()
+        for fid, patch in patches.items():
+            entries[fid] = validate_entry(entries[fid] | patch, self._floor, self._timed[fid])
+        changed = entries != self._entries
+        if changed:
+            self._write(entries)
+        try:
+            commit()
+        except (OSError, ValueError):
+            if changed:
+                self._write(self._entries)
+            raise
+        self._entries = entries
+
     def set_order(self, order: list[str]) -> list[str]:
         if sorted(order) != sorted(self._ids):
             raise FeaturesError(["Priorités : la liste doit contenir chaque fonctionnalité une seule fois."])
@@ -273,12 +289,18 @@ class FeatureStore:
         return self.order
 
     def _save(self) -> None:
-        if not self._path:
-            return
         try:
-            fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".features-")
-            with os.fdopen(fd, "w", encoding="utf8") as f:
-                json.dump({"order": self._order, "features": self._entries}, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, self._path)
+            self._write(self._entries)
         except OSError:
             pass  # l'enregistrement est facultatif : le bot continue en mémoire
+
+    def _write(self, entries: dict[str, dict]) -> None:
+        if not self._path:
+            return
+        fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".features-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf8") as f:
+                json.dump({"order": self._order, "features": entries}, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, self._path)
+        finally:
+            Path(tmp).unlink(missing_ok=True)

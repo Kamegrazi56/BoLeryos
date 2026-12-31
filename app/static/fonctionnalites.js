@@ -29,9 +29,16 @@
   async function push(id, patch) {
     try {
       const res = await send(`/api/features/${id}`, patch);
-      if (res.ok) { say("Enregistré.", "ok"); render(await res.json(), true); }
+      if (res.ok) {
+        say("Enregistré.", "ok");
+        render(await res.json(), true);
+        if ("enabled" in patch) document.dispatchEvent(new Event("fonction-modifiee"));
+      }
       else { say(detailText(await res.json().catch(() => ({})), "Refusé."), "error"); await refresh(true); }
-    } catch { say("Enregistrement impossible : le bot ne répond pas.", "error"); }
+    } catch {
+      if (current) render(current, true);
+      say("Enregistrement impossible. Vérifiez la connexion au bot.", "error");
+    }
   }
   function schedulePush(id, readPatch) {
     clearTimeout(timers[id]);
@@ -52,8 +59,8 @@
 
   /** État résumé : run (passage en cours), err (dernier passage en échec), on (activée), off. */
   function stateOf(f) {
+    if (!f.enabled) return "off";
     if (f.running) return "run";
-    if (!f.effective) return "off";
     return f.last_ok === false ? "err" : "on";
   }
   const STATE_LABEL = { run: "En cours", err: "À vérifier", on: "Activée", off: "Désactivée" };
@@ -62,9 +69,9 @@
   function statusText(f, waiting, compact = false) {
     const parts = [];
     if (f.optimised) {
-      parts.push(compact ? "Optimisation" : "Pilotage par Optimisation · liste conservée");
-      f = { ...f, enabled: f.effective };
-      if (!f.enabled) return "Pilotage suspendu · vérifier Optimisation";
+      if (!f.effective) return "Pilotage suspendu · vérifier Optimisation";
+      parts.push(compact ? "Gérée par Optimisation" : "Gérée par Optimisation. Activez ici pour reprendre votre liste.");
+      f = { ...f, enabled: true };
     }
     if (f.running) return [...parts, "Passage en cours…"].join(" · ");
     if (compact) {
@@ -93,16 +100,15 @@
 
   /** Interrupteur + minuteur d'une fonctionnalité ; `suffix` distingue les libellés de l'en-tête de page, `compact` allège la tuile de la liste. */
   function controls(f, suffix = "", compact = false) {
-    if (f.optimised) {
-      const switchBox = el("a", { href: "#optimisation", textContent: "Réglages d’Optimisation" });
-      return { switchBox, timing: el("span", { className: "timing auto", textContent: "Liste en pause" }) };
-    }
     const min = duration(f.min_minutes, "minimum", f, suffix);
     const max = duration(f.max_minutes, "maximum", f, suffix);
     const timer = () => ({ min_minutes: min.read(), max_minutes: max.read() });
     [...min.inputs, ...max.inputs].forEach((input) => input.addEventListener("input", () => schedulePush(f.id, timer)));
     const toggle = el("input", { type: "checkbox", checked: f.enabled, ariaLabel: `Activer ${f.label}${suffix}` });
-    toggle.addEventListener("change", () => push(f.id, f.self_timed ? { enabled: toggle.checked } : { enabled: toggle.checked, ...timer() }));
+    toggle.addEventListener("change", () => {
+      clearTimeout(timers[f.id]);
+      push(f.id, f.self_timed ? { enabled: toggle.checked } : { enabled: toggle.checked, ...timer() });
+    });
     // Le texte « Activée » n'est affiché que dans l'en-tête de page ; dans la liste, l'interrupteur vert suffit (libellé gardé pour les lecteurs d'écran).
     const switchBox = el("label", { className: "toggle" }, toggle, ...(compact ? [] : [el("span", { textContent: "Activée" })]));
     // Relance automatique (Fouilles, Piratage, Forages) : pas de minuteur, le bot repasse à la fin de chaque mission + le délai choisi.
@@ -132,7 +138,7 @@
     const name = tab ? el("a", { href: "#" + tab, className: "feature-name", textContent: f.label, title: f.description }) : el("strong", { className: "feature-name", textContent: f.label, title: f.description });
     const state = stateOf(f);
     const statusLine = el("p", { className: "status-line feature-status", textContent: statusText(f, waiting, true) });
-    const li = el("li", { className: `feature state-${state}` + (f.effective ? " enabled" : "") },
+    const li = el("li", { className: `feature state-${state}` + (f.enabled ? " enabled" : "") },
       el("span", { className: "rank", textContent: String(index + 1) }),
       el("div", { className: "feature-main" },
         el("div", { className: "feature-head" }, name, ...(state === "run" || state === "err" ? [el("span", { className: `pill ${state}`, textContent: STATE_LABEL[state] })] : [])),
@@ -158,6 +164,12 @@
   const editingIn = (node) => node && document.activeElement && node.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
 
   function renderHeads(state, force) {
+    const pilot = document.querySelector('[data-dot="optimisation"]');
+    if (pilot) {
+      const active = state.features.some(f => f.optimised && f.effective);
+      pilot.className = "dot " + (active ? "on" : "off");
+      pilot.title = active ? STATE_LABEL.on : STATE_LABEL.off;
+    }
     for (const f of state.features) {
       const tab = FEATURE_TAB[f.id];
       const slot = document.querySelector(`[data-feature-head="${f.id}"]`);
@@ -191,6 +203,7 @@
   async function refresh(force = false) {
     try { render(await (await fetch("/api/features")).json(), force); } catch { /* le bot redémarre : on réessaie */ }
   }
+  document.addEventListener("optimisation-modifiee", () => refresh(true));
   refresh(true);
   setInterval(refresh, 2000);
 })();

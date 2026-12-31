@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import planning
+from .features import FeatureStore
 from .optimisation_rules import BUILD_COST, LABELS, SCIENCE_COST, UNIT_COST
 from .populations import MAX_AMOUNT
 
@@ -22,19 +23,15 @@ class Revision(BaseModel):
     revision: int = Field(ge=0)
 
 
-class Selection(Revision):
-    enabled: bool
-    domains: list[Domain] = Field(max_length=3)
+class Options(Revision):
     interval_minutes: int = Field(default=10, ge=1, le=1440)
-    start: str = Field(default="00:00", pattern=planning.HHMM.pattern)
-    end: str = Field(default="00:00", pattern=planning.HHMM.pattern)
     fleet: bool = True
     max_trips: int = Field(default=2, ge=1, le=100)
 
-    def schedule(self) -> dict:
-        slot = {"start": self.start, "end": self.end}
-        return {**planning.DEFAULT_SETTINGS, "enabled": self.start != self.end,
-                "days": {day: [slot] for day in planning.DAYS}}
+
+class Selection(Options):
+    enabled: bool
+    domains: list[Domain] = Field(max_length=3)
 
     @model_validator(mode="after")
     def unique(self) -> Selection:
@@ -87,22 +84,49 @@ class OptimisationControl:
         self.policy = Policy(revision=0, enabled=False, domains=[])
         self.error = False
         self.deliveries: dict[str, dict] = {}
+        self._old_hours = False
         if self.path and self.path.exists():
             try:
-                self.policy = Policy.model_validate_json(self.path.read_bytes())
+                data = json.loads(self.path.read_bytes())
+                if isinstance(data, dict):
+                    self._old_hours = "start" in data or "end" in data
+                    data.pop("start", None)
+                    data.pop("end", None)
+                self.policy = Policy.model_validate(data)
             except (OSError, ValueError):
                 # Une liste ancienne ne doit pas prendre le relais sur un fichier endommagé.
                 self.error = True
 
-    def migrate(self, store) -> None:
-        """Au premier démarrage, ne pas autoriser de nouvelles dépenses par effet de mise à jour."""
-        if not self.path or not self.policy.enabled or "interval_minutes" in self.policy.model_fields_set:
+    def migrate(self, store: FeatureStore) -> None:
+        """Conserver les pauses et les choix existants, sans élargir le pilotage."""
+        if not self.path or self.error:
             return
-        stopped = [fid for fid in self.policy.domains if not store.get(fid)["enabled"]]
+        domains = self.policy.domains if self.policy.enabled else []
+        changes = {}
+        if domains and "interval_minutes" not in self.policy.model_fields_set:
+            stopped = [fid for fid in domains if not store.get(fid)["enabled"]]
+            changes = {"suspended": list(dict.fromkeys([*self.policy.suspended, *stopped])), "fleet": False}
+        if not (changes or self._old_hours or any(store.get(fid)["enabled"] for fid in domains)):
+            return
         try:
-            self.save(suspended=stopped, fleet=False)
+            self.take_over(store, domains, **changes)
+            self._old_hours = False
         except OSError:
             self.error = True
+
+    def take_over(self, store: FeatureStore, selected: list[Domain], **changes) -> None:
+        patches = {fid: {"enabled": False} for fid in selected}
+        store.transfer(patches, lambda: self.save(**changes))
+
+    def release(self, store: FeatureStore, domain: str, patch: dict) -> None:
+        """Une demande explicite de la liste séparée lui rend seulement son domaine."""
+        remaining = [fid for fid in self.policy.domains if fid != domain]
+        suspended = [fid for fid in self.policy.suspended if fid != domain]
+        entry = store.get(domain) | patch
+        if entry["min_minutes"] is None and entry["max_minutes"] is None:
+            entry["min_minutes"] = entry["max_minutes"] = self.policy.interval_minutes
+        store.transfer({domain: entry}, lambda: self.save(
+            domains=remaining, enabled=bool(remaining), suspended=suspended))
 
     def manages(self, domain: str) -> bool:
         return self.policy.enabled and domain in self.policy.domains

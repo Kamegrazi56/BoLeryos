@@ -37,7 +37,7 @@
         <button role="tab" id="tab-planning" data-tab="planning" aria-controls="panel-planning">Planning</button>
         <button role="tab" id="tab-discord" data-tab="discord" aria-controls="panel-discord">Discord</button>
         <p class="side-group" aria-hidden="true">Économie</p>
-        <button role="tab" id="tab-optimisation" data-tab="optimisation" aria-controls="panel-optimisation">Optimisation</button>
+        <button role="tab" id="tab-optimisation" data-tab="optimisation" aria-controls="panel-optimisation">Optimisation<span class="dot" data-dot="optimisation" aria-hidden="true"></span></button>
         <button role="tab" id="tab-constructions" data-tab="constructions" aria-controls="panel-constructions">Constructions<span class="dot" data-dot="constructions" aria-hidden="true"></span></button>
         <button role="tab" id="tab-researches" data-tab="researches" aria-controls="panel-researches">Recherches<span class="dot" data-dot="researches" aria-hidden="true"></span></button>
         <button role="tab" id="tab-populations" data-tab="populations" aria-controls="panel-populations">Population<span class="dot" data-dot="populations" aria-hidden="true"></span></button>
@@ -121,29 +121,29 @@
         </div>
       </header>
       <section id="op-pilot" aria-label="Pilotage des dépenses" hidden>
-        <form id="op-modes" autocomplete="off">
-          <div class="op-pilot-line">
-            <label class="switch"><input id="op-enabled" type="checkbox" role="switch"> Pilotage automatique</label>
-            <span id="op-mode-state"></span>
-            <button type="submit" id="op-apply" disabled>Enregistrer</button>
-          </div>
-          <div id="op-domains">
-            <label><span>Constructions</span><select id="op-constructions" aria-label="Pilotage des constructions"></select><small></small></label>
-            <label><span>Recherches</span><select id="op-researches" aria-label="Pilotage des recherches"></select><small></small></label>
-            <label><span>Population</span><select id="op-populations" aria-label="Pilotage de la population"></select><small></small></label>
-          </div>
-          <div class="op-fields">
-            <label>Début · Paris<input type="time" id="op-start" required></label>
-            <label>Fin · Paris<input type="time" id="op-end" required></label>
-            <label>Contrôle (min)<input id="op-interval" type="number" min="1" max="1440" required></label>
-          </div>
-          <p>Heures identiques pour toute la journée. Le bouton général et le planning du bot restent prioritaires. Les fonctions séparées gardent leurs propres listes et minuteurs. Elles reprennent si elles sont actives quand vous leur rendez la main.</p>
-          <div id="op-freight" class="op-pilot-line" hidden>
-            <label class="switch"><input id="op-fleet" type="checkbox" role="switch"> Transport spatial des ressources</label>
-            <label>Voyages par donneuse et par chantier<input type="number" id="op-trips" min="1" max="100" required></label>
-          </div>
-          <p id="op-fleet-note" hidden>Optimisation choisit les planètes et les transporteurs à quai si la flotte accélère le chantier. Les Piliers sont exclus.</p>
-        </form>
+        <div class="op-pilot-line">
+          <label class="toggle"><input id="op-enabled" type="checkbox" autocomplete="off" aria-label="Activer Optimisation" aria-describedby="op-mode-help"><span>Activée</span></label>
+          <span id="op-mode-state" role="status"></span>
+          <button type="button" class="secondary small" id="op-resume" hidden>Reprendre les trois</button>
+        </div>
+        <p id="op-mode-help"></p>
+        <div id="op-domains">
+          <a href="#constructions">Constructions <span id="op-constructions"></span></a>
+          <a href="#researches">Recherches <span id="op-researches"></span></a>
+          <a href="#populations">Population <span id="op-populations"></span></a>
+        </div>
+        <details id="op-options">
+          <summary>Fréquence et transport spatial <span id="op-options-state"></span></summary>
+          <form id="op-modes" autocomplete="off">
+            <div class="op-fields">
+              <label>Intervalle de contrôle (min)<input id="op-interval" type="number" min="1" max="1440" required></label>
+              <label class="switch"><input id="op-fleet" type="checkbox"> Transport spatial des ressources</label>
+              <label>Voyages par donneuse et par chantier<input type="number" id="op-trips" min="1" max="100" required></label>
+            </div>
+            <p>Le bot utilise les transporteurs à quai si le trajet accélère le chantier. Les Piliers sont exclus.</p>
+            <button type="submit" class="secondary small" id="op-save-options" disabled>Enregistrer ces réglages</button>
+          </form>
+        </details>
         <div id="op-orders"></div>
         <details id="op-priority" hidden>
           <summary>Donner un ordre ponctuel</summary>
@@ -165,7 +165,7 @@
           <p>Le calcul utilise les derniers relevés du bot toutes les 5 secondes. « Relire le jeu » consulte les stocks puis l’inventaire. La lecture toutes les 5 minutes est facultative et s’arrête en quittant ce panneau. Les prix des mines se relèvent dans <a href="#constructions">Constructions</a>.</p>
           <p>Si un conseil indique « À confirmer », vérifiez les ressources en stock dans Empire › Inventaire. Un effectif à zéro permet de proposer un premier recrutement. Un effectif inconnu demande une nouvelle lecture.</p>
           <p>Le calcul compare les gains de production, les paliers proches, l’énergie, le stockage et les travaux prévus. En pilotage automatique, les ressources vont au chantier, puis à la recherche civile, puis au recrutement des domaines pilotés. Un ordre ponctuel passe avant ces choix.</p>
-          <p>Le bot relit le jeu à chaque passage. En cas de doute sur le solde, le niveau, la quantité ou la file, il attend. Une fois le pilotage configuré, les listes séparées ne guident plus les décisions.</p>
+          <p>Le bot relit le jeu à chaque passage. En cas de doute sur le solde, le niveau, la quantité ou la file, il attend. Chaque fonction réactivée séparément reprend sa liste et son minuteur. Couper Optimisation laisse les autres listes éteintes.</p>
           <p>Les expéditions récentes et les ordres ponctuels guident le recrutement. Les spécialistes sont proposés par lots de 5 000 au plus.</p>
           <p>Estimations à vitesse de base, hors primes de faction, cases libres, réglages individuels des mines, butin futur et convois à venir. Vérifiez les files non suivies avant de lancer une action.</p>
         </details>

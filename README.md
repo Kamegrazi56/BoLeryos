@@ -196,9 +196,15 @@ Ouvrir `/reglages#optimisation` pour voir la **recherche civile du compte** et, 
 
 ### Confier des dépenses au bot
 
-1. Dans **Optimisation**, choisir **Optimisation** ou **Fonctionnalité séparée** pour Constructions, Recherches et Population. Le pilote dispose de son propre interrupteur. Il fonctionne même si les trois fonctions séparées sont éteintes. Leurs réglages et leurs listes sont conservés.
-2. Régler la plage quotidienne en heure de Paris. Elle peut traverser minuit. Deux heures identiques couvrent toute la journée. L’intervalle de contrôle est de 10 minutes par défaut. Les échéances connues du jeu, notamment la fin d’un chantier et l’arrivée d’un transport, ajustent le prochain passage. Le planning général du bot, son arrêt et le contrôle manuel restent prioritaires.
-3. Vérifier le réglage de transport, cocher **Pilotage automatique** et enregistrer. Le bot relit le jeu à chaque passage, même page fermée. Il peut lancer un chantier ou un recrutement par planète pour le domaine concerné, ou une seule recherche civile pour le compte. **Couper le pilotage et enregistrer rend la main aux listes des fonctions allumées.** Pour suspendre toute dépense, arrêter le bot.
+Dans **Optimisation**, l’interrupteur **Activée** confie immédiatement Constructions, Recherches et Population à Optimisation. Les trois interrupteurs séparés passent sur OFF. Leurs listes et leurs minuteurs restent enregistrés.
+
+- Pour reprendre une liste, activer la fonction concernée sur sa page ou dans **Fonctionnalités**. Elle seule quitte Optimisation. Si aucun minuteur n’avait été défini, elle reprend alors l’intervalle de contrôle d’Optimisation. Ses priorités ponctuelles restent en pause.
+- **Reprendre les trois** rend l’ensemble à Optimisation. Si les trois fonctions ont été reprises séparément, Optimisation s’éteint et son interrupteur permet de la relancer.
+- **Éteindre Optimisation** laisse chaque interrupteur séparé dans son état actuel. Aucune ancienne liste ne redémarre automatiquement. Pour suspendre toute dépense, arrêter le bot.
+
+Optimisation suit uniquement le **planning général** du bot, même si une fonction séparée autorise le travail hors planning. Le contrôle manuel et l’arrêt du bot restent prioritaires. **Fréquence et transport spatial** permet de régler l’intervalle entre deux contrôles (10 minutes par défaut) et le ravitaillement. Enregistrer ces réglages ne réactive aucune fonction suspendue. La fin d’un chantier ou l’arrivée d’un transport peut ajuster le prochain passage.
+
+Le bot relit le jeu à chaque passage, même page fermée. Il peut lancer un chantier ou un recrutement par planète pour le domaine concerné, ou une seule recherche civile pour le compte.
 
 **Donner un ordre ponctuel** permet d’imposer le prochain niveau d’un bâtiment ou d’une recherche civile, ou un effectif à atteindre. Le raccourci de **Constructions** donne directement la priorité à un bâtiment sans réactiver la liste. Une seule priorité réserve les ressources d’une planète. Les autres planètes continuent. La priorité de construction est levée dès que le bot constate le débit du lancement. Un simple clic ne suffit pas. Les autres objectifs sont levés au relevé qui confirme la cible. **Retirer** supprime la priorité sans annuler le travail déjà lancé dans le jeu.
 
@@ -210,7 +216,7 @@ Le bot vérifie la planète, la file, la carte, les ressources et le niveau ou l
 - Le pilote cherche les surplus après réserves et les vaisseaux disponibles dont le nom contient « Transporteur ». Il utilise exclusivement la flotte spatiale, sans passer par les Piliers. Il vérifie les soutes, les places de mission et le plafond de voyages par donneuse et par niveau (deux par défaut). Le nombre de départs autorisés doit permettre de couvrir tout le manque. La liste de donneuses et les choix de vaisseaux de Constructions restent indépendants.
 - La page indique les cargaisons prévues, les départs confirmés et l’arrivée estimée, ou la raison de l’attente. Un départ incertain réserve aussi un voyage. Pendant le trajet, le bot attend avant de redemander les mêmes ressources. Il relit les stocks à réception et vérifie le prix avant de construire ou de compléter le ravitaillement.
 
-Les choix et priorités sont enregistrés pour l’instance dans `optimisation.json` lorsque le dossier de données est disponible. Les changements simultanés sont refusés si entre-temps une priorité a changé. À la migration d’un pilotage déjà actif, le transport autonome reste décoché et les domaines auparavant éteints restent suspendus. Vérifier les choix avant d’enregistrer pour les reprendre.
+Les choix et priorités sont enregistrés pour l’instance dans `optimisation.json` lorsque le dossier de données est disponible. Une modification faite depuis un ancien relevé est refusée si les priorités ou le pilotage ont changé. La mise à jour conserve les suspensions, le choix du transport et les domaines déjà confiés au bot. Les anciennes heures de début et de fin d’Optimisation sont supprimées. Si tout le pilotage est suspendu, l’interrupteur apparaît éteint jusqu’à la prochaine activation explicite.
 
 ### Comment sont calculés les conseils
 

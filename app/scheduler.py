@@ -23,7 +23,7 @@ from .diagnostics import technical_error
 from .bot_state import BotState
 from .engine import describe_unsupported
 from .fleets import when
-from .features import Feature, FeatureStore, IncompletePass
+from .features import Feature, FeaturesError, FeatureStore, IncompletePass
 from .pause import BotPause
 
 TICK_SECONDS = 1.0  # fréquence à laquelle l'ordonnanceur regarde si une fonctionnalité est due
@@ -145,9 +145,17 @@ class Scheduler:
         """Enregistre les réglages d'une fonctionnalité. Lève KeyError (inconnue) ou FeaturesError (refusé)."""
         before = self.store.get(fid)
         was = before["enabled"]
+        if pilot := self._pilot(fid):
+            if patch.get("enabled") is not True:
+                return self.store.update(fid, patch)
+            try:
+                pilot.release(self.store, fid, patch)
+            except OSError as exc:
+                raise FeaturesError(["Impossible de rendre la main à la fonction séparée."]) from exc
+            self.change_pilot(fid)
+            self.bot.log(f"« {self._features[fid].label} » reprend sa liste séparée.", event=True)
+            return self.store.get(fid)
         saved = self.store.update(fid, patch)
-        if self._pilot(fid):
-            return saved
         if saved["ignore_planning"] != before["ignore_planning"]:
             etat = "travaille aussi hors planning" if saved["ignore_planning"] else "suit de nouveau le planning"
             self.bot.log(f"Fonctionnalité « {self._features[fid].label} » : {etat}.", event=True)

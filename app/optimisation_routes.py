@@ -8,9 +8,14 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
-from .optimisation_control import CATALOG, Order, Revision, Selection
+from .optimisation_control import CATALOG, Domain, Options, Order, Revision, Selection
 from .optimisation_snapshot import snapshot
 from .scan_cache import is_fresh
+
+
+class Switch(Selection):
+    # L'interrupteur global reprend les trois domaines. Les anciens clients peuvent en préciser un sous-ensemble.
+    domains: list[Domain] = Field(default_factory=lambda: list(CATALOG), max_length=3)
 
 
 class AddOrder(Revision):
@@ -27,21 +32,23 @@ def _check_revision(bot, revision: int) -> None:
 
 
 def _save(bot, changes: dict, wake: list[str]) -> dict:
-    previous = {fid for fid in CATALOG if bot.optimisation.manages(fid)}
+    control = bot.optimisation
+    previous = {fid for fid in CATALOG if control.active(fid)}
     try:
-        bot.optimisation.save(**changes)
+        if "domains" in changes:
+            control.take_over(bot.scheduler.store, changes["domains"], **changes)
+        else:
+            control.save(**changes)
     except ValueError as exc:
         raise HTTPException(422, "Un seul ordre par planète et une seule recherche pour le compte.") from exc
     except OSError as exc:
         raise HTTPException(503, "Enregistrement impossible. Les réglages précédents sont conservés.") from exc
-    if "domains" in changes:
-        for fid in CATALOG:
-            if fid in previous or bot.optimisation.manages(fid):
-                bot.scheduler.change_pilot(fid)
-    else:
-        for domain in wake:
-            bot.scheduler.wake(domain)
-    return bot.optimisation.describe(bot)
+    for fid in CATALOG:
+        if (fid in previous) != control.active(fid):
+            bot.scheduler.change_pilot(fid)
+    for domain in wake:
+        bot.scheduler.wake(domain)
+    return control.describe(bot)
 
 
 def _check_order(bot, order: Order) -> None:
@@ -66,11 +73,18 @@ def install_optimisation(app: FastAPI, bot, check_origin: Callable[[Request], No
                             headers={"Cache-Control": "no-store"})
 
     @app.put("/api/optimisation/settings")
-    async def settings(body: Selection, request: Request):
+    async def settings(body: Switch, request: Request):
         check_origin(request)
         _check_revision(bot, body.revision)
         changes = body.model_dump(exclude={"revision"}, exclude_unset=True)
-        return _save(bot, {**changes, "suspended": []}, [])
+        return _save(bot, {**changes, "domains": body.domains if body.enabled else [], "suspended": []}, [])
+
+    @app.patch("/api/optimisation/settings")
+    async def options(body: Options, request: Request):
+        """Adapter la fréquence ou le transport sans reprendre une liste ou une suspension."""
+        check_origin(request)
+        _check_revision(bot, body.revision)
+        return _save(bot, body.model_dump(exclude={"revision"}, exclude_unset=True), [])
 
     @app.post("/api/optimisation/orders")
     async def add_order(body: AddOrder, request: Request):

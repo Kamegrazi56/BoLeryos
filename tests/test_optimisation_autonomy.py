@@ -1,8 +1,8 @@
 """Le pilote agit sans activer les listes et sans emprunter leurs réglages."""
 
+import json
 import time
 from collections import Counter
-from datetime import datetime
 
 import pytest
 
@@ -11,7 +11,6 @@ from app.optimisation_control import OptimisationControl
 from app.optimisation_fleet import Route, fastest, local_delay, reserve
 from app.optimisation_pass import suspend
 from app.planets import Interrupted
-from app.planning import TIMEZONE, state
 from tests.test_optimisation import colony, record
 from tests.test_optimisation_pilot import ARMY, BUILD, DOMAINS, EAST, LAB, NORTH, SOUTH, URL, order, settings
 
@@ -24,7 +23,7 @@ def test_pilot_owns_clock_and_keeps_standalone_settings(client):
     assert not before["enabled"]
     response = client.put(URL + "/settings", json={
         "revision": 0, "enabled": True, "domains": DOMAINS, "interval_minutes": 17,
-        "start": "00:00", "end": "00:00", "fleet": True, "max_trips": 3,
+        "fleet": True, "max_trips": 3,
     })
     assert response.status_code == 200
     for domain in DOMAINS:
@@ -49,10 +48,140 @@ def test_pilot_planning_and_legacy_migration(client, tmp_path):
     control.migrate(bot.scheduler.store)
     assert control.active(BUILD) and not control.active(ARMY) and not control.policy.fleet
     assert control.manages(ARMY)
-    control.save(start="22:00", end="05:30")
-    schedule = OptimisationControl(str(tmp_path)).policy.schedule()
-    for hour, inside in ((2, True), (10, False), (22, True)):
-        assert state(schedule, datetime(2026, 12, 31, hour, tzinfo=TIMEZONE))["active"] is inside
+    assert not bot.scheduler.store.get(BUILD)["enabled"]
+    assert bot.scheduler.store.get(BUILD)["max_minutes"] == 8
+    assert OptimisationControl(str(tmp_path)).policy == control.policy
+
+
+def test_only_general_planning_applies_even_after_upgrade(client, tmp_path):
+    bot = client.app.state.bot
+    saved = tmp_path / "optimisation.json"
+    saved.write_text(json.dumps({"revision": 8, "enabled": True, "domains": DOMAINS,
+                                 "interval_minutes": 13, "start": "22:00", "end": "05:30",
+                                 "fleet": False, "suspended": [ARMY]}))
+    bot.scheduler.update(BUILD, {"enabled": True, "min_minutes": 2, "max_minutes": 6, "ignore_planning": True})
+    bot.optimisation = OptimisationControl(str(tmp_path))
+    bot.optimisation.migrate(bot.scheduler.store)
+    bot.scheduler._on = True
+    info = client.get(URL).json()["control"]
+    assert info["suspended"] == [ARMY] and not info["features"][BUILD] and not info["fleet"]
+    assert info["interval_minutes"] == 13 and not {"start", "end"}.intersection(json.loads(saved.read_text()))
+    assert not bot.feature_pause(BUILD) and bot.feature_resume_in(BUILD) == 0
+    bot.planning.replace({"enabled": True, "days": {}})
+    assert bot.feature_pause(BUILD) and bot.feature_resume_in(BUILD) is None
+    assert bot.scheduler._due() is None
+    bot.planning.replace({"enabled": False})
+    assert bot.scheduler.store.get(BUILD)["ignore_planning"] and not bot.feature_pause(BUILD)
+    assert bot.optimisation.active(BUILD) and not bot.optimisation.active(ARMY)
+
+
+def test_upgrade_preserves_partial_pilot_until_full_activation(client, tmp_path):
+    bot = client.app.state.bot
+    saved = tmp_path / "optimisation.json"
+    saved.write_text(json.dumps({"revision": 14, "enabled": True, "domains": [BUILD, ARMY],
+                                 "interval_minutes": 10, "start": "00:00", "end": "00:00",
+                                 "fleet": False, "max_trips": 2, "orders": [], "suspended": []}))
+    bot.optimisation = OptimisationControl(str(tmp_path))
+    bot.optimisation.migrate(bot.scheduler.store)
+    control = client.get(URL).json()["control"]
+    assert control["domains"] == [BUILD, ARMY] and not control["suspended"] and not control["fleet"]
+    assert not bot.scheduler._enabled(LAB) and not any(control["features"].values())
+    restarted = OptimisationControl(str(tmp_path))
+    restarted.migrate(bot.scheduler.store)
+    assert restarted.policy == bot.optimisation.policy
+    result = client.put(URL + "/settings", json={"revision": control["revision"], "enabled": True}).json()
+    assert result["domains"] == DOMAINS and not result["fleet"]
+
+
+def test_global_switch_and_individual_takeovers_survive_restart(make_client, tmp_path):
+    (tmp_path / "preferences.json").write_text("{}")
+    with make_client(data_dir=str(tmp_path)) as client:
+        bot = client.app.state.bot
+        bot.constructions.replace({"queue": [{"building": "mine-de-fer", "level": 44}]})
+        bot.researches.replace({"planet": NORTH, "queue": [{"research": "technologie-laser", "level": 29}]})
+        bot.populations.replace({"queue": [{"population": "mineur", "mode": "fixed", "amount": 36}]})
+        before = [s.get() for s in (bot.constructions, bot.researches, bot.populations)]
+        timer = {"min_minutes": 5, "max_minutes": 15, "enabled": True}
+        for fid in [*DOMAINS, "ships"]:
+            client.put("/api/features/" + fid, json=timer).raise_for_status()
+        body = {"enabled": True, "revision": 0}
+        pilot = client.put(URL + "/settings", json=body).json()
+        assert pilot["domains"] == DOMAINS and not any(pilot["features"].values())
+        assert bot.scheduler.store.get("ships")["enabled"]
+        next_lab = bot.scheduler._runtime[LAB].next_at
+        client.put("/api/features/" + BUILD, json={"enabled": True}).raise_for_status()
+        assert bot.scheduler._runtime[LAB].next_at == next_lab
+        assert client.put(URL + "/settings", json=body | {"revision": pilot["revision"]}).status_code == 409
+    with make_client(data_dir=str(tmp_path)) as client:
+        bot = client.app.state.bot
+        assert [s.get() for s in (bot.constructions, bot.researches, bot.populations)] == before
+        assert bot.optimisation.policy.domains == [LAB, ARMY]
+        assert bot.scheduler.store.get(BUILD)["enabled"] and bot.scheduler.store.get(BUILD)["max_minutes"] == 15
+        for fid in [LAB, ARMY]:
+            assert bot.optimisation.active(fid) and not bot.scheduler.store.get(fid)["enabled"]
+            client.put("/api/features/" + fid, json={"enabled": True}).raise_for_status()
+        assert not bot.optimisation.policy.enabled and not bot.optimisation.policy.domains
+        assert all(bot.scheduler.store.get(fid)["enabled"] for fid in DOMAINS)
+
+
+def test_manual_switch_keeps_other_priorities_and_off_does_not_restart_lists(client):
+    bot = client.app.state.bot
+    record(bot, colony("A"), colony("B"))
+    settings(client)
+    order(client, BUILD, "A", "hangar-de-fer", 13).raise_for_status()
+    order(client, LAB, "B", "technologie-energie", 16).raise_for_status()
+    client.put("/api/features/" + BUILD, json={"enabled": True}).raise_for_status()
+    assert set(bot.optimisation.priorities()) == {"B"}
+    assert len(bot.optimisation.policy.orders) == 2
+    assert bot.scheduler.store.get(BUILD)["min_minutes"] == bot.optimisation.policy.interval_minutes
+    client.put("/api/optimisation/settings", json={
+        "enabled": False, "revision": bot.optimisation.policy.revision}).raise_for_status()
+    assert bot.scheduler._enabled(BUILD) and not bot.scheduler._enabled(LAB) and not bot.scheduler._enabled(ARMY)
+    assert not bot.optimisation.priorities()
+    settings(client)
+    assert set(bot.optimisation.priorities()) == {"A", "B"}
+    assert not bot.scheduler.store.get(BUILD)["enabled"]
+
+
+def test_settings_edits_do_not_take_over_or_resume_and_failed_switch_is_safe(client, monkeypatch):
+    bot = client.app.state.bot
+    settings(client)
+    bot.optimisation.suspend(ARMY)
+    client.put("/api/features/" + BUILD, json={"min_minutes": 8, "max_minutes": 20}).raise_for_status()
+    assert bot.optimisation.active(BUILD)
+    data = {"revision": bot.optimisation.policy.revision, "fleet": False, "interval_minutes": 31}
+    assert client.patch(URL + "/settings", json=data | {"enabled": True}).status_code == 422
+    assert client.patch(URL + "/settings", json=data, headers={"origin": "http://ailleurs.invalid"}).status_code == 403
+    client.patch(URL + "/settings", json=data).raise_for_status()
+    assert not bot.optimisation.active(ARMY) and bot.scheduler._draw_delay(BUILD) == 1860
+    assert client.patch(URL + "/settings", json=data).status_code == 409
+    api = "/api/features/" + BUILD
+    assert client.put(api, json={"enabled": True, "min_minutes": 30}).status_code == 422
+    assert bot.optimisation.active(BUILD) and not bot.scheduler.store.get(BUILD)["enabled"]
+
+    def fail(**changes):
+        raise OSError("Disque plein")
+
+    monkeypatch.setattr(bot.optimisation, "save", fail)
+    assert client.put(api, json={"enabled": True}).status_code == 422
+    assert bot.optimisation.active(BUILD) and not bot.scheduler.store.get(BUILD)["enabled"]
+
+
+def test_saved_list_is_restored_if_pilot_cannot_be_saved(make_client, tmp_path, monkeypatch):
+    (tmp_path / "preferences.json").write_text("{}")
+    with make_client(data_dir=str(tmp_path)) as client:
+        bot = client.app.state.bot
+        bot.scheduler.update(BUILD, {"enabled": True, "min_minutes": 1, "max_minutes": 2})
+
+        def fail(policy):
+            raise OSError("Disque plein")
+
+        monkeypatch.setattr(bot.optimisation, "_write", fail)
+        assert client.put(URL + "/settings", json={"enabled": True, "revision": 0}).status_code == 503
+        assert not bot.optimisation.policy.enabled and bot.scheduler.store.get(BUILD)["enabled"]
+    with make_client(data_dir=str(tmp_path)) as client:
+        assert client.app.state.bot.scheduler.store.get(BUILD)["enabled"]
+        assert not client.app.state.bot.optimisation.policy.enabled
 
 
 @pytest.mark.parametrize("change", [{"interval_minutes": 0}, {"start": "27:30"}, {"end": "12"},

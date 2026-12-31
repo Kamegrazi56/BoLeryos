@@ -79,13 +79,6 @@ def test_one_priority_per_planet_and_no_side_effect_on_read(client):
     assert response.json()["orders"] == []
 
 
-def _activate(bot, *domains):
-    # Un seul tour déterministe, sans lancer la boucle continue de l'ordonnanceur.
-    for domain in domains:
-        bot.scheduler.update(domain, {"enabled": True, "min_minutes": 5, "max_minutes": 5})
-    bot.scheduler._on = True
-
-
 def test_passes_transmit_the_three_priorities_once_and_keep_lists(game_client, game):
     c, bot = game_client, game_client.app.state.bot
     c.post("/api/planets/scan").raise_for_status()
@@ -123,7 +116,6 @@ def test_never_runs_on_stopped_bot_disconnected_session_or_stale_inventory(clien
     assert "interrompue" in client.portal.call(bot.builder.run_pass)
     bot.scheduler._on = True
     assert "interrompue" in client.portal.call(bot.builder.run_pass)
-    _activate(bot, BUILD)
     monkeypatch.setattr(bot.supervisor, "game_blocker", lambda: None)
 
     async def scan(source):
@@ -142,7 +134,7 @@ def test_recheck_excludes_disputed_planet_and_rejects_mismatched_map(client, mon
     a, b = colony("A"), colony("B")
     record(bot, a, b)
     settings(client, [BUILD])
-    _activate(bot, BUILD)
+    bot.scheduler._on = True
     monkeypatch.setattr(bot.supervisor, "game_blocker", lambda: None)
     seen = []
 
@@ -174,7 +166,7 @@ def test_scheduler_uses_the_same_recommendation_without_opening_the_ui(game_clie
     c.post("/api/constructions/inventory/refresh").raise_for_status()
     bot.constructions.replace({"queue": [{"building": "mine-de-fer", "level": 44}]})
     settings(c, [BUILD])
-    _activate(bot, BUILD)
+    bot.scheduler._on = True
     forecast = c.get(URL).json()
     planned = {r["name"]: r["building"] for r in forecast["planets"] if r["building"]["status"] == "Finançable"}
     assert planned and all(a["id"] == "centrale-energetique" for a in planned.values())
@@ -203,11 +195,30 @@ def test_mixed_mode_reservation_then_return_to_list(game_client, game):
     assert [a["planet"] for a in game.actions()] == [NORTH, EAST]
 
 
+def test_manual_construction_runs_only_the_saved_list_and_leaves_research_automatic(game_client, game):
+    c, bot = game_client, game_client.app.state.bot
+    c.post("/api/planets/scan").raise_for_status()
+    c.post("/api/constructions/inventory/refresh").raise_for_status()
+    bot.constructions.replace({"planets": [NORTH], "queue": [{"building": "centrale-energetique", "level": 30}]})
+    c.put(URL + "/settings", json={"revision": 0, "enabled": True}).raise_for_status()
+    order(c, BUILD, NORTH, "mine-de-fer", 41).raise_for_status()
+    order(c, LAB, EAST, "technologie-energie", 21).raise_for_status()
+    c.put("/api/features/" + BUILD, json={"enabled": True}).raise_for_status()
+    assert not bot.optimisation.active(BUILD) and bot.optimisation.active(LAB) and bot.optimisation.active(ARMY)
+    bot.scheduler._on = True
+    assert c.portal.call(bot.scheduler.step)
+    assert [(a["planet"], a["name"]) for a in game.actions()] == [(NORTH, "Centrale Énergétique")]
+    assert bot.optimisation.policy.orders[0].planet == NORTH and NORTH not in bot.optimisation.priorities()
+    assert c.portal.call(bot.scheduler.step)
+    assert [(a["planet"], a["name"]) for a in game.actions()] == [
+        (NORTH, "Centrale Énergétique"), (EAST, "Technologie Énergie")]
+
+
 def test_last_check_rejects_insufficient_funds_or_control_change(client, monkeypatch):
     bot = client.app.state.bot
     record(bot, colony())
     settings(client, [BUILD, ARMY])
-    _activate(bot, BUILD, ARMY)
+    bot.scheduler._on = True
     monkeypatch.setattr(bot.supervisor, "game_blocker", lambda: None)
     plan = client.get(URL).json()
     row = plan["planets"][0]

@@ -22,28 +22,39 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     if (pairs.some(([value]) => value === previous)) select.value = previous;
   }
 
-  function selection() {
-    return domains.filter(fid => get(fid).value === "auto");
+  function active(fid) {
+    return state.enabled && !state.error && state.domains.includes(fid) && !state.suspended.includes(fid);
   }
 
   function modeLabels() {
-    const enabled = get("enabled").checked;
-    const ready = !enabled || selection().length > 0;
-    get("apply").disabled = saving || !ready || (!dirty && !state.suspended.length);
-    get("apply").textContent = state.suspended.length ? "Enregistrer et reprendre" : "Enregistrer";
-    const builds = get("constructions").value === "auto";
-    get("freight").hidden = get("fleet-note").hidden = !builds;
-    get("trips").disabled = !builds || !get("fleet").checked;
-    get("mode-state").textContent = !ready ? "Choisir un domaine" : dirty ? "Modifications à enregistrer"
-      : !enabled ? "Conseils seuls" : !state.bot_on ? "Bot arrêté" : state.paused || "Pilotage activé";
+    const managed = domains.filter(active);
+    const suspended = state.enabled && state.suspended.length > 0;
+    get("enabled").checked = managed.length > 0;
+    get("resume").hidden = !managed.length || managed.length === domains.length;
+    get("mode-state").textContent = state.error ? "Réglages illisibles"
+      : !managed.length ? suspended ? "Pilotage suspendu" : "Conseils seuls"
+      : !state.bot_on ? "Bot arrêté" : state.paused || "Planning général";
+    get("mode-help").textContent = suspended
+      ? "Vérifiez les fonctions suspendues avant de confier les trois à Optimisation."
+      : managed.length ? "Pour reprendre une liste, activez la fonction sur sa page. Seule cette fonction quitte Optimisation."
+      : "L’activation coupe les trois fonctions séparées et conserve leurs listes. Optimisation suit le planning général.";
     for (const fid of domains) {
-      const auto = enabled && get(fid).value === "auto";
-      const note = get(fid).nextElementSibling;
-      note.textContent = auto ? state.suspended.includes(fid) && !dirty ? "Suspendu" : "Pilotage autonome"
-        : state.features[fid] ? "Fonction séparée active" : "Fonction séparée arrêtée";
-      note.classList.toggle("op-live", auto && !state.suspended.includes(fid) && !dirty && state.bot_on && !state.paused);
+      const note = get(fid);
+      note.textContent = active(fid) ? "Optimisation" : state.features[fid] ? "Fonction séparée"
+        : state.enabled && state.suspended.includes(fid) ? "Suspendue" : "Désactivée";
+      note.classList.toggle("op-live", active(fid));
     }
-    get("priority").hidden = !state.enabled || dirty || !rows.length;
+    get("priority").hidden = !managed.length || !rows.length;
+    get("options-state").textContent = state.interval_minutes + " min · transport " + (state.fleet ? "autorisé" : "désactivé");
+  }
+
+  function resetOptions() {
+    dirty = false;
+    get("interval").value = state.interval_minutes;
+    get("fleet").checked = state.fleet;
+    get("trips").value = state.max_trips;
+    get("trips").disabled = !state.fleet;
+    get("save-options").disabled = true;
   }
 
   function populateItems() {
@@ -66,7 +77,7 @@ window.createOptimisationControls = (get, refresh, cancel) => {
 
   function showOrders() {
     const orders = state.orders.map(order => {
-      const enabled = state.enabled && state.domains.includes(order.domain) && !state.suspended.includes(order.domain);
+      const enabled = active(order.domain);
       const caption = state.catalog[order.domain][order.item];
       const target = order.domain === "populations" ? " · effectif " : " · niv. ";
       const title = caption + target + order.target.toLocaleString("fr-FR");
@@ -87,29 +98,18 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     technologies = data.technologies;
     get("pilot").hidden = false;
     if (changed) {
-      if (dirty) feedback("Les priorités ont changé. Vérifiez vos choix.", true);
-      dirty = state.error;
-      get("enabled").checked = state.enabled;
-      get("start").value = state.start;
-      get("end").value = state.end;
-      get("interval").value = state.interval_minutes;
-      get("fleet").checked = state.fleet;
-      get("trips").value = state.max_trips;
-      for (const fid of domains) get(fid).value = state.domains.includes(fid) ? "auto" : "list";
-      if (state.error) feedback("Réglages illisibles. Enregistrez vos choix pour reprendre.", true);
-      if (state.suspended.length) {
-        feedback("En pause · " + state.suspended.map(fid => labels[fid]).join(", ")
-          + ". Vérifiez le jeu et les horaires. Enregistrer réactivera les domaines choisis.", true);
-      }
+      if (dirty) feedback("Les réglages ont changé. Vérifiez vos choix.", true);
+      else if (!get("feedback").classList.contains("op-warning")) feedback("");
+      resetOptions();
     }
     choices(get("world"), rows.map(row => [row.name, row.name]));
-    choices(get("domain"), state.domains.filter(fid => !state.suspended.includes(fid)).map(fid => [fid, labels[fid]]));
+    choices(get("domain"), domains.filter(active).map(fid => [fid, labels[fid]]));
     modeLabels();
     showOrders();
     populateItems();
   }
 
-  async function save(path, values, message) {
+  async function save(path, values, message, method = "POST") {
     if (saving || !state) return;
     cancel();
     saving = true;
@@ -118,7 +118,7 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     feedback("Enregistrement…");
     try {
       const response = await fetch("/api/optimisation/" + path, {
-        method: path === "settings" ? "PUT" : "POST", headers: { "Content-Type": "application/json" },
+        method, headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...values, revision: state.revision }),
       });
       const result = await response.json();
@@ -126,8 +126,11 @@ window.createOptimisationControls = (get, refresh, cancel) => {
         feedback(typeof result.detail === "string" ? result.detail : "Vérifiez les valeurs saisies.", true);
         return;
       }
-      dirty = false;
       state = result;
+      if (path === "settings") {
+        resetOptions();
+        document.dispatchEvent(new Event("optimisation-modifiee"));
+      }
       get("priority").open = false;
       get("count").value = "";
       feedback(message);
@@ -135,22 +138,35 @@ window.createOptimisationControls = (get, refresh, cancel) => {
       feedback("Enregistrement non confirmé. Vérifiez les réglages.", true);
     } finally {
       saving = panel.inert = false;
+      update({ control: state, planets: rows, technologies });
       await refresh();
     }
   }
 
-  for (const fid of domains) choices(get(fid), [["list", "Fonctionnalité séparée"], ["auto", "Optimisation"]]);
+  function options() {
+    return { interval_minutes: get("interval").valueAsNumber, fleet: get("fleet").checked,
+      max_trips: get("trips").disabled ? state.max_trips : get("trips").valueAsNumber };
+  }
+
+  function toggle(enabled) {
+    if (enabled && dirty && !get("modes").reportValidity()) {
+      modeLabels();
+      return;
+    }
+    save("settings", { enabled, ...(enabled && dirty ? options() : {}) }, "", "PUT");
+  }
+
+  get("enabled").addEventListener("change", () => toggle(get("enabled").checked));
+  get("resume").addEventListener("click", () => toggle(true));
   get("modes").addEventListener("input", () => {
     dirty = true;
+    get("save-options").disabled = false;
+    get("trips").disabled = !get("fleet").checked;
     feedback("");
-    modeLabels();
   });
   get("modes").addEventListener("submit", event => {
     event.preventDefault();
-    save("settings", { enabled: get("enabled").checked, domains: selection(),
-      start: get("start").value, end: get("end").value, interval_minutes: get("interval").valueAsNumber,
-      fleet: get("fleet").checked, max_trips: get("trips").valueAsNumber || state.max_trips,
-    }, "Pilotage enregistré.");
+    save("settings", options(), "Réglages enregistrés.", "PATCH");
   });
   for (const id of ["world", "domain", "item"]) get(id).addEventListener("change", () => {
     get("count").value = "";
@@ -162,7 +178,7 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     const domain = get("domain").value;
     const item = get("item").value;
     const row = rows.find(p => p.name === planet);
-    if (!row || !item || dirty) return;
+    if (!row || !item || !active(domain)) return;
     const levels = domain === "researches" ? technologies : row.levels;
     const target = domain === "populations" ? get("count").valueAsNumber : levels[item] + 1;
     save("orders", { order: { planet, domain, item, target } }, "Priorité enregistrée.");
