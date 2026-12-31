@@ -43,6 +43,7 @@ class _Runtime:
     last_start: float | None = None
     last_result: str = ""
     last_ok: bool = True
+    last_optimised: bool = False  # Le dernier passage peut précéder un changement de pilotage.
     running: bool = False
 
 
@@ -295,6 +296,7 @@ class Scheduler:
         rt.running = True
         try:
             for attempt in range(1, RECOVERY_ATTEMPTS + 1):
+                optimised = self._pilot(feature.id) is not None
                 with log_context.for_feature(feature.id) as failures:
                     result, ok = await self._attempt(feature)
                 if not await self._recovery_screen():
@@ -317,6 +319,7 @@ class Scheduler:
             rt.running = False
             self.started_at = None
         rt.last_at, rt.last_result, rt.last_ok = time.time(), result, ok
+        rt.last_optimised = optimised
         self.bot.log(f"Fonctionnalité « {feature.label} » : {result}.", "info" if ok else "error", event=True, feature=feature.id)
         if not ok:
             failures.insert(0, result)
@@ -491,6 +494,7 @@ class Scheduler:
                 "last_at": rt.last_at,
                 "last_result": rt.last_result,
                 "last_ok": rt.last_ok,
+                "last_optimised": rt.last_optimised,
                 "paused": self._paused(fid) if self._enabled(fid) else None,
             })
         return {

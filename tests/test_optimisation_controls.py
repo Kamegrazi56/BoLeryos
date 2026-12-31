@@ -1,6 +1,35 @@
 """Utilisation du pilotage depuis Réglages, sur le faux jeu."""
 
+import time
+from unittest.mock import AsyncMock
+
+from app.planets import GameUiError
+from tests.test_optimisation_pilot import BUILD, EAST, NORTH, SOUTH
 from tests.test_ui_pages import ui  # noqa: F401
+
+
+def test_pilot_reports_a_failed_read_until_the_next_complete_pass(ui, game, monkeypatch) -> None:
+    page, errors, app = ui
+    bot = app.state.bot
+    bot.optimisation.save(enabled=True, domains=[BUILD], fleet=False)
+    for planet in (NORTH, EAST, SOUTH):
+        bot.builder._note(planet, end=time.time() + 3600)
+    page.goto(page.base + "/reglages#optimisation")
+    page.wait_for_selector("#op-constructions.op-live")
+    with monkeypatch.context() as patch:
+        patch.setattr(bot.engine, "scan_planets", AsyncMock(side_effect=GameUiError("maintenance")))
+        page.click("#power")
+        page.wait_for_selector('[data-dot="optimisation"].err[title="À vérifier"]')
+        warning = page.inner_text("#op-pass-error")
+        assert "Constructions" in warning and "relevé des planètes indisponible" in warning
+        assert page.is_checked("#op-enabled-constructions")
+        assert page.locator('[data-dot="constructions"].off').count() == 1
+        page.set_viewport_size({"width": 375, "height": 850})
+        assert page.locator("#panel-optimisation").evaluate("p => p.scrollWidth <= p.clientWidth + 1")
+    bot.scheduler.wake(BUILD)
+    page.wait_for_selector("#op-pass-error", state="hidden")
+    assert page.locator('[data-dot="optimisation"].on').count() == 1
+    assert bot.scheduler._runtime[BUILD].last_ok and not game.actions() and not errors
 
 
 def test_choose_one_or_more_domains_directly_from_optimisation(ui, game) -> None:

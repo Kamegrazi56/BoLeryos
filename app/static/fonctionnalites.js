@@ -61,7 +61,7 @@
   function stateOf(f) {
     if (!f.enabled) return "off";
     if (f.running) return "run";
-    return f.last_ok === false ? "err" : "on";
+    return f.last_ok === false && !f.last_optimised ? "err" : "on";
   }
   const STATE_LABEL = { run: "En cours", err: "À vérifier", on: "Activée", off: "Désactivée" };
 
@@ -163,13 +163,25 @@
 
   const editingIn = (node) => node && document.activeElement && node.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
 
-  function renderHeads(state, force) {
+  function renderPilot(features) {
     const pilot = document.querySelector('[data-dot="optimisation"]');
+    const active = features.filter(f => f.optimised && f.effective);
+    const failed = active.filter(f => f.last_optimised && f.last_ok === false);
     if (pilot) {
-      const active = state.features.some(f => f.optimised && f.effective);
-      pilot.className = "dot " + (active ? "on" : "off");
-      pilot.title = active ? STATE_LABEL.on : STATE_LABEL.off;
+      const state = failed.length ? "err" : active.length ? "on" : "off";
+      pilot.className = "dot " + state;
+      pilot.title = STATE_LABEL[state];
     }
+    const notice = $("op-pass-error");
+    if (notice) {
+      const message = failed.map(f => `${f.label} · ${f.last_result}`).join(" — ");
+      if (notice.textContent !== message) notice.textContent = message;
+      notice.hidden = !message;
+    }
+  }
+
+  function renderHeads(state, force) {
+    renderPilot(state.features);
     for (const f of state.features) {
       const tab = FEATURE_TAB[f.id];
       const slot = document.querySelector(`[data-feature-head="${f.id}"]`);

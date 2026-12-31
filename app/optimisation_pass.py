@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from playwright.async_api import Error as PlaywrightError
+
+from .features import IncompletePass
 from .numbers import norm
 from .optimisation_control import CATALOG
 from .optimisation_rules import LABELS, RESOURCES, valid
@@ -21,6 +24,10 @@ if TYPE_CHECKING:
 
 class Deferred(Exception):
     """Le jeu ne confirme plus le conseil. Recalculer au prochain passage."""
+
+
+class _Paused(Interrupted):
+    """Le joueur ou son planning a arrêté le pilotage."""
 
 
 def automatic(bot: BotSession, domain: str) -> bool:
@@ -47,9 +54,10 @@ def suspend(bot: BotSession, domain: str) -> None:
 def _check(bot: BotSession, domain: str, revision: int) -> None:
     if (not bot.scheduler.on or not bot.optimisation.active(domain)
             or bot.optimisation.policy.revision != revision):
-        raise Interrupted("pilotage arrêté ou priorités modifiées")
-    reason = bot.feature_pause(domain) or bot.supervisor.game_blocker()
-    if reason:
+        raise _Paused("pilotage arrêté ou priorités modifiées")
+    if reason := bot.feature_pause(domain):
+        raise _Paused(reason)
+    if reason := bot.supervisor.game_blocker():
         raise Interrupted(reason)
 
 
@@ -66,7 +74,7 @@ def _reserved(bot: BotSession, domain: str, row: dict, study: dict) -> dict:
     return total
 
 
-@dataclass(frozen=True)
+@dataclass
 class Payment:
     domain: str
     revision: int
@@ -74,6 +82,19 @@ class Payment:
     choice: dict
     study: dict
     read_at: float
+    confirmed: str | None = field(default=None, init=False)
+
+    def record_debit(self, bot: BotSession, sentence: str) -> None:
+        """Le débit est acquis même si la lecture suivante échoue."""
+        self.confirmed = sentence
+        control = bot.optimisation
+        if self.domain != "constructions" or control.policy.revision != self.revision:
+            return
+        order = control.priorities().get(self.row["name"])
+        if (order and order.domain == self.domain and order.item == self.choice["id"]
+                and order.target == self.choice["target"]):
+            control.save(orders=[item for item in control.policy.orders if item != order])
+            self.revision = control.policy.revision
 
     async def verify(self, runner, qty: int = 1) -> None:
         """Relire la bonne carte et le solde juste avant de donner l'ordre au jeu."""
@@ -110,32 +131,30 @@ class Payment:
         _check(bot, self.domain, self.revision)
 
 
+def _waiting(bot: BotSession, payment: Payment) -> bool:
+    name = payment.row["name"]
+    if payment.domain == "researches":
+        return bot.researcher.next_due() is not None
+    if payment.domain == "constructions":
+        return bot.builder._occupied(name) or bool(bot.transporter.arrival(name))
+    return bot.recruiter._cooldown.get((name, payment.choice["id"]), 0) > time.monotonic()
+
+
 async def _launch(bot: BotSession, payment: Payment) -> str | None:
     name = payment.row["name"]
     key, target = payment.choice["id"], payment.choice["target"]
     if payment.domain == "researches":
-        if bot.researcher.next_due():
-            return None
         line = {"research": key, "level": target, "pilot": payment}
         return await bot.researcher._attempt(name, [line])
     if payment.domain == "constructions":
-        runner = bot.builder
-        if runner._occupied(name) or bot.transporter.arrival(name):
-            return None
         line = {"building": key, "planet": name, "level": target, "pilot": payment}
-        result = await runner._planet(name, [line], strict=True)
-        await runner._remember(name)
-        return result
+        return await bot.builder._planet(name, [line], strict=True)
     runner = bot.recruiter
-    if runner._cooldown.get((name, key), 0) > time.monotonic():
-        return None
     await runner._open_staff()
     await runner._select_planet(name)
     await runner._settle(name, runner._cards_signature)
     line = {"population": key, "mode": "fixed", "amount": target, "pilot": payment}
-    result = await runner._line(name, line)
-    await runner._remember(name, runner._cards_signature)
-    return result
+    return await runner._line(name, line)
 
 
 def _choices(plan: dict, domain: str) -> Iterator[tuple[dict, dict]]:
@@ -156,10 +175,10 @@ async def _fresh_plan(bot: BotSession, domain: str) -> dict:
     _check(bot, domain, revision)
     scan = await bot.supervisor.scan_locked("optimisation")
     if scan["error"] or not scan["planets"]:
-        raise Interrupted("relevé des planètes indisponible")
+        raise GameUiError("relevé des planètes indisponible")
     _check(bot, domain, revision)
     if not await bot.inventory_reader.update("optimisation"):
-        raise Interrupted("inventaire indisponible")
+        raise GameUiError("inventaire indisponible")
     _check(bot, domain, revision)
     inventory = bot.inventory.get()
     seen = {p["name"]: p.get("coords") for p in scan["planets"]}
@@ -168,14 +187,14 @@ async def _fresh_plan(bot: BotSession, domain: str) -> dict:
             or seen.keys() != {p["name"] for p in inventory["planets"]}
             or any(p.get("coords") and seen[p["name"]] and p["coords"] != seen[p["name"]] for p in inventory["planets"])
             or not inventory["researches"] or inventory["error"] or not is_fresh(inventory["read_at"], 300)):
-        raise Interrupted("inventaire incomplet ou planètes ambiguës")
+        raise GameUiError("inventaire incomplet ou planètes ambiguës")
     for order in bot.optimisation.complete(inventory):
         bot.log(f"Objectif atteint sur {order.planet} · {LABELS[order.item]} {order.target}.", event=True)
     if domain == "constructions":
         _reconcile_bookings(bot, inventory)
     plan = snapshot(bot)
     if plan["reading"] or not is_fresh(plan["stocks_at"], 300) or not is_fresh(plan["inventory_at"], 300):
-        raise Interrupted("relevé à renouveler")
+        raise GameUiError("relevé à renouveler")
     return plan
 
 
@@ -193,33 +212,28 @@ def _reconcile_bookings(bot: BotSession, inventory: dict) -> None:
             bot.transporter.release(name)
 
 
-def _release_order(bot: BotSession, payment: Payment) -> int:
-    """Un débit constaté libère l'ordre ponctuel. La file conserve sa propre échéance."""
-    control = bot.optimisation
-    if payment.domain != "constructions" or bot.builder._unconfirmed or control.policy.revision != payment.revision:
-        return payment.revision
-    order = control.priorities().get(payment.row["name"])
-    if (order and order.domain == payment.domain and order.item == payment.choice["id"]
-            and order.target == payment.choice["target"]):
-        control.save(orders=[item for item in control.policy.orders if item != order])
-    return control.policy.revision
-
-
 async def _execute(bot: BotSession, payment: Payment, launched: list[str]) -> int:
+    if _waiting(bot, payment):
+        return payment.revision
+    result = None
     try:
         result = await _launch(bot, payment)
     except Deferred as exc:
         bot.log(f"Optimisation sur {payment.row['name']} — {exc}.", event=True)
         return payment.revision
-    if result:
-        launched.append(result)
-        return _release_order(bot, payment)
+    finally:
+        # Un seul ordre, que la lecture de la file ait abouti ou non.
+        if sent := payment.confirmed or result:
+            launched.append(sent)
+    if payment.domain == "constructions":
+        await bot.builder._remember(payment.row["name"])
+    elif payment.domain == "populations":
+        await bot.recruiter._remember(payment.row["name"], bot.recruiter._cards_signature)
     return payment.revision
 
 
 async def _supply(bot: BotSession, data: dict, revision: int, launched: list[str]) -> None:
     fleet = bot.optimisation_fleet
-    fleet.begin_pass(data, revision)
     if not bot.optimisation.policy.fleet:
         return
     priorities = bot.optimisation.priorities()
@@ -232,8 +246,6 @@ async def _supply(bot: BotSession, data: dict, revision: int, launched: list[str
             if choice["status"] == "Finançable":
                 payment = Payment("constructions", revision, row, choice, data["research"], data["inventory_at"])
                 revision = fleet.revision = await _execute(bot, payment, launched)
-    if fleet.departures:
-        launched.append(f"{fleet.departures} départ(s) de flotte confirmé(s)")
 
 
 async def run(bot: BotSession, domain: str) -> str:
@@ -241,8 +253,9 @@ async def run(bot: BotSession, domain: str) -> str:
     if domain == "constructions":
         bot.transporter.counter_errors.clear()
     if bot.optimisation.error:
-        return "Optimisation illisible. Vérifiez les réglages avant la reprise."
-    launched = []
+        raise IncompletePass("Optimisation illisible. Vérifiez les réglages avant la reprise")
+    launched: list[str] = []
+    fleet = None
     try:
         plan = await _fresh_plan(bot, domain)
         revision = bot.optimisation.policy.revision
@@ -251,10 +264,16 @@ async def run(bot: BotSession, domain: str) -> str:
             payment = Payment(domain, revision, row, choice, plan["research"], plan["inventory_at"])
             revision = await _execute(bot, payment, launched)
         if domain == "constructions":
+            fleet = bot.optimisation_fleet
+            fleet.begin_pass(plan, revision)
             await _supply(bot, plan, revision, launched)
-    except Interrupted as exc:
-        return f"Optimisation interrompue ({exc}), {len(launched)} ordre(s) transmis"
-    except GameUiError as exc:
-        bot.log(f"Optimisation interrompue ({exc}).", "warn", event=True, kind="failure")
-        return f"Optimisation interrompue, {len(launched)} ordre(s) transmis"
+    except (Interrupted, GameUiError, PlaywrightError) as exc:
+        count = len(launched) + (fleet.departures if fleet else 0)
+        reason = "lecture du navigateur impossible" if isinstance(exc, PlaywrightError) else str(exc)
+        result = f"Optimisation interrompue ({reason}), {count} ordre{'s' if count > 1 else ''} transmis"
+        if isinstance(exc, _Paused) or bot._manual:
+            return result
+        raise IncompletePass(result) from exc
+    if fleet and fleet.departures:
+        launched.append(f"{fleet.departures} départ(s) de flotte confirmé(s)")
     return "Optimisation · " + (", ".join(launched) or "aucun ordre à transmettre")

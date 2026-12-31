@@ -542,16 +542,19 @@ class ConstructionPass:
             return any(not self._occupied(p["name"]) for p in self.bot.supervisor.scanned_planets)
         return any(st["loop"] for st in self._states.values())
 
-    async def _learn_end(self, planet: str, estimate: float) -> float:
-        """Fin de la file de `planet` juste après un lancement : l'heure du jeu si la bannière s'affiche, sinon l'estimation."""
+    async def _learn_end(self, planet: str, sentence: str, estimate: float) -> None:
+        """Le chantier est payé. Seule l'heure de fin reste à préciser."""
         limit = time.monotonic() + QUEUE_WAIT_SECONDS
-        end = await read_queue_end(self.page)
-        while end is None and time.monotonic() < limit:
-            await asyncio.sleep(0.4)
-            end = await read_queue_end(self.page)
-        end = end if end is not None else time.time() + estimate
-        self._note(planet, end=end)
-        return end
+        end = None
+        try:
+            while (end := await read_queue_end(self.page)) is None and time.monotonic() < limit:
+                await asyncio.sleep(0.4)
+            if end is not None:
+                self._note(planet, end=end)
+        finally:
+            label = "fin à" if end is not None else "fin estimée à"
+            hour = datetime.fromtimestamp(end or estimate, TIMEZONE)
+            self.bot.log(f"Construction lancée : {sentence} ({label} {hour:%H:%M:%S}).", event=True, kind="launch")
 
     async def _refresh_inventory(self) -> list[dict] | None:
         """Relève l'inventaire de l'empire (une seule page) : tableau de l'onglet Constructions, et choix des planètes à visiter.
@@ -777,14 +780,16 @@ class ConstructionPass:
         # Un seul clic par bâtiment tant que la construction n'est pas censée être finie.
         wait = (card.duration_s or 3600.0) * COOLDOWN_MARGIN + COOLDOWN_EXTRA_SECONDS
         self._cooldown[(planet, line["building"])] = time.monotonic() + wait
+        estimate = time.time() + wait
+        self._note(planet, end=estimate)
         sentence = f"{label} niveau {(card.level or 0) + 1} sur {planet}"
         if await self._debited(before, card):
             self._unconfirmed = 0
+            if pilot:
+                pilot.record_debit(self.bot, sentence)
             self.bot.transporter.release(planet)
-            end = await self._learn_end(planet, wait)
-            self.bot.log(f"Construction lancée : {sentence} (fin à {datetime.fromtimestamp(end, TIMEZONE):%H:%M:%S}).", event=True, kind="launch")
+            await self._learn_end(planet, sentence, estimate)
         else:
-            self._note(planet, end=time.time() + wait)  # clic fait : la planète est censée être occupée (estimation)
             self._unconfirmed += 1
             self.bot.log(f"Clic sur « Améliorer » fait ({sentence}) mais le débit des ressources n'a pas été constaté.", "warn", event=True, kind="attention")
             if self._unconfirmed >= UNCONFIRMED_LIMIT:

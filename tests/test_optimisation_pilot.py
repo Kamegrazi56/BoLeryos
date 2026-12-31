@@ -1,7 +1,10 @@
 """Pilotage économique. Les clics de ces tests vont uniquement vers le faux jeu."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
+from app.features import IncompletePass
 from app.optimisation_control import CATALOG, OptimisationControl
 from app.optimisation_pass import Deferred, Payment
 from app.planets import Interrupted
@@ -115,7 +118,8 @@ def test_never_runs_on_stopped_bot_disconnected_session_or_stale_inventory(clien
     settings(client)
     assert "interrompue" in client.portal.call(bot.builder.run_pass)
     bot.scheduler._on = True
-    assert "interrompue" in client.portal.call(bot.builder.run_pass)
+    with pytest.raises(IncompletePass, match="interrompue"):
+        client.portal.call(bot.builder.run_pass)
     monkeypatch.setattr(bot.supervisor, "game_blocker", lambda: None)
 
     async def scan(source):
@@ -126,7 +130,8 @@ def test_never_runs_on_stopped_bot_disconnected_session_or_stale_inventory(clien
 
     monkeypatch.setattr(bot.supervisor, "scan_locked", scan)
     monkeypatch.setattr(bot.inventory_reader, "update", failed)
-    assert "inventaire indisponible" in client.portal.call(bot.builder.run_pass)
+    with pytest.raises(IncompletePass, match="inventaire indisponible"):
+        client.portal.call(bot.builder.run_pass)
 
 
 def test_recheck_excludes_disputed_planet_and_rejects_mismatched_map(client, monkeypatch):
@@ -152,11 +157,13 @@ def test_recheck_excludes_disputed_planet_and_rejects_mismatched_map(client, mon
     monkeypatch.setattr(bot.supervisor, "scan_locked", scan)
     monkeypatch.setattr(bot.inventory_reader, "update", refresh)
     monkeypatch.setattr("app.optimisation_pass._launch", launch)
+    monkeypatch.setattr(bot.builder, "_remember", AsyncMock())
     bot.supervisor.scanned_planets[0]["fer"] = 1
     client.portal.call(bot.builder.run_pass)
     assert seen == ["B"]
     bot.supervisor.scanned_planets[1]["name"] = "A"
-    assert "ambiguës" in client.portal.call(bot.builder.run_pass)
+    with pytest.raises(IncompletePass, match="ambiguës"):
+        client.portal.call(bot.builder.run_pass)
     assert seen == ["B"]
 
 

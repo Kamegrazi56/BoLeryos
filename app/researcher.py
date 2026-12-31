@@ -280,6 +280,8 @@ class ResearchPass(ConstructionPass):
         sentence = f"{label} niveau {(card.level or 0) + 1} sur {planet}"
         if await self._debited(before, card):
             self._unconfirmed = 0
+            if pilot:
+                pilot.record_debit(self.bot, sentence)
             self.bot.log(f"Recherche lancée : {sentence}.", event=True, kind="launch")
             await self._learn_end()
         else:
