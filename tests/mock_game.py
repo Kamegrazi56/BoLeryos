@@ -256,9 +256,12 @@ const afford = (p, it, busy) => !busy && Object.entries(it.costs).every(([k, v])
 function techCard(p, it, busy) {
   if (it.locked) return `<div class="card"><div><span>Niveau</span><span>${it.level}</span></div><h3>${it.name}</h3><div><span>VERROUILLÉ</span></div><div><span>Prérequis structurels</span><a href="#">${it.locked}</a></div></div>`;
   const ok = afford(p, it, busy);
-  const costs = Object.entries(it.costs).map(([k, v]) => `<div><span>${k}</span><span>${cost(v)}</span></div>`).join('');
+  const costs = Object.entries(it.costs).map(([k, v]) => {
+    const warning = p.stocks[k] < v ? '<span class="sr-only">Ressources insuffisantes</span>' : '';
+    return `<div><dt><span class="sr-only">${k}</span></dt><dd>${warning}<span>${cost(v)}</span></dd></div>`;
+  }).join('');
   return `<div class="card"><div><span>Niveau</span><span>${it.level}</span></div><button type="button" aria-label="Informations"><svg width="8" height="8"></svg></button><h3>${it.name}</h3>`
-    + `${costs}<div><span>Temps de recherche</span><span>${it.duration}</span></div>`
+    + `<dl>${costs}</dl><div><span>Temps de recherche</span><span>${it.duration}</span></div>`
     + `<button class="act" data-name="${it.name}" data-kind="tech" ${ok ? '' : 'disabled'}>${ok ? 'Rechercher' : 'Ressources insuffisantes'}</button></div>`;
 }
 const two2 = (n) => String(n).padStart(2, '0');

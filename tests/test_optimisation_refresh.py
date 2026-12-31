@@ -5,8 +5,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.optimisation import Activity, advise
 from app.optimisation_read import PlanetPrices
-from app.optimisation_rules import ENERGY, IRON, SOLAR
+from app.optimisation_rules import COMPUTER, ENERGY, IRON, SCIENCE_COST, SOLAR, price
 from app.planets import Interrupted
 from tests.test_optimisation import colony, record
 from tests.test_optimisation_pilot import ARMY, BUILD, EAST, LAB, NORTH, SOUTH, URL, order, settings
@@ -42,6 +43,71 @@ def test_colony_8_uses_current_mine_cost_then_real_unit_price(client):
     assert data["estimates"] and not data["planets"][0]["building"]["measured"]
 
 
+def test_lab_shortage_uses_the_displayed_price_and_keeps_the_button_disabled(game_client, game) -> None:
+    client, bot = game_client, game_client.app.state.bot
+    key = "technologie-hyperespace"
+    client.portal.call(bot._page.set_content, """
+        <main><article><span>Niveau 9</span><h3>Technologie Hyperespace</h3><dl>
+          <dt><span class="sr-only">Fer</span></dt><dd><span>1.001M</span></dd>
+          <dt><span class="sr-only">Cristal</span></dt>
+          <dd><span class="sr-only">Ressources insuffisantes</span><span>4.004M</span></dd>
+          <dt><span class="sr-only">Éther</span></dt><dd><span>2.002M</span></dd>
+          <dt>Temps de recherche</dt><dd>16 min 50 s</dd>
+        </dl><button disabled>Ressources insuffisantes</button></article></main>
+    """)
+    cards = client.portal.call(bot.researcher._read_tab, "Civil")
+    card = cards["technologie hyperespace"]
+    assert card.disabled and card.level == 9 and card.duration_s == 1010
+    p = colony("Colonie 2")
+    p.stock = {"fer": 3_861_514, "cristal": 2_369_742, "ether": 3_356_516}
+    PlanetPrices("", cards=p.cards).collect(cards, SCIENCE_COST)
+    activity = Activity(minings=1, managed=frozenset({LAB}))
+    levels = {key: 9, COMPUTER: 16, ENERGY: 15}
+    study = advise([p], levels, activity)["research"]
+    assert study["id"] == key and study["target"] == 10 and study["measured"]
+    assert study["cost"] == {"fer": 1_001_000, "cristal": 4_004_000, "ether": 2_002_000}
+    assert study["status"] == "À financer" and study["lacks"] == {"cristal": 1_634_258}
+    p.stock["cristal"] = 4_004_000
+    funded = advise([p], levels, activity)["research"]
+    assert funded["id"] == key and funded["status"] == "Finançable"
+    assert p.quote(key, 10) == (price(key, 10), False)
+    assert not game.actions()
+
+
+@pytest.mark.parametrize("field", [
+    "",
+    '<dd><span class="sr-only">Ressources insuffisantes</span></dd>',
+    '<dd><span class="sr-only">Ressources insuffisantes</span><span>illisible</span></dd>',
+])
+def test_lab_does_not_borrow_a_missing_price_from_another_field(game_client, field: str) -> None:
+    bot, call = game_client.app.state.bot, game_client.portal.call
+    call(bot._page.set_content, f"""
+        <main><article><h3>Technologie Énergie</h3><span>Niveau 15</span><dl>
+          <dt>Fer</dt><dd>6.406M</dd>
+          <dt>Cristal</dt>{field}
+          <dt>Éther</dt><dd>6.406M</dd>
+        </dl><button disabled>Ressources insuffisantes</button></article></main>
+    """)
+    cards = call(bot.researcher._read_tab, "Civil")
+    assert cards["technologie énergie"].costs == {"Fer": 6_406_000, "Cristal": None, "Éther": 6_406_000}
+    p = colony()
+    PlanetPrices("", cards=p.cards).collect(cards, SCIENCE_COST)
+    assert p.quote(ENERGY, 15) == (price(ENERGY, 15), False)
+
+
+def test_lab_keeps_reading_prices_next_to_plain_labels(game_client) -> None:
+    bot, call = game_client.app.state.bot, game_client.portal.call
+    call(bot._page.set_content, """
+        <main><article><h3>Technologie Énergie</h3><span>Niveau 15</span>
+          <div><span>Fer</span><span>6.406M</span></div>
+          <div><span>Cristal</span><span>Ressources insuffisantes</span><span>19,217 M</span></div>
+          <div><span>Éther</span><span>6.406M</span></div>
+        </article></main>
+    """)
+    cards = call(bot.researcher._read_tab, "Civil")
+    assert cards["technologie énergie"].costs == {"Fer": 6_406_000, "Cristal": 19_217_000, "Éther": 6_406_000}
+
+
 def test_full_read_prices_all_three_domains_without_spending(game_client, game):
     client, bot = game_client, game_client.app.state.bot
     game.reset(empire_reversed=True)
@@ -63,6 +129,9 @@ def test_full_read_prices_all_three_domains_without_spending(game_client, game):
         assert "usine-robot" in cards and "rempart-de-fer" in cards and "pilote" in cards
         assert cards[SOLAR]["level"] == 27
         assert cards[ENERGY]["level"] == 20
+        # Sur Strate, il manque du fer pour Énergie et les trois ressources pour l'ordinateur.
+        assert cards[ENERGY]["costs"]["fer"] == 10_000_000
+        assert cards[COMPUTER]["costs"] == {"fer": 900_000_000, "cristal": 1_600_000_000, "ether": 600_000_000}
         assert cards["ingenieur"]["costs"] == {"fer": 258, "cristal": 86, "ether": 86}
     assert len(client.get("/api/constructions").json()["roi"]["rows"]) == 9
     settings(client)

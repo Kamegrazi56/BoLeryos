@@ -57,12 +57,23 @@ READ_LAB_JS = (
     "() => {"
     + _CARDS_JS
     + """
+  function resourceCost(label) {
+    const term = label.closest('dt');
+    let value = (term || label).nextElementSibling;
+    // Sur Kael, le message d'accessibilité précède le montant dans le même dd.
+    // Si la case manque, ne jamais emprunter la valeur de la ressource suivante.
+    if (term && !value?.matches('dd')) return null;
+    if (!term && value && /^ressources insuffisantes$/i.test(text(value))) value = value.nextElementSibling;
+    if (!value) return null;
+    return text(value).replace(/^ressources insuffisantes\\s*/i, '') || null;
+  }
   return labCards().map(([h, card]) => {
-    const leaves = [...card.querySelectorAll('*')].filter((e) => e.children.length === 0 && text(e) !== '').map(text);
+    const nodes = [...card.querySelectorAll('*')].filter((e) => e.children.length === 0 && text(e) !== '');
+    const leaves = nodes.map(text);
     const costs = {};
     let duration = '';
     leaves.forEach((t, i) => {
-      if (KEYS[t.toLowerCase()] && i + 1 < leaves.length) costs[KEYS[t.toLowerCase()]] = leaves[i + 1];
+      if (KEYS[t.toLowerCase()]) costs[KEYS[t.toLowerCase()]] = resourceCost(nodes[i]);
       else if (t.toLowerCase() === 'temps de recherche' && i + 1 < leaves.length) duration = leaves[i + 1];
     });
     const m = /niveau\\s*(\\d+)/i.exec(text(card));
