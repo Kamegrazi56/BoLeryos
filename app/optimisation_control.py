@@ -118,15 +118,18 @@ class OptimisationControl:
         patches = {fid: {"enabled": False} for fid in selected}
         store.transfer(patches, lambda: self.save(**changes))
 
+    def selection_for(self, domain: str, enabled: bool) -> dict:
+        """Ne lever une suspension que sur la fonction choisie par le joueur."""
+        selected = [fid for fid in CATALOG if (enabled if fid == domain else self.manages(fid))]
+        suspended = [fid for fid in self.policy.suspended if fid != domain and fid in selected]
+        return {"domains": selected, "enabled": bool(selected), "suspended": suspended}
+
     def release(self, store: FeatureStore, domain: str, patch: dict) -> None:
         """Une demande explicite de la liste séparée lui rend seulement son domaine."""
-        remaining = [fid for fid in self.policy.domains if fid != domain]
-        suspended = [fid for fid in self.policy.suspended if fid != domain]
         entry = store.get(domain) | patch
         if entry["min_minutes"] is None and entry["max_minutes"] is None:
             entry["min_minutes"] = entry["max_minutes"] = self.policy.interval_minutes
-        store.transfer({domain: entry}, lambda: self.save(
-            domains=remaining, enabled=bool(remaining), suspended=suspended))
+        store.transfer({domain: entry}, lambda: self.save(**self.selection_for(domain, False)))
 
     def manages(self, domain: str) -> bool:
         return self.policy.enabled and domain in self.policy.domains

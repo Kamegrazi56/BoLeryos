@@ -3,6 +3,76 @@
 from tests.test_ui_pages import ui  # noqa: F401
 
 
+def test_choose_one_or_more_domains_directly_from_optimisation(ui, game) -> None:
+    page, errors, app = ui
+    bot = app.state.bot
+    page.goto(page.base + "/reglages#optimisation")
+    page.click("#op-scan")
+    page.wait_for_selector("#op-planets article", timeout=25000)
+    assert page.locator("#op-domains .toggle input").count() == 3
+    page.click("#op-options summary")
+    page.fill("#op-interval", "37")
+    page.uncheck("#op-fleet")
+    page.click("#op-options summary")
+
+    def switch(domain: str, enabled: bool, expected: list[str]) -> None:
+        with page.expect_response(f"**/optimisation/domains/{domain}") as response:
+            page.set_checked("#op-enabled-" + domain, enabled)
+        assert response.value.ok
+        page.wait_for_function(
+            """names => !document.querySelector('#op-pilot').inert &&
+            JSON.stringify(Array.from(document.querySelector('#op-domain').options, o => o.value))
+              === JSON.stringify(names)""", arg=expected)
+        assert bot.optimisation.policy.domains == expected
+        assert page.is_checked("#op-enabled") == bool(expected)
+        assert page.is_visible("#op-priority") == bool(expected)
+        for key in ("constructions", "researches", "populations"):
+            assert page.is_checked("#op-enabled-" + key) == (key in expected)
+            assert not bot.scheduler.store.get(key)["enabled"]
+
+    switch("populations", True, ["populations"])
+    switch("constructions", True, ["constructions", "populations"])
+    switch("populations", False, ["constructions"])
+    assert bot.optimisation.policy.interval_minutes == 10 and bot.optimisation.policy.fleet
+    assert page.input_value("#op-interval") == "37" and not page.is_checked("#op-fleet")
+    page.reload()
+    page.wait_for_selector("#op-constructions.op-live")
+    switch("researches", True, ["constructions", "researches"])
+    switch("constructions", False, ["researches"])
+    switch("researches", False, [])
+    page.wait_for_selector('[data-dot="optimisation"].off')
+    assert not errors and not game.actions()
+
+
+def test_one_switch_does_not_resume_a_suspension_or_another_list(ui, game) -> None:
+    page, errors, app = ui
+    bot = app.state.bot
+    bot.optimisation.save(enabled=True, domains=["populations"], suspended=["populations"], fleet=False)
+    for domain in ("constructions", "researches"):
+        bot.scheduler.update(domain, {"enabled": True, "min_minutes": 5, "max_minutes": 12})
+    page.goto(page.base + "/reglages#optimisation")
+    page.wait_for_selector("#op-populations:text('Suspendue')")
+    page.locator("#op-enabled-constructions").press("Space")
+    page.wait_for_selector("#op-constructions.op-live")
+    assert page.evaluate("document.activeElement.id") == "op-enabled-constructions"
+    assert not bot.scheduler.store.get("constructions")["enabled"]
+    assert page.inner_text("#op-researches") == "Fonction séparée"
+    assert bot.scheduler.store.get("researches")["enabled"]
+    assert not page.is_checked("#op-enabled-populations")
+    assert page.inner_text("#op-populations") == "Suspendue"
+    page.check("#op-enabled-populations")
+    page.wait_for_selector("#op-populations.op-live")
+    assert not bot.optimisation.policy.suspended and not bot.optimisation.policy.fleet
+    page.click('#op-domains a[href="#constructions"]')
+    page.check('[data-feature-head="constructions"] .toggle input')
+    page.wait_for_selector('[data-dot="constructions"].on')
+    page.click("#tab-optimisation")
+    page.wait_for_selector("#op-constructions:text('Fonction séparée')")
+    assert not page.is_checked("#op-enabled-constructions")
+    assert page.is_checked("#op-enabled-populations") and not page.is_checked("#op-enabled-researches")
+    assert not errors and not game.actions()
+
+
 def test_optimisation_controls_are_scoped_reversible_and_responsive(ui, game):
     page, errors, app = ui
     page.goto(page.base + "/reglages#optimisation")
@@ -26,7 +96,7 @@ def test_optimisation_controls_are_scoped_reversible_and_responsive(ui, game):
     page.reload()
     page.wait_for_selector("#op-orders button")
     assert page.is_checked("#op-enabled")
-    assert page.inner_text("#op-populations") == "Optimisation"
+    assert page.inner_text("#op-populations") == "Activée"
     page.click("#op-orders button")
     page.wait_for_selector("#op-orders button", state="detached")
     page.uncheck("#op-enabled")
@@ -50,7 +120,7 @@ def test_standalone_disabled_with_shared_planning_and_one_off_order(ui, game):
     bot = app.state.bot
     assert not bot.optimisation.policy.enabled
     page.check("#op-enabled")
-    page.wait_for_selector("#op-constructions:text('Optimisation')")
+    page.wait_for_selector("#op-constructions:text('Activée')")
     policy = bot.optimisation.policy
     assert policy.enabled and policy.interval_minutes == 13
     assert policy.max_trips == 3 and policy.fleet and not bot.scheduler.store.get("constructions")["enabled"]
@@ -89,7 +159,7 @@ def test_automatic_and_separate_switches_from_both_pages(ui, game):
     page.click("#tab-optimisation")
     page.wait_for_selector("#op-populations:text('Fonction séparée')")
     assert page.is_checked("#op-enabled")
-    assert page.inner_text("#op-researches") == "Optimisation"
+    assert page.inner_text("#op-researches") == "Activée"
     assert page.inner_text("#op-constructions") == "Fonction séparée"
     assert not page.is_visible("#op-feedback")
     assert bot.optimisation.policy.domains == ["researches"]
@@ -114,6 +184,6 @@ def test_suspension_visible_until_explicit_reactivation(ui, game):
     assert not bot.optimisation.active("constructions")
     assert page.is_disabled("#op-trips")
     page.check("#op-enabled")
-    page.wait_for_selector("#op-constructions:text('Optimisation')")
+    page.wait_for_selector("#op-constructions:text('Activée')")
     assert not bot.optimisation.policy.fleet and bot.optimisation.policy.interval_minutes == 20
     assert not errors and not game.actions()

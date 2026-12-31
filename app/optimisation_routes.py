@@ -18,6 +18,10 @@ class Switch(Selection):
     domains: list[Domain] = Field(default_factory=lambda: list(CATALOG), max_length=3)
 
 
+class DomainSwitch(Revision):
+    enabled: bool
+
+
 class AddOrder(Revision):
     order: Order
 
@@ -28,7 +32,7 @@ class RemoveOrder(Revision):
 
 def _check_revision(bot, revision: int) -> None:
     if revision != bot.optimisation.policy.revision:
-        raise HTTPException(409, "Les priorités ont changé. Vérifiez le dernier relevé avant de réessayer.")
+        raise HTTPException(409, "Le pilotage ou les priorités ont changé. Vérifiez vos choix avant de réessayer.")
 
 
 def _save(bot, changes: dict, wake: list[str]) -> dict:
@@ -78,6 +82,17 @@ def install_optimisation(app: FastAPI, bot, check_origin: Callable[[Request], No
         _check_revision(bot, body.revision)
         changes = body.model_dump(exclude={"revision"}, exclude_unset=True)
         return _save(bot, {**changes, "domains": body.domains if body.enabled else [], "suspended": []}, [])
+
+    @app.put("/api/optimisation/domains/{domain}")
+    async def switch_domain(domain: Domain, body: DomainSwitch, request: Request) -> dict:
+        check_origin(request)
+        _check_revision(bot, body.revision)
+        control = bot.optimisation
+        if control.error:
+            raise HTTPException(409, "Réglages illisibles. Vérifiez le pilotage avant de réessayer.")
+        if control.active(domain) == body.enabled and domain not in control.policy.suspended:
+            return control.describe(bot)
+        return _save(bot, control.selection_for(domain, body.enabled), [])
 
     @app.patch("/api/optimisation/settings")
     async def options(body: Options, request: Request):

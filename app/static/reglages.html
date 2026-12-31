@@ -122,15 +122,33 @@
       </header>
       <section id="op-pilot" aria-label="Pilotage des dépenses" hidden>
         <div class="op-pilot-line">
-          <label class="toggle"><input id="op-enabled" type="checkbox" autocomplete="off" aria-label="Activer Optimisation" aria-describedby="op-mode-help"><span>Activée</span></label>
+          <label class="toggle"><input id="op-enabled" type="checkbox" autocomplete="off" aria-describedby="op-mode-help"><span id="op-global-label">Pilotage automatique</span></label>
           <span id="op-mode-state" role="status"></span>
           <button type="button" class="secondary small" id="op-resume" hidden>Reprendre les trois</button>
         </div>
         <p id="op-mode-help"></p>
-        <div id="op-domains">
-          <a href="#constructions">Constructions <span id="op-constructions"></span></a>
-          <a href="#researches">Recherches <span id="op-researches"></span></a>
-          <a href="#populations">Population <span id="op-populations"></span></a>
+        <div id="op-domains" role="group" aria-label="Fonctions pilotées par Optimisation">
+          <div>
+            <a href="#constructions">Constructions</a>
+            <label class="toggle">
+              <input id="op-enabled-constructions" type="checkbox" autocomplete="off" aria-label="Activer les constructions dans Optimisation" aria-describedby="op-constructions">
+              <span id="op-constructions"></span>
+            </label>
+          </div>
+          <div>
+            <a href="#researches">Recherches</a>
+            <label class="toggle">
+              <input id="op-enabled-researches" type="checkbox" autocomplete="off" aria-label="Activer les recherches dans Optimisation" aria-describedby="op-researches">
+              <span id="op-researches"></span>
+            </label>
+          </div>
+          <div>
+            <a href="#populations">Population</a>
+            <label class="toggle">
+              <input id="op-enabled-populations" type="checkbox" autocomplete="off" aria-label="Activer la population dans Optimisation" aria-describedby="op-populations">
+              <span id="op-populations"></span>
+            </label>
+          </div>
         </div>
         <details id="op-options">
           <summary>Fréquence et transport spatial <span id="op-options-state"></span></summary>
@@ -165,7 +183,7 @@
           <p>Le calcul utilise les derniers relevés du bot toutes les 5 secondes. « Relire le jeu » consulte les stocks puis l’inventaire. La lecture toutes les 5 minutes est facultative et s’arrête en quittant ce panneau. Les prix des mines se relèvent dans <a href="#constructions">Constructions</a>.</p>
           <p>Si un conseil indique « À confirmer », vérifiez les ressources en stock dans Empire › Inventaire. Un effectif à zéro permet de proposer un premier recrutement. Un effectif inconnu demande une nouvelle lecture.</p>
           <p>Le calcul compare les gains de production, les paliers proches, l’énergie, le stockage et les travaux prévus. En pilotage automatique, les ressources vont au chantier, puis à la recherche civile, puis au recrutement des domaines pilotés. Un ordre ponctuel passe avant ces choix.</p>
-          <p>Le bot relit le jeu à chaque passage. En cas de doute sur le solde, le niveau, la quantité ou la file, il attend. Chaque fonction réactivée séparément reprend sa liste et son minuteur. Couper Optimisation laisse les autres listes éteintes.</p>
+          <p>Le bot relit le jeu à chaque passage. En cas de doute sur le solde, le niveau, la quantité ou la file, il attend. Pour reprendre une liste et son minuteur, activez la fonction sur sa page. Elle seule quitte Optimisation. Couper son pilotage ici ne relance jamais sa liste.</p>
           <p>Les expéditions récentes et les ordres ponctuels guident le recrutement. Les spécialistes sont proposés par lots de 5 000 au plus.</p>
           <p>Estimations à vitesse de base, hors primes de faction, cases libres, réglages individuels des mines, butin futur et convois à venir. Vérifiez les files non suivies avant de lancer une action.</p>
         </details>

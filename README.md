@@ -196,11 +196,12 @@ Ouvrir `/reglages#optimisation` pour voir la **recherche civile du compte** et, 
 
 ### Confier des dépenses au bot
 
-Dans **Optimisation**, l’interrupteur **Activée** confie immédiatement Constructions, Recherches et Population à Optimisation. Les trois interrupteurs séparés passent sur OFF. Leurs listes et leurs minuteurs restent enregistrés.
+Dans **Optimisation**, **Constructions**, **Recherches** et **Population** ont chacune leur interrupteur. Chaque clic enregistre le choix pour l’instance affichée. Pour automatiser uniquement les chantiers, activer directement **Constructions** et laisser les deux autres interrupteurs éteints.
 
-- Pour reprendre une liste, activer la fonction concernée sur sa page ou dans **Fonctionnalités**. Elle seule quitte Optimisation. Si aucun minuteur n’avait été défini, elle reprend alors l’intervalle de contrôle d’Optimisation. Ses priorités ponctuelles restent en pause.
-- **Reprendre les trois** rend l’ensemble à Optimisation. Si les trois fonctions ont été reprises séparément, Optimisation s’éteint et son interrupteur permet de la relancer.
-- **Éteindre Optimisation** laisse chaque interrupteur séparé dans son état actuel. Aucune ancienne liste ne redémarre automatiquement. Pour suspendre toute dépense, arrêter le bot.
+- Activer une fonction dans Optimisation éteint son interrupteur séparé et conserve sa liste et son minuteur. Les deux autres fonctions gardent leur état, y compris les suspensions.
+- Désactiver une fonction dans Optimisation met ses priorités ponctuelles en pause. Sa liste séparée reste éteinte. Les conseils restent visibles. Seules les fonctions pilotées sont proposées pour un nouvel ordre ponctuel.
+- Pour reprendre une liste, activer la fonction concernée sur sa page ou dans **Fonctionnalités**. Elle seule quitte Optimisation. Si aucun minuteur n’avait été défini, elle reprend alors l’intervalle de contrôle d’Optimisation.
+- **Activer les trois** et **Reprendre les trois** confient les trois fonctions à Optimisation en une fois. Le bouton général indique combien sont pilotées. Le couper arrête le pilotage des trois sans toucher aux fonctions séparées. Pour suspendre toute dépense, arrêter le bot.
 
 Optimisation suit uniquement le **planning général** du bot, même si une fonction séparée autorise le travail hors planning. Le contrôle manuel et l’arrêt du bot restent prioritaires. **Fréquence et transport spatial** permet de régler l’intervalle entre deux contrôles (10 minutes par défaut) et le ravitaillement. Enregistrer ces réglages ne réactive aucune fonction suspendue. La fin d’un chantier ou l’arrivée d’un transport peut ajuster le prochain passage.
 
@@ -216,7 +217,7 @@ Le bot vérifie la planète, la file, la carte, les ressources et le niveau ou l
 - Le pilote cherche les surplus après réserves et les vaisseaux disponibles dont le nom contient « Transporteur ». Il utilise exclusivement la flotte spatiale, sans passer par les Piliers. Il vérifie les soutes, les places de mission et le plafond de voyages par donneuse et par niveau (deux par défaut). Le nombre de départs autorisés doit permettre de couvrir tout le manque. La liste de donneuses et les choix de vaisseaux de Constructions restent indépendants.
 - La page indique les cargaisons prévues, les départs confirmés et l’arrivée estimée, ou la raison de l’attente. Un départ incertain réserve aussi un voyage. Pendant le trajet, le bot attend avant de redemander les mêmes ressources. Il relit les stocks à réception et vérifie le prix avant de construire ou de compléter le ravitaillement.
 
-Les choix et priorités sont enregistrés pour l’instance dans `optimisation.json` lorsque le dossier de données est disponible. Une modification faite depuis un ancien relevé est refusée si les priorités ou le pilotage ont changé. La mise à jour conserve les suspensions, le choix du transport et les domaines déjà confiés au bot. Les anciennes heures de début et de fin d’Optimisation sont supprimées. Si tout le pilotage est suspendu, l’interrupteur apparaît éteint jusqu’à la prochaine activation explicite.
+Les choix et priorités sont enregistrés pour l’instance dans `optimisation.json` lorsque le dossier de données est disponible. Une modification faite depuis un ancien relevé est refusée si les priorités ou le pilotage ont changé. La mise à jour conserve les suspensions, le choix du transport et les domaines déjà confiés au bot. Les anciennes heures de début et de fin d’Optimisation sont supprimées. Une fonction suspendue apparaît éteinte avec la mention **Suspendue**. Elle peut être réactivée individuellement après vérification.
 
 ### Comment sont calculés les conseils
 

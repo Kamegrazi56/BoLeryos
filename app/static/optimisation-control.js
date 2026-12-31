@@ -30,19 +30,23 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     const managed = domains.filter(active);
     const suspended = state.enabled && state.suspended.length > 0;
     get("enabled").checked = managed.length > 0;
+    get("global-label").textContent = managed.length
+      ? "Pilotage automatique · " + managed.length + " sur " + domains.length : "Activer les trois";
     get("resume").hidden = !managed.length || managed.length === domains.length;
     get("mode-state").textContent = state.error ? "Réglages illisibles"
       : !managed.length ? suspended ? "Pilotage suspendu" : "Conseils seuls"
       : !state.bot_on ? "Bot arrêté" : state.paused || "Planning général";
     get("mode-help").textContent = suspended
-      ? "Vérifiez les fonctions suspendues avant de confier les trois à Optimisation."
-      : managed.length ? "Pour reprendre une liste, activez la fonction sur sa page. Seule cette fonction quitte Optimisation."
-      : "L’activation coupe les trois fonctions séparées et conserve leurs listes. Optimisation suit le planning général.";
+      ? "Vérifiez chaque fonction suspendue avant de la réactiver avec son interrupteur."
+      : "Choisissez les fonctions à automatiser. Leurs listes séparées restent en pause.";
     for (const fid of domains) {
+      const on = active(fid);
       const note = get(fid);
-      note.textContent = active(fid) ? "Optimisation" : state.features[fid] ? "Fonction séparée"
+      get("enabled-" + fid).checked = on;
+      get("enabled-" + fid).disabled = state.error;
+      note.textContent = on ? "Activée" : state.features[fid] ? "Fonction séparée"
         : state.enabled && state.suspended.includes(fid) ? "Suspendue" : "Désactivée";
-      note.classList.toggle("op-live", active(fid));
+      note.classList.toggle("op-live", on);
     }
     get("priority").hidden = !managed.length || !rows.length;
     get("options-state").textContent = state.interval_minutes + " min · transport " + (state.fleet ? "autorisé" : "désactivé");
@@ -114,6 +118,7 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     cancel();
     saving = true;
     const panel = get("pilot");
+    const domainSwitch = get("domains").querySelector("input:focus");
     panel.inert = true;
     feedback("Enregistrement…");
     try {
@@ -127,8 +132,8 @@ window.createOptimisationControls = (get, refresh, cancel) => {
         return;
       }
       state = result;
-      if (path === "settings") {
-        resetOptions();
+      if (path === "settings") resetOptions();
+      if (path === "settings" || path.startsWith("domains/")) {
         document.dispatchEvent(new Event("optimisation-modifiee"));
       }
       get("priority").open = false;
@@ -139,6 +144,7 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     } finally {
       saving = panel.inert = false;
       update({ control: state, planets: rows, technologies });
+      if (domainSwitch && document.activeElement === document.body) domainSwitch.focus({ preventScroll: true });
       await refresh();
     }
   }
@@ -158,6 +164,10 @@ window.createOptimisationControls = (get, refresh, cancel) => {
 
   get("enabled").addEventListener("change", () => toggle(get("enabled").checked));
   get("resume").addEventListener("click", () => toggle(true));
+  for (const fid of domains) {
+    const input = get("enabled-" + fid);
+    input.addEventListener("change", () => save("domains/" + fid, { enabled: input.checked }, "", "PUT"));
+  }
   get("modes").addEventListener("input", () => {
     dirty = true;
     get("save-options").disabled = false;

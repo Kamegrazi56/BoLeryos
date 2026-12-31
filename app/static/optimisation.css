@@ -20,8 +20,10 @@
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3);
   margin-block: var(--sp-3) var(--sp-2); align-items: end;
 }
-#op-domains a { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); text-decoration: none; }
+#op-domains > div { display: grid; gap: var(--sp-1); justify-items: start; }
+#op-domains a { font-weight: 600; text-decoration: none; }
 #op-domains a:hover { text-decoration: underline; }
+#op-domains .toggle { min-height: 36px; gap: var(--sp-2); }
 #op-domains span.op-live { color: var(--state-ok); }
 #op-pilot label:not(.switch, .toggle, [hidden]), #cons-priority label { display: grid; gap: var(--sp-1); min-width: 0; margin: 0; }
 #op-pilot :where(select, input[type="number"]), #cons-priority select {
@@ -45,10 +47,12 @@
 #op-order button { justify-self: start; }
 @container optimisation (max-width: 620px) {
   #op-domains, #op-order, .op-fields { grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
-  #op-domains a { justify-content: space-between; }
+  #op-domains > div { grid-template-columns: minmax(0, 1fr) min(12em, 54%); align-items: center; }
   #op-pilot .switch { width: 100%; }
-  #op-mode-state { flex: 1 1 95px; }
   #op-options-state { display: block; margin-inline-start: 0; }
+}
+@container optimisation (max-width: 250px) {
+  #op-domains > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 #panel-optimisation :where(p, h4, dl, dd) { margin: 0; }
 #panel-optimisation summary {

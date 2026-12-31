@@ -5,6 +5,7 @@ import time
 from collections import Counter
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.fleet_funding import Offer
 from app.optimisation_control import OptimisationControl
@@ -13,6 +14,105 @@ from app.optimisation_pass import suspend
 from app.planets import Interrupted
 from tests.test_optimisation import colony, record
 from tests.test_optimisation_pilot import ARMY, BUILD, DOMAINS, EAST, LAB, NORTH, SOUTH, URL, order, settings
+
+
+def switch_domain(client: TestClient, domain: str, enabled: bool) -> dict:
+    revision = client.app.state.bot.optimisation.policy.revision
+    response = client.put(f"{URL}/domains/{domain}", json={"revision": revision, "enabled": enabled})
+    response.raise_for_status()
+    return response.json()
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
+def test_domain_switch_takes_only_its_list_and_never_restarts_it(client: TestClient, domain: str) -> None:
+    bot = client.app.state.bot
+    scheduler = bot.scheduler
+    for fid in DOMAINS:
+        scheduler.update(fid, {"enabled": True, "min_minutes": 5, "max_minutes": 20})
+    other_due = {k: scheduler._runtime[k].next_at for k in DOMAINS if k != domain}
+    for on in (True, False):
+        state = switch_domain(client, domain, on)
+        assert state["enabled"] is on and state["domains"] == ([domain] if on else [])
+        assert state["features"] == {k: k != domain for k in DOMAINS}
+        assert scheduler._enabled(domain) is on
+        assert (scheduler._runtime[domain].next_at is not None) is on
+        assert scheduler.store.get(domain)["min_minutes"] == 5
+        assert scheduler.store.get(domain)["max_minutes"] == 20
+        assert all(scheduler._runtime[k].next_at == due for k, due in other_due.items())
+        assert switch_domain(client, domain, on)["revision"] == state["revision"]
+
+
+def test_partial_pilot_keeps_pauses_options_and_priorities_across_restart(make_client, tmp_path) -> None:
+    (tmp_path / "preferences.json").write_text("{}")
+    with make_client(data_dir=str(tmp_path)) as client:
+        bot = client.app.state.bot
+        record(bot, colony("A"))
+        client.put(URL + "/settings", json={"enabled": True, "revision": 0, "fleet": False,
+                                           "interval_minutes": 60, "max_trips": 4}).raise_for_status()
+        order(client, BUILD, "A", "hangar-de-fer", 13).raise_for_status()
+        suspend(bot, LAB)
+        due = bot.scheduler._runtime[ARMY].next_at
+        state = switch_domain(client, BUILD, False)
+        assert state["domains"] == [LAB, ARMY] and state["suspended"] == [LAB]
+        assert not bot.scheduler._enabled(LAB) and bot.scheduler._runtime[ARMY].next_at == due
+        assert not bot.optimisation.priorities() and len(state["orders"]) == 1
+        assert not state["fleet"] and state["interval_minutes"] == 60 and state["max_trips"] == 4
+    with make_client(data_dir=str(tmp_path)) as client:
+        bot = client.app.state.bot
+        assert bot.optimisation.active(ARMY) and not bot.optimisation.active(LAB)
+        assert not bot.optimisation.active(BUILD)
+        switch_domain(client, BUILD, True)
+        assert set(bot.optimisation.priorities()) == {"A"}
+        assert not bot.optimisation.active(LAB)
+        assert switch_domain(client, LAB, True)["suspended"] == []
+        assert all(bot.optimisation.active(k) for k in DOMAINS)
+
+
+def test_single_domain_rejects_invalid_stale_and_unwritable_switches(client: TestClient, monkeypatch) -> None:
+    bot = client.app.state.bot
+    path = f"{URL}/domains/{BUILD}"
+    body = {"enabled": True, "revision": 0}
+    bot.scheduler.update(BUILD, {"enabled": True, "min_minutes": 1, "max_minutes": 2})
+    assert client.put(path, headers={"origin": "http://ailleurs.invalid"}, json=body).status_code == 403
+    assert client.put(URL + "/domains/ships", json=body).status_code == 422
+    for patch in ({"enabled": 1}, {"fleet": True}, {"domains": DOMAINS}, {"suspended": []}):
+        assert client.put(path, json=body | patch).status_code == 422
+    state = switch_domain(client, ARMY, True)
+    assert client.put(path, json=body).status_code == 409
+
+    def fail(**changes) -> None:
+        raise OSError("Disque plein")
+
+    monkeypatch.setattr(bot.optimisation, "save", fail)
+    assert client.put(path, json=body | {"revision": state["revision"]}).status_code == 503
+    assert client.get(URL).json()["control"] == state
+    assert bot.scheduler.store.get(BUILD)["enabled"] and bot.optimisation.active(ARMY)
+
+
+def test_only_the_remaining_domain_can_spend_on_the_fake_game(game_client: TestClient, game) -> None:
+    bot = game_client.app.state.bot
+    game_client.post("/api/planets/scan").raise_for_status()
+    game_client.post("/api/constructions/inventory/refresh").raise_for_status()
+    for domain, planet, item, target in [(BUILD, NORTH, "centrale-energetique", 28),
+                                         (LAB, EAST, "technologie-energie", 21),
+                                         (ARMY, SOUTH, "ingenieur", 7)]:
+        switch_domain(game_client, domain, True)
+        order(game_client, domain, planet, item, target).raise_for_status()
+    switch_domain(game_client, BUILD, False)
+    switch_domain(game_client, ARMY, False)
+    assert game.actions() == [] and set(bot.optimisation.priorities()) == {EAST}
+    bot.scheduler._on = True
+    assert game_client.portal.call(bot.scheduler.step)
+    assert [(a["planet"], a["name"]) for a in game.actions()] == [(EAST, "Technologie Énergie")]
+    switch_domain(game_client, LAB, False)
+    assert bot.scheduler._due() is None
+    switch_domain(game_client, ARMY, True)
+    assert game_client.portal.call(bot.scheduler.step)
+    # La priorité sur Strate ne prive pas les deux autres planètes de leur recrutement.
+    recruits = game.actions()[1:]
+    assert all(a["kind"] == "production" for a in recruits)
+    assert Counter(a["planet"] for a in recruits) == Counter([NORTH, EAST, SOUTH])
+    assert [(a["name"], a["qty"]) for a in recruits if a["planet"] == SOUTH] == [("Ingénieur", 7)]
 
 
 def test_pilot_owns_clock_and_keeps_standalone_settings(client):
