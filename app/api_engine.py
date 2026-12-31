@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .economy_state import (
-    Production, checked_planets, integer, model_names, production, queue_ends, research_levels,
+    QUEUE_FIELDS, Production, checked_planets, integer, model_names, production, queue_ends, research_levels,
 )
 from .planets import GameUiError, PlanetInfo
 
@@ -232,7 +232,23 @@ class ApiEngine:
         return planet_infos(await self.state(fresh=True))
 
     async def scan_models(self) -> list[dict]:
-        return model_infos(await self.state(fresh=True))
+        state = await self.state(fresh=True)
+        models = model_infos(state)
+        supervisor = getattr(self.bot, "supervisor", None)
+        if models and supervisor is not None:
+            self._check_shipyards(state, supervisor.scanned_planets)
+        return models
+
+    def _check_shipyards(self, state: dict, known: list[dict]) -> None:
+        """Vérifie les assemblages sur la réponse du scan, sans lancer de passage ni invalider le catalogue."""
+        try:
+            ships = production(state, "ships", known)
+        except GameUiError as exc:
+            self.bot.log(f"Assemblages · modèles lus, contrôle des stocks et des files impossible ({exc}).", "warn")
+            return
+        nullable = [key for key in QUEUE_FIELDS if any(key in p and p[key] is None for p in state["planets"])]
+        detail = f" Valeur nulle (null) observée pour {', '.join(nullable)}." if nullable else ""
+        self.bot.log(f"Assemblages · lecture directe des stocks et des files sur {len(ships.counts)} planète(s).{detail}")
 
     async def scan_crew_models(self) -> list[dict]:
         return crew_model_infos(await self.state(fresh=True))

@@ -21,6 +21,10 @@ Source : enregistrement de structure du bot (page Écran › « Exploration de l
 
 Le relevé `/join` fournit `state.techs` pour tout l’empire. Chaque planète fournit `resources`, `buildings`, `groundUnits`, `specialUnits`, `components` et `ships`. Les clés de `ships` correspondent aux identifiants de `shipModels`. Le scan utilise `state.activePlanetId` pour les quantités affichées. Les entrées de `constructionQueue` portent un type et un identifiant. Leur `finishTime` est en millisecondes.
 
+Le client du jeu accepte une liste, une clé absente ou `null` pour chacune des files `constructionQueue`, `activeConstruction`, `activeResearch` et `activeShipyard`. Le lecteur traite ces quatre sources indépendamment. Il garde la dernière échéance de chaque catégorie et repère les productions par planète et par article. Une tâche figurant dans deux listes ne compte qu’une fois et ne s’ajoute jamais au stock. Une valeur telle que `false`, `0` ou `{}` reste une erreur de format.
+
+Le scan direct des modèles réutilise la même réponse pour contrôler les effectifs et les files des assemblages sur toutes les planètes. Ce contrôle ne déclenche aucun ordre et ne remplace pas le relevé frais du prochain passage. Un échec du contrôle figure dans le journal et laisse le catalogue disponible. Le diagnostic de format indique uniquement les noms de champs prévus et les types rencontrés.
+
 Un refus, y compris HTTP 423, pendant la préparation d’une décision d’Optimisation déclenche une seule bascule vers le navigateur pour le scan et l’inventaire. La décision suivante redemande l’état de l’univers. Le bot ne sollicite pas `/resolve` pour cette lecture. Les tarifs et le maximum réellement payable restent contrôlés sur les cartes avant un ordre.
 
 ## WebSocket : `wss://<slug>-api.aleryos.com/ws`

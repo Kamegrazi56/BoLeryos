@@ -386,7 +386,8 @@ Chaque instance a son moteur :
 ### Ce que lit le mode Hybride
 
 - **Constructions, Recherches et Population** utilisent les niveaux, les effectifs, les stocks et les fins de file communiqués par le jeu. Au début d’une décision automatique d’Optimisation, la liste des planètes et l’inventaire proviennent d’une même réponse. Chaque nouvelle décision repart d’un relevé frais.
-- **Appareils spéciaux et Composants** relèvent les stocks de toutes les planètes en une fois. **Assemblages** associe les vaisseaux à leur modèle et à leur planète. Le bouton de scan affiche les effectifs de la planète active.
+- **Appareils spéciaux et Composants** relèvent les stocks de toutes les planètes en une fois. **Assemblages** associe les vaisseaux à leur modèle et à leur planète. Le scan des modèles affiche les effectifs de la planète active et vérifie les stocks et les files des autres planètes dans la même réponse. Le journal indique le résultat de ce contrôle séparément du catalogue.
+- Quand le jeu renvoie une **file vide ou nulle**, le bot continue de lire les autres travaux en cours. Si une file a un format inattendu, le journal indique le champ concerné et le bot reprend la lecture à l’écran pour préparer sa décision.
 - Pour un **minimum à atteindre**, le bot évite la visite quand le stock suffit. Une production en cours reste séparée du stock disponible. Le bot vérifie aussi les appareils partis en exploration avant de compléter un minimum.
 
 Chromium reste ouvert pour la connexion, les informations manquantes, les prix et les quantités réellement proposés par le jeu, les ordres et leur confirmation. Le serveur refuse les ordres directs hors navigateur. Voir [le protocole de lecture](docs/API-PROTOCOL.md).

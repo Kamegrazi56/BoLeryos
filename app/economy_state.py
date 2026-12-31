@@ -10,6 +10,10 @@ from .numbers import norm
 from .planets import GameUiError
 
 
+QUEUE_FIELDS = {
+    "constructionQueue": "", "activeConstruction": "building", "activeResearch": "tech", "activeShipyard": "yard",
+}
+
 TECH_IDS = {
     "ordinateur": "ordinateur-quantique", "energie": "technologie-energie",
     "efficienceEtherique": "efficience-etherique", "technologieHyperespace": "technologie-hyperespace",
@@ -93,18 +97,35 @@ def queue_ends(planet: dict) -> dict[str, float]:
     return ends
 
 
+def _json_type(value: object) -> str:
+    """Un diagnostic de format ne doit jamais reprendre la valeur reçue du jeu."""
+    return {dict: "objet", list: "liste", str: "texte", bool: "booléen", int: "nombre", float: "nombre",
+            type(None): "null"}.get(type(value), "type inconnu")
+
+
 def queue_lines(planet: dict) -> list[dict]:
     """Un travail peut figurer dans la file et parmi les travaux actifs. Ne jamais additionner ces listes."""
     lines = []
-    for field, category in (("constructionQueue", ""), ("activeConstruction", "building"),
-                            ("activeResearch", "tech"), ("activeShipyard", "yard")):
-        rows = planet.get(field, [])
+    for field, category in QUEUE_FIELDS.items():
+        rows = planet.get(field)
+        # Comme le client du jeu, ignorer uniquement la liste absente ou nulle, jamais les autres files.
+        if rows is None:
+            continue
         if not isinstance(rows, list):
-            raise GameUiError("file de production illisible")
+            raise GameUiError(f"file de production illisible ({field}, {_json_type(rows)} au lieu d’une liste)")
         for row in rows:
-            if not isinstance(row, dict) or row.get("planetId", planet.get("id")) != planet.get("id"):
-                raise GameUiError("file de production incohérente")
-            lines.append({"type": category, **row})
+            if not isinstance(row, dict):
+                raise GameUiError(f"file de production illisible ({field}, entrée de type {_json_type(row)})")
+            if row.get("planetId", planet.get("id")) != planet.get("id"):
+                raise GameUiError(f"file de production incohérente ({field}, planète différente)")
+            kind = row.get("type", category)
+            if not isinstance(kind, str) or not kind.strip():
+                raise GameUiError(f"file de production illisible ({field}, type de travail absent ou invalide)")
+            if kind in ("ship", "component", "special", "yard"):
+                item = row.get("id")
+                if not isinstance(item, str) or not item.strip():
+                    raise GameUiError(f"file de production illisible ({field}, article absent ou invalide)")
+            lines.append({**row, "type": kind})
     return lines
 
 

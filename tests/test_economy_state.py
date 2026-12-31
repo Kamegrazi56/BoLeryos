@@ -33,7 +33,7 @@ def _state() -> dict:
             "buildings": {"mineFer": 14 + i}, "groundUnits": dict.fromkeys(UNIT_IDS, 100 + i),
             "ships": {"v": 42 + i}, "shipModels": [{"name": "Anode", "id": "v", "role": "military"}],
             "components": {"weapon_laser": 7 + i}, "specialUnits": {"sp_probe": 9 + i},
-            "constructionQueue": [],
+            "constructionQueue": [], "activeConstruction": None, "activeResearch": None, "activeShipyard": None,
         })
     return {"planets": planets, "activePlanetId": "p1", "techs": dict.fromkeys(TECH_IDS, 11)}
 
@@ -101,10 +101,14 @@ def test_group_is_one_read_and_never_reused_across_passes(game_client, monkeypat
     browser.assert_not_awaited()
 
 
-def test_active_jobs_without_general_queue_survive_a_direct_optimisation_read():
+@pytest.mark.parametrize("missing", [True, False], ids=["absente", "nulle"])
+def test_active_jobs_without_general_queue_survive_a_direct_optimisation_read(missing):
     state = _state()
     planet = state["planets"][0]
-    del planet["constructionQueue"]
+    if missing:
+        del planet["constructionQueue"]
+    else:
+        planet["constructionQueue"] = None
     end = int((time.time() + 120) * 1000)
     planet["activeConstruction"] = [{"id": "mineFer", "finishTime": end}]
     planet["activeResearch"] = [{"id": "laser", "finishTime": end + 1000}]
@@ -131,6 +135,53 @@ def test_active_jobs_without_general_queue_survive_a_direct_optimisation_read():
     browser.read_inventory.assert_not_awaited()
 
 
+def test_null_queues_never_hide_adjacent_jobs_or_add_them_to_stock():
+    state = _state()
+    home, other = state["planets"]
+    home["constructionQueue"] = None
+    home["activeShipyard"] = [{"id": key, "quantity": 3} for key in ("v", "weapon_laser", "sp_probe")]
+    end = int((time.time() + 300) * 1000)
+    other["constructionQueue"] = [{"type": "unit", "id": "mineur", "finishTime": end}]
+    assert queue_ends(home) == {}
+    assert queue_ends(other) == {"unit": end / 1000}
+    for kind, label, owned in [("ships", "Anode", 42), ("components", "canon-laser", 7),
+                               ("devices", "sonde-spatiale", 9)]:
+        data = production(state, kind, [])
+        assert data.queued == {(HOME, label)}
+        assert (data.counts[HOME][label], data.counts[OTHER][label]) == (owned, owned + 1)
+
+
+@pytest.mark.parametrize("field,value,kind", [
+    ("constructionQueue", {"secret": "privé"}, "objet"), ("activeConstruction", False, "booléen"),
+    ("activeResearch", 0, "nombre"), ("activeShipyard", "", "texte"), ("activeShipyard", {}, "objet"),
+    ("activeResearch", ["privé"], "texte"), ("constructionQueue", [None], "null"),
+    ("constructionQueue", [{"id": "privé"}], "type de travail"), ("activeShipyard", [{}], "article"),
+    ("constructionQueue", [{"type": "ship", "id": {"secret": "privé"}}], "article"),
+    ("activeShipyard", [{"id": "v", "planetId": "privé"}], "planète différente"),
+])
+def test_ambiguous_queue_falls_back_without_logging_contents(field, value, kind):
+    state = _state()
+    state["planets"][1][field] = value
+    api = ApiEngine(None)
+    api.state = AsyncMock(return_value=state)
+    browser, notes = AsyncMock(), []
+    browser.read_inventory.return_value = ([], {})
+    engine = HybridEngine(browser, api, notes.append)
+
+    async def read():
+        with economic_read(engine):
+            await engine.scan_planets()
+            assert await engine.read_inventory() == ([], {})
+        assert await engine.read_production("ships", []) is None
+
+    asyncio.run(read())
+    browser.scan_planets.assert_awaited_once()
+    browser.read_inventory.assert_awaited_once()
+    assert len(notes) == 2
+    assert all(field in note and kind in note and "navigateur" in note for note in notes)
+    assert all("secret" not in note and "privé" not in note and OTHER not in note for note in notes)
+
+
 def test_active_jobs_and_queued_copies_are_counted_once():
     state = _state()
     p = state["planets"][0]
@@ -142,6 +193,35 @@ def test_active_jobs_and_queued_copies_are_counted_once():
     assert queue_ends(p) == {"building": end / 1000, "tech": end / 1000}
     ships = production(state, "ships", [])
     assert ships.counts[HOME]["Anode"] == 42 and ships.queued == {(HOME, "Anode")}
+
+
+def test_model_scan_also_checks_other_shipyards_without_another_request(game_client, game, monkeypatch):
+    state = _state()
+    home, other = state["planets"]
+    home["activeShipyard"] = [{"id": "v", "quantity": 3}]
+    del other["activeShipyard"]
+    bot, read = _setup(game_client, monkeypatch, state)
+    game_client.post("/api/planets/scan").raise_for_status()
+    read.reset_mock()
+    page = bot._page.url
+    result = game_client.post("/api/models/scan").json()
+    read.assert_awaited_once_with(fresh=True)
+    assert not result["error"] and result["models"][0]["owned"] == 43
+    message, = [e["msg"] for e in bot.logs() if "Assemblages · lecture directe" in e["msg"]]
+    assert "2 planète" in message and "activeConstruction" in message and "activeResearch" in message
+    assert "activeShipyard" not in message and "constructionQueue" not in message
+    assert HOME not in message and "Anode" not in message
+
+    # Une file illisible sur la planète inactive empêche de valider ses stocks, pas de lire le catalogue.
+    home["activeShipyard"] = {"privé": "confidentiel"}
+    read.reset_mock()
+    second = game_client.post("/api/models/scan").json()
+    read.assert_awaited_once_with(fresh=True)
+    assert not second["error"] and second["models"] == result["models"]
+    warning, = [e["msg"] for e in bot.logs() if "Assemblages · modèles lus" in e["msg"]]
+    assert "activeShipyard" in warning and "objet" in warning
+    assert "privé" not in warning and "confidentiel" not in warning and HOME not in warning
+    assert bot._page.url == page and not game.actions()
 
 
 def test_no_page_opened_when_all_six_targets_are_reached(game_client, game, monkeypatch):
@@ -177,25 +257,35 @@ def test_no_page_opened_when_all_six_targets_are_reached(game_client, game, monk
     assert not bot.researches.get()["queue"]
 
 
-def test_queues_keep_stock_separate_and_prevent_a_second_order(game_client, game, monkeypatch):
+@pytest.mark.parametrize("separate", [False, True], ids=["file-commune", "travaux-actifs"])
+def test_queues_keep_stock_separate_and_prevent_a_second_order(game_client, game, monkeypatch, separate):
     state = _state()
     end = int((time.time() + 300) * 1000)
-    state["planets"][0]["constructionQueue"] = [
+    home = state["planets"][0]
+    home["constructionQueue"] = [
         {"type": kind, "id": item, "finishTime": end, "planetId": "p0"}
         for kind, item in (("building", "mineFer"), ("tech", "laser"), ("unit", "mineur"),
                            ("component", "weapon_laser"), ("ship", "v"), ("special", "sp_probe"))
     ]
-    bot, _ = _setup(game_client, monkeypatch, state)
+    if separate:
+        home["activeShipyard"] = [{"id": job["id"]} for job in home["constructionQueue"][3:]]
+        home["constructionQueue"] = home["constructionQueue"][:3]
+    bot, read = _setup(game_client, monkeypatch, state)
     game_client.post("/api/planets/scan").raise_for_status()
+    game_client.post("/api/models/scan").raise_for_status()
     inventory = game_client.post("/api/constructions/inventory/refresh").json()["inventory"]
     assert inventory["planets"][0]["queue_ends"] == dict.fromkeys(["building", "unit", "tech"], end / 1000)
-    for feature, key in [("devices", "sonde-spatiale"), ("ships", "Anode"), ("components", "canon-laser")]:
-        assert (HOME, key) in production(state, feature, []).queued
-    line = {"item": "canon-laser", "mode": "target", "amount": 50, "planets": [HOME], "repeat": False}
-    game_client.put("/api/components", json={"queue": [line]}).raise_for_status()
-    game_client.portal.call(bot.producer.run_pass)
+    page = bot._page.url
+    for runner, key in [(bot.device_producer, "sonde-spatiale"), (bot.shipper, "Anode"), (bot.producer, "canon-laser")]:
+        assert production(state, runner.feature_id, []).queued == {(HOME, key)}
+        line = {"item": key, "mode": "target", "amount": 50, "planets": [HOME], "repeat": False}
+        game_client.put(f"/api/{runner.feature_id}", json={"queue": [line]}).raise_for_status()
+        read.reset_mock()
+        game_client.portal.call(runner.run_pass)
+        read.assert_awaited_once_with(fresh=True)
+        assert runner.store.get()["queue"] and bot._page.url == page and not game.actions()
     assert bot.component_counts.get()["counts"][HOME]["canon-laser"] == 7
-    assert bot.components.get()["queue"] and not game.actions()
+    assert bot.device_counts.get()["counts"][HOME]["sonde-spatiale"] == 9
 
 
 def test_optimisation_uses_one_snapshot_for_all_three_queues(game_client, game, monkeypatch):
