@@ -40,6 +40,7 @@ from .preferences import Preferences
 from .builder import UNCONFIRMED_LIMIT, ConstructionPass
 from .constructions import ConstructionSettings
 from .optimisation_control import OptimisationControl
+from .optimisation_fleet import OptimisationFleet
 from .account_points import PointsReader, PointsStore
 from .inventory import InventoryReader, InventoryStore
 from .roi_reader import RoiReader, RoiStore
@@ -233,6 +234,7 @@ class BotSession:
         self.transports = TransportSettings(settings.data_dir)  # option « transporter les ressources manquantes » des constructions
         self.transport_ships = ShipRoster(settings.data_dir)  # vaisseaux relevés sur les planètes donneuses (avec leur soute)
         self.transporter = TransportPass(self)  # envoi des ressources manquantes depuis les planètes donneuses
+        self.optimisation_fleet = OptimisationFleet(self, self.transporter.trips)
         self.excavations = ExcavationStore(settings.data_dir)  # Fouilles : lignes, délai, relevé du jour, Fouilles suivies
         self.excavator = ExcavationPass(self, self.excavations)  # Fouilles vers le site libre le plus proche
         self.hackings = HackingStore(settings.data_dir)  # Piratage : planète de départ, délai, Errants les plus proches, suivi
@@ -279,6 +281,7 @@ class BotSession:
             tick=settings.scheduler_tick,
             state=BotState(settings.data_dir),
         )
+        self.optimisation.migrate(self.scheduler.store)
         # Identifiants enregistrés (chiffrés) et cookies du navigateur : gardés par le compte, relus au démarrage SANS se
         # connecter tant que l'utilisateur ne le demande pas (« Relancer la connexion »), cookies rechargés pour rester
         # connecté après un redémarrage du conteneur.
@@ -306,6 +309,8 @@ class BotSession:
     def feature_pause(self, feature_id: str) -> str | None:
         """Pourquoi une fonctionnalité ne doit rien lancer maintenant : hors du planning général (sauf si sa case
         « Fonctionner hors planning » est cochée), ou hors de ses horaires propres (Piratage, Exploration)."""
+        if self.optimisation.manages(feature_id):
+            return self._planning_off() or planning.pause_reason(self.optimisation.policy.schedule())
         if feature_id == "excavations":
             if self.excavations.night_wait():
                 return "repos nocturne des Fouilles de l’évènement"
@@ -326,6 +331,10 @@ class BotSession:
     def feature_resume_in(self, feature_id: str) -> float | None:
         """Secondes avant que la fonctionnalité puisse de nouveau lancer (0 : tout de suite ; None : aucune plage prévue).
         Estimation : on attend la plus tardive des deux reprises (planning général, horaires propres)."""
+        if self.optimisation.manages(feature_id):
+            own = planning.resume_in(self.optimisation.policy.schedule())
+            general = planning.resume_in(self.planning.get()) if self._planning_off() else 0
+            return None if own is None or general is None else max(own, general)
         waits = [self.feature_hours.resume_in(feature_id)]
         if feature_id == "excavations":
             waits.append(self.excavations.night_wait())

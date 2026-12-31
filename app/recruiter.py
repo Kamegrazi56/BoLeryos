@@ -463,7 +463,7 @@ class PopulationPass(ConstructionPass):
         self._unconfirmed += 1
         self.bot.log(f"Clic sur « Recruter » fait ({sentence}) mais le débit des ressources n'a pas été constaté ({self._stock_note(key, was, expected)}).", "warn", event=True, kind="attention")
         if self._unconfirmed >= UNCONFIRMED_LIMIT:
-            self.bot.scheduler.update("populations", {"enabled": False})
+            optimisation_pass.suspend(self.bot, "populations")
             self.bot.log("Recrutement de population désactivé : deux lancements de suite non confirmés. Vérifiez à l'écran avant de le réactiver.", "error", event=True, kind="attention")
             raise Interrupted("désactivé après deux lancements non confirmés")
 

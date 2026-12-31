@@ -53,7 +53,7 @@
   /** État résumé : run (passage en cours), err (dernier passage en échec), on (activée), off. */
   function stateOf(f) {
     if (f.running) return "run";
-    if (!f.enabled) return "off";
+    if (!f.effective) return "off";
     return f.last_ok === false ? "err" : "on";
   }
   const STATE_LABEL = { run: "En cours", err: "À vérifier", on: "Activée", off: "Désactivée" };
@@ -61,7 +61,11 @@
   /** `compact` (tuile de la liste) : sans « Prochain passage » ni « Désactivée » — la page de la fonctionnalité les garde. */
   function statusText(f, waiting, compact = false) {
     const parts = [];
-    if (f.optimised) parts.push(compact ? "Optimisation" : "Pilotage par Optimisation · liste conservée");
+    if (f.optimised) {
+      parts.push(compact ? "Optimisation" : "Pilotage par Optimisation · liste conservée");
+      f = { ...f, enabled: f.effective };
+      if (!f.enabled) return "Pilotage suspendu · vérifier Optimisation";
+    }
     if (f.running) return [...parts, "Passage en cours…"].join(" · ");
     if (compact) {
       if (f.enabled && f.paused) parts.push(`En pause : ${f.paused}`);
@@ -89,6 +93,10 @@
 
   /** Interrupteur + minuteur d'une fonctionnalité ; `suffix` distingue les libellés de l'en-tête de page, `compact` allège la tuile de la liste. */
   function controls(f, suffix = "", compact = false) {
+    if (f.optimised) {
+      const switchBox = el("a", { href: "#optimisation", textContent: "Réglages d’Optimisation" });
+      return { switchBox, timing: el("span", { className: "timing auto", textContent: "Liste en pause" }) };
+    }
     const min = duration(f.min_minutes, "minimum", f, suffix);
     const max = duration(f.max_minutes, "maximum", f, suffix);
     const timer = () => ({ min_minutes: min.read(), max_minutes: max.read() });
@@ -124,7 +132,7 @@
     const name = tab ? el("a", { href: "#" + tab, className: "feature-name", textContent: f.label, title: f.description }) : el("strong", { className: "feature-name", textContent: f.label, title: f.description });
     const state = stateOf(f);
     const statusLine = el("p", { className: "status-line feature-status", textContent: statusText(f, waiting, true) });
-    const li = el("li", { className: `feature state-${state}` + (f.enabled ? " enabled" : "") },
+    const li = el("li", { className: `feature state-${state}` + (f.effective ? " enabled" : "") },
       el("span", { className: "rank", textContent: String(index + 1) }),
       el("div", { className: "feature-main" },
         el("div", { className: "feature-head" }, name, ...(state === "run" || state === "err" ? [el("span", { className: `pill ${state}`, textContent: STATE_LABEL[state] })] : [])),
@@ -141,7 +149,7 @@
     const state = stateOf(f);
     return el("div", { className: `fhead state-${state}` },
       el("div", { className: "fhead-row" }, switchBox, el("span", { className: `pill ${state}`, textContent: STATE_LABEL[state] })),
-      el("div", { className: "fhead-row" }, offPlanning(f, " (page)")),
+      ...(f.optimised ? [] : [el("div", { className: "fhead-row" }, offPlanning(f, " (page)"))]),
       el("div", { className: "fhead-row" }, timing),
       el("p", { className: "status-line fhead-status", textContent: statusText(f, waiting) }),
       el("span", { className: "fhead-msg", role: "status", ariaLive: "polite" }));

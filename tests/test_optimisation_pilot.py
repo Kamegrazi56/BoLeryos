@@ -102,7 +102,9 @@ def test_passes_transmit_the_three_priorities_once_and_keep_lists(game_client, g
         resp = order(c, domain, planet, key, target)
         assert resp.status_code == 200, resp.text
     assert game.actions() == []
-    _activate(bot, *DOMAINS)
+    # L'activation des trois fonctions séparées n'est plus nécessaire.
+    bot.scheduler._on = True
+    assert all(not bot.scheduler.store.get(fid)["enabled"] for fid in DOMAINS)
     for runner, kind, expected in [(bot.builder, "building", NORTH), (bot.researcher, "research", EAST),
                                     (bot.recruiter, "production", SOUTH)]:
         result = c.portal.call(runner.run_pass)
@@ -114,7 +116,7 @@ def test_passes_transmit_the_three_priorities_once_and_keep_lists(game_client, g
     assert c.get(URL).json()["research"]["status"] == "En recherche"
 
 
-def test_never_runs_on_disabled_feature_or_stale_inventory(client, monkeypatch):
+def test_never_runs_on_stopped_bot_disconnected_session_or_stale_inventory(client, monkeypatch):
     bot = client.app.state.bot
     record(bot, colony())
     settings(client)

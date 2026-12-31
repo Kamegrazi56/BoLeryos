@@ -94,7 +94,7 @@ def _choose(offers: dict[str, Offer], free: dict[str, Counter], need: Counter,
 
 
 def plan(offers: dict[str, Offer], missing: dict[str, float], margin: float, slots: int,
-         *, available: dict[str, Counter] | None = None) -> dict[str, Counter]:
+         *, available: dict[str, Counter] | None = None, exact: bool = False) -> dict[str, Counter]:
     """La marge et le correctif d'affichage restent facultatifs, sans vol supplémentaire."""
     need = Counter({r: ceil(v) for r, v in missing.items() if v > 0})
     free = {name: offer.available(False) for name, offer in offers.items()}
@@ -111,7 +111,7 @@ def plan(offers: dict[str, Offer], missing: dict[str, float], margin: float, slo
         result = (single and _choose(single, free, need, slots)) or _choose(offers, free, need, slots)
         if not result:
             continue
-        extra = Counter(with_margin(missing, margin)) - need
+        extra = Counter() if exact else Counter(with_margin(missing, margin)) - need
         for name, cargo in result.items():
             # Seul le premier chargement part. Le prochain passage relira les stocks.
             room = offers[name].capacity

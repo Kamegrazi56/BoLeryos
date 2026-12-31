@@ -286,7 +286,7 @@ class ResearchPass(ConstructionPass):
             self._unconfirmed += 1
             self.bot.log(f"Clic sur « Rechercher » fait ({sentence}) mais le débit des ressources n'a pas été constaté.", "warn", event=True, kind="attention")
             if self._unconfirmed >= UNCONFIRMED_LIMIT:
-                self.bot.scheduler.update("researches", {"enabled": False})
+                optimisation_pass.suspend(self.bot, "researches")
                 self.bot.log("Recherches désactivées : deux lancements de suite non confirmés. Vérifiez à l'écran avant de les réactiver.", "error", event=True, kind="attention")
                 raise Interrupted("désactivées après deux lancements non confirmés")
         return sentence

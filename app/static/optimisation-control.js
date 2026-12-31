@@ -29,15 +29,19 @@ window.createOptimisationControls = (get, refresh, cancel) => {
   function modeLabels() {
     const enabled = get("enabled").checked;
     const ready = !enabled || selection().length > 0;
-    get("apply").disabled = saving || !ready || !dirty;
-    const active = selection().some(fid => state.features[fid]);
+    get("apply").disabled = saving || !ready || (!dirty && !state.suspended.length);
+    get("apply").textContent = state.suspended.length ? "Enregistrer et reprendre" : "Enregistrer";
+    const builds = get("constructions").value === "auto";
+    get("freight").hidden = get("fleet-note").hidden = !builds;
+    get("trips").disabled = !builds || !get("fleet").checked;
     get("mode-state").textContent = !ready ? "Choisir un domaine" : dirty ? "Modifications à enregistrer"
-      : !enabled ? "Conseils seuls" : !state.bot_on ? "Bot arrêté" : !active ? "Fonctions arrêtées" : "Pilotage activé";
+      : !enabled ? "Conseils seuls" : !state.bot_on ? "Bot arrêté" : state.paused || "Pilotage activé";
     for (const fid of domains) {
       const auto = enabled && get(fid).value === "auto";
       const note = get(fid).nextElementSibling;
-      note.textContent = !state.features[fid] ? "Fonction arrêtée" : auto ? "Choix du bot" : "Liste habituelle";
-      note.classList.toggle("op-live", state.features[fid] && auto && !dirty && state.bot_on);
+      note.textContent = auto ? state.suspended.includes(fid) && !dirty ? "Suspendu" : "Pilotage autonome"
+        : state.features[fid] ? "Fonction séparée active" : "Fonction séparée arrêtée";
+      note.classList.toggle("op-live", auto && !state.suspended.includes(fid) && !dirty && state.bot_on && !state.paused);
     }
     get("priority").hidden = !state.enabled || dirty || !rows.length;
   }
@@ -62,7 +66,7 @@ window.createOptimisationControls = (get, refresh, cancel) => {
 
   function showOrders() {
     const orders = state.orders.map(order => {
-      const enabled = state.enabled && state.domains.includes(order.domain) && state.features[order.domain];
+      const enabled = state.enabled && state.domains.includes(order.domain) && !state.suspended.includes(order.domain);
       const caption = state.catalog[order.domain][order.item];
       const target = order.domain === "populations" ? " · effectif " : " · niv. ";
       const title = caption + target + order.target.toLocaleString("fr-FR");
@@ -86,11 +90,20 @@ window.createOptimisationControls = (get, refresh, cancel) => {
       if (dirty) feedback("Les priorités ont changé. Vérifiez vos choix.", true);
       dirty = state.error;
       get("enabled").checked = state.enabled;
+      get("start").value = state.start;
+      get("end").value = state.end;
+      get("interval").value = state.interval_minutes;
+      get("fleet").checked = state.fleet;
+      get("trips").value = state.max_trips;
       for (const fid of domains) get(fid).value = state.domains.includes(fid) ? "auto" : "list";
       if (state.error) feedback("Réglages illisibles. Enregistrez vos choix pour reprendre.", true);
+      if (state.suspended.length) {
+        feedback("En pause · " + state.suspended.map(fid => labels[fid]).join(", ")
+          + ". Vérifiez le jeu et les horaires. Enregistrer réactivera les domaines choisis.", true);
+      }
     }
     choices(get("world"), rows.map(row => [row.name, row.name]));
-    choices(get("domain"), state.domains.map(fid => [fid, labels[fid]]));
+    choices(get("domain"), state.domains.filter(fid => !state.suspended.includes(fid)).map(fid => [fid, labels[fid]]));
     modeLabels();
     showOrders();
     populateItems();
@@ -126,15 +139,18 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     }
   }
 
-  for (const fid of domains) choices(get(fid), [["list", "Ma liste"], ["auto", "Optimisation"]]);
-  get("modes").addEventListener("change", () => {
+  for (const fid of domains) choices(get(fid), [["list", "Fonctionnalité séparée"], ["auto", "Optimisation"]]);
+  get("modes").addEventListener("input", () => {
     dirty = true;
     feedback("");
     modeLabels();
   });
   get("modes").addEventListener("submit", event => {
     event.preventDefault();
-    save("settings", { enabled: get("enabled").checked, domains: selection() }, "Pilotage enregistré.");
+    save("settings", { enabled: get("enabled").checked, domains: selection(),
+      start: get("start").value, end: get("end").value, interval_minutes: get("interval").valueAsNumber,
+      fleet: get("fleet").checked, max_trips: get("trips").valueAsNumber || state.max_trips,
+    }, "Pilotage enregistré.");
   });
   for (const id of ["world", "domain", "item"]) get(id).addEventListener("change", () => {
     get("count").value = "";
@@ -153,3 +169,67 @@ window.createOptimisationControls = (get, refresh, cancel) => {
   });
   return { update, busy: () => saving };
 };
+
+// Un raccourci depuis Constructions vers le même ordre unique, sans toucher à la liste.
+(() => {
+  const get = id => document.getElementById("cons-" + id);
+  const box = get("once"), form = get("priority"), message = get("priority-note");
+  if (!box) return;
+  const world = get("world"), item = get("building");
+  let plan, instance;
+
+  function populate() {
+    const row = plan.planets.find(p => p.name === world.value);
+    const options = Object.entries(plan.control.catalog.constructions).flatMap(([key, name]) => {
+      const current = row?.levels[key];
+      return Number.isInteger(current) && current < 500 ? [new Option(name + " · niv. " + (current + 1), key)] : [];
+    });
+    item.replaceChildren(...options);
+    const reserved = plan.control.orders.some(o => o.planet === world.value);
+    form.querySelector("button").disabled = reserved || !options.length;
+    message.textContent = reserved ? "Une priorité existe déjà sur cette planète."
+      : options.length ? "" : "Relisez le jeu dans Optimisation pour vérifier les niveaux.";
+  }
+
+  box.addEventListener("toggle", async () => {
+    form.hidden = true;
+    if (!box.open) return;
+    message.textContent = "Lecture des niveaux…";
+    instance = window.Instance.current();
+    try {
+      const response = await fetch("/api/optimisation", { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      plan = await response.json();
+      if (instance !== window.Instance.current() || !box.open) return;
+      const pilot = plan.control;
+      if (!pilot.enabled || !pilot.domains.includes("constructions") || pilot.suspended.includes("constructions")) {
+        message.textContent = "Activez le pilotage des constructions dans Optimisation.";
+        return;
+      }
+      world.replaceChildren(...plan.planets.map(p => new Option(p.name, p.name)));
+      populate();
+      form.hidden = false;
+    } catch {
+      message.textContent = "Lecture des priorités impossible. Rouvrez ce panneau.";
+    }
+  });
+  world.addEventListener("change", populate);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const row = plan.planets.find(p => p.name === world.value);
+    if (!row || !item.value || instance !== window.Instance.current() || form.hidden) return;
+    const order = { planet: row.name, domain: "constructions", item: item.value, target: row.levels[item.value] + 1 };
+    form.hidden = true;
+    try {
+      const response = await fetch("/api/optimisation/orders", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ order, revision: plan.control.revision }),
+      });
+      const data = await response.json();
+      message.textContent = response.ok ? "Priorité enregistrée sur " + row.name + "."
+        : typeof data.detail === "string" ? data.detail : "Vérifiez les niveaux dans Optimisation.";
+    } catch {
+      message.textContent = "Vérifiez les priorités dans Optimisation avant de réessayer.";
+    }
+  });
+})();

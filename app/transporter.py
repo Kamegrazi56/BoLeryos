@@ -29,7 +29,7 @@ from .excavator import wait_enabled
 from .explorations import METHODS
 from .explorer import CLEAR_MARK_JS, LAUNCH_STATE_JS, MARK_TARGET_JS, TARGET_ATTRIBUTE, TARGET_VALUE_JS, ExplorationPass
 from .numbers import norm, parse_amount
-from .optimisation_pass import reserved
+from .optimisation_pass import list_paused, reserved
 from .fleet_funding import Offer, plan
 from .funding_diagnostics import quantities, refusal
 from .planets import GameUiError, Interrupted
@@ -118,10 +118,10 @@ class TransportPass(ExplorationPass):
 
     feature_id = "constructions"  # places de mission : comme les constructions, sans priorité particulière
 
-    def __init__(self, bot) -> None:
+    def __init__(self, bot, trips: Trips | None = None) -> None:
         super().__init__(bot, bot.explorations)
         self.counter_errors: set[str] = set()
-        self.trips = Trips(bot._settings.data_dir)
+        self.trips = trips or Trips(bot._settings.data_dir)
         self.bookings = self.trips.bookings
         self._lines: dict[str, list[dict]] = {}
         self._offers: dict[str, Offer | None] = {}
@@ -158,7 +158,7 @@ class TransportPass(ExplorationPass):
         self._excluded.clear()
         self._gave.clear()
         for name, (building, level) in list(self.bookings.items()):
-            if not any(row["building"] == building and row["level"] >= level for row in lines.get(name, [])):
+            if not self.arrival(name) and not any(row["building"] == building and row["level"] >= level for row in lines.get(name, [])):
                 self.release(name)
 
     def forget_offer(self, name: str) -> None:
@@ -395,6 +395,8 @@ class TransportPass(ExplorationPass):
             return "la planète active a changé"
         if not self.trips.remaining(target, donor, settings["max_trips"]) or self.trips.returning(target, donor):
             return "voyage supplémentaire indisponible"
+        if list_paused(self.bot, "constructions", target) or reserved(self.bot, donor):
+            return "pilotage ou priorités modifiés avant le départ"
         self._reserve_flight(donor, target, objective)
         return ""
 
@@ -435,6 +437,8 @@ class TransportPass(ExplorationPass):
             why = await self._check_departure(donor, target, objective, settings)
             if why:
                 return {}, why
+        elif list_paused(self.bot, "constructions", target) or reserved(self.bot, donor):
+            raise Interrupted("pilotage ou priorités modifiés avant le départ")
         await human.click(page, go.first, self.settings)
         sentence = ", ".join(f"{qty} {name}" for name, qty in sent.items()) + f" de {donor} vers {target} ({METHODS[method]})"
         if self._purpose:
@@ -456,10 +460,13 @@ class TransportPass(ExplorationPass):
         self.bot.log(f"Clic de lancement fait ({sentence}) mais le débit des ressources n'a pas été constaté ({self._debit_note}). Départ incertain.",
                      "warn", event=True, kind="attention", transport={**context, "state": "uncertain"} if context else None)
         if self._unconfirmed >= UNCONFIRMED_LIMIT:
-            self.bot.transports.replace({**self.bot.transports.get(), "enabled": False})
+            self._stop_sending()
             self.bot.log("Transport désactivé : deux envois de suite non confirmés. Vérifiez à l'écran avant de le réactiver.", "error", event=True, kind="attention")
             raise Interrupted("transport désactivé après deux envois non confirmés")
         return {}, "envoi non confirmé"
+
+    def _stop_sending(self) -> None:
+        self.bot.transports.replace({**self.bot.transports.get(), "enabled": False})
 
     async def _compose(self, donor: str, method: str, choice: list[str], wanted: dict[str, int],
                        go, frets: dict[str, int]) -> tuple[dict[str, int], str]:
@@ -490,6 +497,9 @@ class TransportPass(ExplorationPass):
         shown = " ; ".join(state["buttons"] + state["facts"]) or "rien de lisible"
         return f"lancement impossible avec la composition choisie ; la page affiche : {shown}"
 
+    async def _ship_hold(self, name: str) -> int:
+        return self.bot.transport_ships.hold_of(name) or await self._measure(name) or 0
+
     async def _compose_ships(self, donor: str, chosen: list[str], wanted: dict[str, int], go) -> tuple[dict[str, int], str]:
         """Voie Flotte : le nombre de vaisseaux est calculé pour porter la cargaison (soute lue sur le jeu), dans la limite de
         ceux qui sont disponibles sur la planète à cet instant ; si la soute ne suffit pas, la cargaison est réduite d'autant."""
@@ -498,7 +508,7 @@ class TransportPass(ExplorationPass):
         hold: dict[str, int] = {}
         for name in chosen:
             if available.get(name, 0) > 0:
-                hold[name] = self.bot.transport_ships.hold_of(name) or await self._measure(name) or 0
+                hold[name] = await self._ship_hold(name)
         counts, room = pick_ships(chosen, available, hold, sum(wanted.values()))
         if not counts:
             if hold:

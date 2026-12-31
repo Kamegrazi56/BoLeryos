@@ -30,22 +30,30 @@ def _activity(bot: BotSession, tech: dict, now: float) -> Activity:
     seen = bot.slots.seen()
     full = (is_fresh(seen.get("at"), 3600, now) and valid(seen.get("max")) and valid(seen.get("active"))
             and 0 < seen["max"] <= seen["active"])
-    research = bot.researches.get()
-    goals = tuple(row["research"] for row in research["queue"] if row["level"] > tech.get(row["research"], 0))
     control = bot.optimisation
-    active = frozenset(fid for fid in control.policy.domains if bot.scheduler.store.get(fid)["enabled"])
+    # En consultation initiale, les anciennes listes restent visibles comme contexte.
+    # Dès le choix d'un pilotage, seules les observations du jeu et les priorités comptent.
+    research = {"planet": "", "queue": []} if control.policy.domains else bot.researches.get()
+    goals = tuple(row["research"] for row in research["queue"] if row["level"] > tech.get(row["research"], 0))
+    active = frozenset(fid for fid in control.policy.domains if control.active(fid))
     priority_lab = next((o.planet for o in control.priorities().values() if o.domain == "researches"), "")
     return Activity(
         minings=sum(1 for m in bot.minings.tracked() if m.get("phase") in ("aller", "extraction", "retour")
                     and (not m.get("end") or valid(m["end"]) and m["end"] > now)),
-        mining_limit=bot.minings.get()["slots"], quota_full=bot.explorer.quota_blocked(),
+        mining_limit=tech.get("forage-orbital", 0) // 2, quota_full=bot.explorer.quota_blocked(),
         slots_full=full, lab=research["planet"], science_end=bot.researcher.next_due(), research_goals=goals,
         managed=active if control.policy.enabled else None, priority_lab=priority_lab,
     )
 
 
 def _missions(bot: BotSession, p: Planet, plan: dict, now: float) -> None:
-    if not plan or plan["method"] != "PILLARS" or not bot.scheduler.store.get("explorations")["enabled"]:
+    if bot.optimisation.policy.domains:
+        # La dernière expédition réellement partie donne un besoin, même si sa liste a changé.
+        last = bot.explorer.units_memory.last_sent(p.name) or {}
+        if not is_fresh(last.get("at"), 86400, now) or not isinstance(last.get("plan"), dict):
+            return
+        plan = {"composition": "manual", "units": last["plan"], "copies": last.get("copies", 1)}
+    elif not plan or plan["method"] != "PILLARS" or not bot.scheduler.store.get("explorations")["enabled"]:
         return
     # Le radar est commun au compte. En cas de doute, attendre pour toutes les origines concernées.
     p.returning = any(t > now for t in bot.explorer._returns)
@@ -134,8 +142,10 @@ def _planets(bot: BotSession, scan: dict, inventory: dict, roi: dict, now: float
     names = Counter(r["name"] for r in sources)
     by_name = {r["name"]: r for r in inventory["planets"]}
     by_coords = {r["coords"]: r for r in inventory["planets"] if r.get("coords")}
-    missions = {x["planet"]: x for x in plans(bot.explorations.get(), list(names))}
-    settings, troops = bot.constructions.get(), bot.populations.get()["queue"]
+    missions, settings, troops = {}, {"queue": [], "planets": []}, []
+    if not bot.optimisation.policy.domains:
+        missions = {x["planet"]: x for x in plans(bot.explorations.get(), list(names))}
+        settings, troops = bot.constructions.get(), bot.populations.get()["queue"]
     priorities = bot.optimisation.priorities()
     use_roi = is_fresh(roi["read_at"], 86400, now) and not roi["error"]
     newer = use_roi and roi["read_at"] >= (inventory["read_at"] or 0)
@@ -200,9 +210,29 @@ def snapshot(bot: BotSession) -> dict:
         warnings.append("Certaines planètes ont des données incomplètes ou ne correspondent plus au scan.")
     if planets and not tech:
         warnings.append("Niveaux de recherche indisponibles. Les bonus inconnus sont exclus des estimations.")
+    complete = not warnings
     _check_funding(result, planets, warnings)
+    for row, p in zip(result["planets"], planets):
+        row["trusted"] = complete and not p.stock_warning
+        _delivery(bot, row, now)
     return {
         **result, "technologies": tech, "inventory_at": inventory["read_at"], "stocks_at": stocks_at,
         "prices_at": roi["read_at"], "reading": scan["scanning"] or bot.inventory_reader.reading,
         "warnings": warnings, "minings": activity.minings, "quota_full": activity.quota_full,
     }
+
+
+def _delivery(bot: BotSession, row: dict, now: float) -> None:
+    choice = row["building"]
+    name = row["name"]
+    arrival = bot.transporter.arrival(name)
+    report = bot.optimisation.deliveries.get(name)
+    if arrival:
+        status = "Transport en cours" if report and report["shipments"] else "Livraison à vérifier"
+        choice.update(status=status, until=arrival, reason="Relire les stocks à l’arrivée avant de construire.")
+    if not report or (report["id"], report["target"]) != (choice.get("id"), choice.get("target")):
+        return
+    if arrival or (choice["status"] == "À financer" and now - report["at"] < 300):
+        row["delivery"] = report
+        if not arrival and report["planned"]:
+            choice["status"] = "Finançable par transport"

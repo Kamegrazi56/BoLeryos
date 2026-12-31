@@ -16,12 +16,23 @@
 #op-pilot .switch { margin: 0; font-size: var(--fs-body); font-weight: 600; }
 .op-pilot-line button { margin-left: auto; }
 #op-mode-state, #op-domains small, #op-pilot p { color: var(--text-secondary); font-size: var(--fs-small); }
-#op-domains, #op-order {
+#op-domains, #op-order, .op-fields:not([hidden]) {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3);
   margin-block: var(--sp-3) var(--sp-2); align-items: end;
 }
-#op-pilot label:not(.switch, [hidden]) { display: grid; gap: var(--sp-1); min-width: 0; margin: 0; }
-#op-pilot :where(select, input[type="number"]) { width: 100%; min-width: 0; margin: 0; }
+#op-pilot label:not(.switch, [hidden]), #cons-priority label { display: grid; gap: var(--sp-1); min-width: 0; margin: 0; }
+#op-pilot :where(select, input[type="number"], input[type="time"]), #cons-priority select {
+  width: 100%; min-width: 0; max-width: 100%; margin: 0;
+}
+#op-freight:not([hidden]) { margin-top: var(--sp-3); margin-bottom: var(--sp-2); }
+#op-freight label:not(.switch) { display: flex; align-items: center; gap: var(--sp-2); }
+#op-freight #op-trips { width: 5rem; }
+#cons-once { container: once / inline-size; padding-block: var(--sp-3); border-bottom: 1px solid var(--border-strong); }
+#cons-once summary { color: var(--accent); cursor: pointer; }
+#cons-once p { font-size: var(--fs-label); color: var(--text-secondary); }
+@container once (max-width: 620px) {
+  #cons-priority:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+}
 #op-pilot #op-feedback, #op-pilot a { color: var(--accent); }
 #op-domains small.op-live { color: var(--state-ok); }
 #op-pilot p { line-height: 1.5; }
@@ -30,9 +41,9 @@
 #op-priority, #op-orders .op-pilot-line, #op-pilot #op-feedback { margin-top: var(--sp-3); }
 #op-order button { justify-self: start; }
 @container optimisation (max-width: 620px) {
-  #op-domains, #op-order { grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+  #op-domains, #op-order, .op-fields:not([hidden]) { grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
   #op-domains label:not(.switch, [hidden]) {
-    grid-template-columns: minmax(0, 1fr) minmax(130px, 1fr); align-items: center;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); align-items: center;
   }
   #op-domains select { grid-column: 2; grid-row: 1 / span 2; }
   #op-pilot .switch { width: 100%; }

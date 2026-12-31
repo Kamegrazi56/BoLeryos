@@ -99,7 +99,7 @@ class Scheduler:
             self.bot.log("Bot : ON.", event=True)
         for fid in self.store.order:  # une fonctionnalité activée sans passage prévu passe tout de suite
             rt = self._runtime[fid]
-            if self.store.get(fid)["enabled"] and rt.next_at is None:
+            if self._enabled(fid) and rt.next_at is None:
                 rt.next_at = self._clock()
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._loop())
@@ -127,11 +127,27 @@ class Scheduler:
             await asyncio.gather(task, return_exceptions=True)
 
     # ------------------------------------------------------------------ réglages
+    def _pilot(self, fid: str):
+        control = getattr(self.bot, "optimisation", None)
+        return control if control and control.manages(fid) else None
+
+    def _enabled(self, fid: str) -> bool:
+        pilot = self._pilot(fid)
+        return pilot.active(fid) if pilot else self.store.get(fid)["enabled"]
+
+    def change_pilot(self, fid: str) -> None:
+        """Le créneau change de propriétaire, sans modifier les réglages de la liste."""
+        rt = self._runtime[fid]
+        rt.next_at = self._clock() if self._enabled(fid) else None
+        self.bot.reset_failures(fid)
+
     def update(self, fid: str, patch: dict) -> dict:
         """Enregistre les réglages d'une fonctionnalité. Lève KeyError (inconnue) ou FeaturesError (refusé)."""
         before = self.store.get(fid)
         was = before["enabled"]
         saved = self.store.update(fid, patch)
+        if self._pilot(fid):
+            return saved
         if saved["ignore_planning"] != before["ignore_planning"]:
             etat = "travaille aussi hors planning" if saved["ignore_planning"] else "suit de nouveau le planning"
             self.bot.log(f"Fonctionnalité « {self._features[fid].label} » : {etat}.", event=True)
@@ -152,7 +168,7 @@ class Scheduler:
         """Fait passer la fonctionnalité au prochain tour, sans attendre son minuteur (ex. un retour de flotte vient d'être programmé).
         Sans effet si elle est éteinte, si le bot est sur OFF (le passage viendra à l'allumage) ou si elle tourne déjà."""
         rt = self._runtime.get(fid)
-        if rt is not None and not rt.running and self.store.get(fid)["enabled"]:
+        if rt is not None and not rt.running and self._enabled(fid):
             rt.next_at = self._clock()
 
     def reorder(self, order: list[str]) -> list[str]:
@@ -207,11 +223,13 @@ class Scheduler:
             return self._features["fleets"]
         urgent = [fid for fid in self.store.order if self._features[fid].urgent]
         for fid in urgent + [fid for fid in self.store.order if fid not in urgent]:  # les urgentes d'abord, puis l'ordre de la liste
-            if self.store.get(fid)["enabled"] and self._timer_in(fid, now) == 0 and not self._paused(fid):
+            if self._enabled(fid) and self._timer_in(fid, now) == 0 and not self._paused(fid):
                 return self._features[fid]  # hors de ses horaires : reste due, et passe dès le début de sa plage
         return None
 
     def _draw_delay(self, fid: str) -> float:
+        if pilot := self._pilot(fid):
+            return pilot.policy.interval_minutes * 60.0
         entry = self.store.get(fid)
         return self._rng.uniform(entry["min_minutes"], entry["max_minutes"]) * 60.0
 
@@ -237,6 +255,7 @@ class Scheduler:
     async def _attempt(self, feature: Feature) -> tuple[str, bool]:
         """Un essai du passage : bonus d'activité au début, puis la fonctionnalité."""
         step = "vérification du moteur"
+        pilot = self._pilot(feature.id)
         try:
             engine = getattr(self.bot, "engine", None)
             if engine is not None and not engine.supports(feature.id):  # moteur de l'instance sans cette fonctionnalité
@@ -245,6 +264,8 @@ class Scheduler:
             if claim is not None and not (feature.id == "fleets" and self._save_due()):  # bonus d'activité récupéré au début de chaque action, quelle que soit la planète
                 step = "récupération du bonus"
                 await claim()
+            if pilot is not self._pilot(feature.id):
+                return "Mode de pilotage modifié pendant la préparation. Passage annulé.", True
             step = f"exécution de {feature.label}"
             return await feature.run(self.bot), True
         except IncompletePass as exc:
@@ -295,13 +316,16 @@ class Scheduler:
             # L'envoi ne doit pas retenir le verrou du jeu, même si Discord est lent.
             self.bot._spawn(self._notify_failure(feature, tuple(failures)))
         # Le minuteur repart de la FIN du passage (laisse des créneaux aux fonctionnalités moins prioritaires).
+        if not self._enabled(feature.id):
+            rt.next_at = None
+            return
         if feature.self_timed:
             delay = self._self_timed_delay(feature)
         elif feature.next_due is not None:
             delay = self._hybrid_delay(feature)
         else:
             delay = self._draw_delay(feature.id)
-        rt.next_at = self._clock() + delay if self.store.get(feature.id)["enabled"] else None
+        rt.next_at = self._clock() + delay
 
         if feature.id == "minings" and rt.next_at is not None:
             self.bot.log(f"Forages : prochain essai prévu le {when(time.time() + delay)} (Paris).",
@@ -423,7 +447,7 @@ class Scheduler:
         best: tuple[float, str, str | None] | None = None
         for fid in self.store.order:  # à égalité, l'ordre de priorité départage
             timer = self._timer_in(fid, now)
-            if timer is None or not self.store.get(fid)["enabled"]:
+            if timer is None or not self._enabled(fid):
                 continue
             paused = self._paused(fid)
             resume = self._resume_in(fid, paused)
@@ -449,6 +473,7 @@ class Scheduler:
                 "label": f.label,
                 "description": f.description,
                 "optimised": bool(control and control.manages(fid)),
+                "effective": self._enabled(fid),
                 "timer_label": f.timer_label,
                 "self_timed": f.self_timed,
                 "game_timed": not f.self_timed and f.next_due is not None,  # repasse à l'heure du jeu ; le minuteur sert de contrôle
@@ -458,7 +483,7 @@ class Scheduler:
                 "last_at": rt.last_at,
                 "last_result": rt.last_result,
                 "last_ok": rt.last_ok,
-                "paused": self._paused(fid) if entry["enabled"] else None,  # hors de ses horaires propres
+                "paused": self._paused(fid) if self._enabled(fid) else None,
             })
         return {
             "bot_on": self._on,

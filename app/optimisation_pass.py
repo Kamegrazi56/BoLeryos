@@ -37,9 +37,16 @@ def list_paused(bot: BotSession, domain: str, planet: str) -> bool:
     return automatic(bot, domain) or reserved(bot, planet)
 
 
+def suspend(bot: BotSession, domain: str) -> None:
+    if automatic(bot, domain):
+        bot.optimisation.suspend(domain)
+    else:
+        bot.scheduler.update(domain, {"enabled": False})
+
+
 def _check(bot: BotSession, domain: str, revision: int) -> None:
-    if (not bot.scheduler.on or not bot.scheduler.store.get(domain)["enabled"]
-            or not bot.optimisation.manages(domain) or bot.optimisation.policy.revision != revision):
+    if (not bot.scheduler.on or not bot.optimisation.active(domain)
+            or bot.optimisation.policy.revision != revision):
         raise Interrupted("pilotage arrêté ou priorités modifiées")
     reason = bot.feature_pause(domain) or bot.supervisor.game_blocker()
     if reason:
@@ -53,7 +60,7 @@ def _reserved(bot: BotSession, domain: str, row: dict, study: dict) -> dict:
     for fid, choice in earlier.items():
         if fid == domain:
             break
-        if bot.optimisation.manages(fid) and bot.scheduler.store.get(fid)["enabled"]:
+        if bot.optimisation.active(fid):
             for key, amount in choice.get("cost", {}).items():
                 total[key] += amount
     return total
@@ -113,10 +120,9 @@ async def _launch(bot: BotSession, payment: Payment) -> str | None:
         return await bot.researcher._attempt(name, [line])
     if payment.domain == "constructions":
         runner = bot.builder
-        if runner._occupied(name):
+        if runner._occupied(name) or bot.transporter.arrival(name):
             return None
         line = {"building": key, "planet": name, "level": target, "pilot": payment}
-        # Une recommandation locale n'autorise aucun transport supplémentaire.
         result = await runner._planet(name, [line], strict=True)
         await runner._remember(name)
         return result
@@ -165,10 +171,69 @@ async def _fresh_plan(bot: BotSession, domain: str) -> dict:
         raise Interrupted("inventaire incomplet ou planètes ambiguës")
     for order in bot.optimisation.complete(inventory):
         bot.log(f"Objectif atteint sur {order.planet} · {LABELS[order.item]} {order.target}.", event=True)
+    if domain == "constructions":
+        _reconcile_bookings(bot, inventory)
     plan = snapshot(bot)
     if plan["reading"] or not is_fresh(plan["stocks_at"], 300) or not is_fresh(plan["inventory_at"], 300):
         raise Interrupted("relevé à renouveler")
     return plan
+
+
+def _reconcile_bookings(bot: BotSession, inventory: dict) -> None:
+    """Un ordre du joueur peut remplacer un projet dès que les ressources sont arrivées."""
+    priorities = bot.optimisation.priorities()
+    for row in inventory["planets"]:
+        name = row["name"]
+        objective = bot.transporter.bookings.get(name)
+        if not objective or bot.transporter.arrival(name):
+            continue
+        order = priorities.get(name)
+        if (row["levels"].get(objective[0], -1) >= objective[1]
+                or order and order.domain == "constructions" and (order.item, order.target) != objective):
+            bot.transporter.release(name)
+
+
+def _release_order(bot: BotSession, payment: Payment) -> int:
+    """Un débit constaté libère l'ordre ponctuel. La file conserve sa propre échéance."""
+    control = bot.optimisation
+    if payment.domain != "constructions" or bot.builder._unconfirmed or control.policy.revision != payment.revision:
+        return payment.revision
+    order = control.priorities().get(payment.row["name"])
+    if (order and order.domain == payment.domain and order.item == payment.choice["id"]
+            and order.target == payment.choice["target"]):
+        control.save(orders=[item for item in control.policy.orders if item != order])
+    return control.policy.revision
+
+
+async def _execute(bot: BotSession, payment: Payment, launched: list[str]) -> int:
+    try:
+        result = await _launch(bot, payment)
+    except Deferred as exc:
+        bot.log(f"Optimisation sur {payment.row['name']} — {exc}.", event=True)
+        return payment.revision
+    if result:
+        launched.append(result)
+        return _release_order(bot, payment)
+    return payment.revision
+
+
+async def _supply(bot: BotSession, data: dict, revision: int, launched: list[str]) -> None:
+    fleet = bot.optimisation_fleet
+    fleet.begin_pass(data, revision)
+    if not bot.optimisation.policy.fleet:
+        return
+    priorities = bot.optimisation.priorities()
+    for row in sorted(data["planets"], key=lambda r: r["name"] not in priorities):
+        choice = row["building"]
+        if (row["trusted"] and choice["status"] == "À financer"
+                and choice.get("id") in CATALOG["constructions"]):
+            _check(bot, "constructions", revision)
+            await fleet.supply_project(row)
+            if choice["status"] == "Finançable":
+                payment = Payment("constructions", revision, row, choice, data["research"], data["inventory_at"])
+                revision = fleet.revision = await _execute(bot, payment, launched)
+    if fleet.departures:
+        launched.append(f"{fleet.departures} départ(s) de flotte confirmé(s)")
 
 
 async def run(bot: BotSession, domain: str) -> str:
@@ -184,13 +249,9 @@ async def run(bot: BotSession, domain: str) -> str:
         for row, choice in _choices(plan, domain):
             _check(bot, domain, revision)
             payment = Payment(domain, revision, row, choice, plan["research"], plan["inventory_at"])
-            try:
-                result = await _launch(bot, payment)
-            except Deferred as exc:
-                bot.log(f"Optimisation sur {row['name']} — {exc}.", event=True)
-                continue
-            if result:
-                launched.append(result)
+            revision = await _execute(bot, payment, launched)
+        if domain == "constructions":
+            await _supply(bot, plan, revision, launched)
     except Interrupted as exc:
         return f"Optimisation interrompue ({exc}), {len(launched)} ordre(s) transmis"
     except GameUiError as exc:

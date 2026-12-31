@@ -27,19 +27,25 @@ def _check_revision(bot, revision: int) -> None:
 
 
 def _save(bot, changes: dict, wake: list[str]) -> dict:
+    previous = {fid for fid in CATALOG if bot.optimisation.manages(fid)}
     try:
         bot.optimisation.save(**changes)
     except ValueError as exc:
         raise HTTPException(422, "Un seul ordre par planète et une seule recherche pour le compte.") from exc
     except OSError as exc:
         raise HTTPException(503, "Enregistrement impossible. Les réglages précédents sont conservés.") from exc
-    for domain in wake:
-        bot.scheduler.wake(domain)
+    if "domains" in changes:
+        for fid in CATALOG:
+            if fid in previous or bot.optimisation.manages(fid):
+                bot.scheduler.change_pilot(fid)
+    else:
+        for domain in wake:
+            bot.scheduler.wake(domain)
     return bot.optimisation.describe(bot)
 
 
 def _check_order(bot, order: Order) -> None:
-    if not bot.optimisation.manages(order.domain):
+    if not bot.optimisation.active(order.domain):
         raise HTTPException(409, "Activez d’abord le pilotage de ce domaine.")
     inventory = bot.inventory.get()
     current = order.current(inventory)
@@ -63,8 +69,8 @@ def install_optimisation(app: FastAPI, bot, check_origin: Callable[[Request], No
     async def settings(body: Selection, request: Request):
         check_origin(request)
         _check_revision(bot, body.revision)
-        wake = [fid for fid in CATALOG if body.enabled and fid in body.domains and not bot.optimisation.manages(fid)]
-        return _save(bot, body.model_dump(exclude={"revision"}), wake)
+        changes = body.model_dump(exclude={"revision"}, exclude_unset=True)
+        return _save(bot, {**changes, "suspended": []}, [])
 
     @app.post("/api/optimisation/orders")
     async def add_order(body: AddOrder, request: Request):
@@ -82,4 +88,4 @@ def install_optimisation(app: FastAPI, bot, check_origin: Callable[[Request], No
         orders = [o for o in old if o.planet != body.planet]
         if len(orders) == len(old):
             raise HTTPException(404, "Cet ordre n’existe plus.")
-        return _save(bot, {"orders": orders}, [])
+        return _save(bot, {"orders": orders}, [o.domain for o in old if o.planet == body.planet])

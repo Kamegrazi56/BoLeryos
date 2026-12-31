@@ -74,9 +74,20 @@
     if (Object.keys(row.stock).length) {
       name.append(el("details", { id: "op-stocks-" + index }, text("summary", "Stocks"), amounts(row.stock)));
     }
-    return el("article", { className: "op-grid" }, name,
-      decision(row.building, "building", "op-building-" + index),
-      decision(row.army, "army", "op-army-" + index));
+    const building = decision(row.building, "building", "op-building-" + index);
+    if (row.delivery) {
+      building.append(text("p", row.delivery.message));
+      const { shipments, planned } = row.delivery;
+      for (const flight of [...shipments, ...planned]) {
+        const time = new Date(flight.arrival * 1000).toLocaleTimeString("fr-FR", {
+          timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit",
+        });
+        const cargo = Object.entries(flight.cargo).map(([k, v]) => format.format(v) + " " + k).join(", ");
+        const status = planned.includes(flight) ? "Prévu depuis " : "Parti de ";
+        building.append(text("p", status + flight.donor + " · " + cargo + " · arrivée prévue à " + time + " (Paris)"));
+      }
+    }
+    return el("article", { className: "op-grid" }, name, building, decision(row.army, "army", "op-army-" + index));
   }
 
   function render() {

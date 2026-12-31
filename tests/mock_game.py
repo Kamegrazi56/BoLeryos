@@ -516,7 +516,7 @@ function mineForm(p) {
 }
 // Opérations › Transport (relevé du vrai jeu, 23/11) : cible (liste « Vos colonies »), composition, cargaison, bouton de lancement
 // #raid-launch-btn (Flotte) ou #pillars-launch-btn (Piliers), « LANCEMENT BLOQUÉ » / « VORTEX BLOQUÉ » tant qu'il est grisé.
-const CAPACITY = {'Grand Transporteur': 1e7, 'Petit Transporteur': 1e6, 'Testo Civil Transpo Destroy Def': 1e9, '>Lentus': 1e8};
+const CAPACITY = {'Grand Transporteur': 1e7, 'Petit Transporteur': 1e6, 'Transporteur II': 1e8, 'Testo Civil Transpo Destroy Def': 1e9, '>Lentus': 1e8};
 const RES3 = ['Fer', 'Cristal', 'Éther'];
 function trForm(p) {
   const units = p.units[METHOD()], f = ui.form, fleet = METHOD() === 'FLEET';

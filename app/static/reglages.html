@@ -132,7 +132,17 @@
             <label><span>Recherches</span><select id="op-researches" aria-label="Pilotage des recherches"></select><small></small></label>
             <label><span>Population</span><select id="op-populations" aria-label="Pilotage de la population"></select><small></small></label>
           </div>
-          <p>Les domaines confiés à Optimisation suivent les conseils finançables, même page fermée. Les interrupteurs et les horaires de <a href="#features">Fonctionnalités</a> restent prioritaires. Couper le pilotage redonne la main aux listes actives.</p>
+          <div class="op-fields">
+            <label>Début · Paris<input type="time" id="op-start" required></label>
+            <label>Fin · Paris<input type="time" id="op-end" required></label>
+            <label>Contrôle (min)<input id="op-interval" type="number" min="1" max="1440" required></label>
+          </div>
+          <p>Heures identiques pour toute la journée. Le bouton général et le planning du bot restent prioritaires. Les fonctions séparées gardent leurs propres listes et minuteurs. Elles reprennent si elles sont actives quand vous leur rendez la main.</p>
+          <div id="op-freight" class="op-pilot-line" hidden>
+            <label class="switch"><input id="op-fleet" type="checkbox" role="switch"> Transport spatial des ressources</label>
+            <label>Voyages par donneuse et par chantier<input type="number" id="op-trips" min="1" max="100" required></label>
+          </div>
+          <p id="op-fleet-note" hidden>Optimisation choisit les planètes et les transporteurs à quai si la flotte accélère le chantier. Les Piliers sont exclus.</p>
         </form>
         <div id="op-orders"></div>
         <details id="op-priority" hidden>
@@ -155,8 +165,8 @@
           <p>Le calcul utilise les derniers relevés du bot toutes les 5 secondes. « Relire le jeu » consulte les stocks puis l’inventaire. La lecture toutes les 5 minutes est facultative et s’arrête en quittant ce panneau. Les prix des mines se relèvent dans <a href="#constructions">Constructions</a>.</p>
           <p>Si un conseil indique « À confirmer », vérifiez les ressources en stock dans Empire › Inventaire. Un effectif à zéro permet de proposer un premier recrutement. Un effectif inconnu demande une nouvelle lecture.</p>
           <p>Le calcul compare les gains de production, les paliers proches, l’énergie, le stockage et les travaux prévus. En pilotage automatique, les ressources vont au chantier, puis à la recherche civile, puis au recrutement des domaines pilotés. Un ordre ponctuel passe avant ces choix.</p>
-          <p>Le bot relit le jeu à chaque passage. En cas de doute sur le solde, le niveau, la quantité ou la file, il attend. Les listes sont conservées. En pilotage de Population, les effectifs à atteindre comptent toujours, les lots fixes et MAX restent en attente.</p>
-          <p>Les besoins des Piliers et les objectifs chiffrés de Population passent avant les spécialistes, proposés par lots de 5 000 au plus. Les Soldats sont produits par la Caserne.</p>
+          <p>Le bot relit le jeu à chaque passage. En cas de doute sur le solde, le niveau, la quantité ou la file, il attend. Une fois le pilotage configuré, les listes séparées ne guident plus les décisions.</p>
+          <p>Les expéditions récentes et les ordres ponctuels guident le recrutement. Les spécialistes sont proposés par lots de 5 000 au plus.</p>
           <p>Estimations à vitesse de base, hors primes de faction, cases libres, réglages individuels des mines, butin futur et convois à venir. Vérifiez les files non suivies avant de lancer une action.</p>
         </details>
       </div>
@@ -184,6 +194,17 @@
         <div><p class="eyebrow">Économie</p><h2 id="cons-title">Constructions <span data-help-text="Monter des bâtiments jusqu&#x27;au niveau voulu, planète par planète.&#10;Chaque ligne dit « monter ce bâtiment jusqu&#x27;au niveau N » sur une planète (ou, pour une ancienne ligne, sur toutes les planètes visées). L&#x27;ordre de la liste est la priorité. Au titre de chaque planète, deux modes : Dès que les ressources suffisent (par défaut : le bot lance la première ligne qu&#x27;il peut payer) ou Ordre de la liste (le bot attend les ressources de la première ligne avant de lancer la suivante). Un clic sur le titre d&#x27;une planète masque ou réaffiche ses lignes. Une seule ligne par bâtiment et par planète ; la ligne d&#x27;une planète l&#x27;emporte sur une ligne « toutes les planètes » du même bâtiment. Quand la fonctionnalité est activée et le bot sur ON, il clique sur « Améliorer » et dépense les ressources du jeu : au plus une construction par planète et par passage.&#10;Le tableau « Niveaux actuels » montre le niveau de chaque bâtiment sur chaque planète, lu en une seule page du jeu (Empire › Inventaire, lecture seule) au début de chaque passage ou avec « Relever maintenant ». C&#x27;est par là qu&#x27;on ajoute des objectifs : le bouton +1 d&#x27;une case ajoute (ou monte) l&#x27;objectif de cette planète au niveau suivant ; chaque clic de plus l&#x27;augmente d&#x27;un niveau. Le +1 en début de ligne fait la même chose sur chaque planète (chacune à son niveau + 1). Une case jaune est sous son objectif (« 41 → 42 »), une case verte l&#x27;a atteint. Un clic sur la ligne « Industrie » ou « Infrastructures » masque ou réaffiche ses bâtiments. Une planète où tout ce qui est demandé est déjà atteint n&#x27;est plus visitée par le bot.&#10;Le choix « Planètes » ci-dessous ne concerne que les anciennes lignes « toutes les planètes »." data-help-wide></span></h2></div>
         <div class="fhead-slot" data-feature-head="constructions"></div>
       </header>
+      <details id="cons-once">
+        <summary>Donner un ordre ponctuel à Optimisation</summary>
+        <p>Priorité au prochain niveau sur une planète. Dès que le jeu confirme le lancement, Optimisation reprend la main. Votre liste reste inchangée.</p>
+        <form id="cons-priority" class="op-fields" autocomplete="off" hidden>
+          <label>Planète<select id="cons-world" required></select></label>
+          <label>Bâtiment<select id="cons-building" required></select></label>
+          <button type="submit" class="secondary">Donner la priorité</button>
+        </form>
+        <p role="status" id="cons-priority-note"></p>
+        <a href="#optimisation">Voir les priorités dans Optimisation</a>
+      </details>
       <h3>Planètes</h3>
       <div id="cons-planets" class="add-planets"></div>
       <h3>Liste d'objectifs</h3>

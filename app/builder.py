@@ -649,7 +649,7 @@ class ConstructionPass:
     def _pending_lines(self, planet: str, queue: list[dict], cards: dict) -> list[dict]:
         for line in queue:  # lignes déjà atteintes sur cette planète (retirées en fin de passage si c'est vrai partout)
             seen = cards.get(norm(self._labels[line["building"]]))
-            if seen is not None and seen[1].level is not None and seen[1].level >= line["level"]:
+            if not line.get("pilot") and seen is not None and seen[1].level is not None and seen[1].level >= line["level"]:
                 self._mark_reached(planet, [line])
         booking = self.bot.transporter.bookings.get(planet)
         if booking:
@@ -788,7 +788,7 @@ class ConstructionPass:
             self._unconfirmed += 1
             self.bot.log(f"Clic sur « Améliorer » fait ({sentence}) mais le débit des ressources n'a pas été constaté.", "warn", event=True, kind="attention")
             if self._unconfirmed >= UNCONFIRMED_LIMIT:
-                self.bot.scheduler.update("constructions", {"enabled": False})
+                optimisation_pass.suspend(self.bot, "constructions")
                 self.bot.log("Constructions désactivées : deux lancements de suite non confirmés. Vérifiez à l'écran avant de les réactiver.", "error", event=True, kind="attention")
                 raise Interrupted("désactivées après deux lancements non confirmés")
         return sentence

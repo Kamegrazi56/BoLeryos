@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import planning
 from .optimisation_rules import BUILD_COST, LABELS, SCIENCE_COST, UNIT_COST
 from .populations import MAX_AMOUNT
 
@@ -24,6 +25,16 @@ class Revision(BaseModel):
 class Selection(Revision):
     enabled: bool
     domains: list[Domain] = Field(max_length=3)
+    interval_minutes: int = Field(default=10, ge=1, le=1440)
+    start: str = Field(default="00:00", pattern=planning.HHMM.pattern)
+    end: str = Field(default="00:00", pattern=planning.HHMM.pattern)
+    fleet: bool = True
+    max_trips: int = Field(default=2, ge=1, le=100)
+
+    def schedule(self) -> dict:
+        slot = {"start": self.start, "end": self.end}
+        return {**planning.DEFAULT_SETTINGS, "enabled": self.start != self.end,
+                "days": {day: [slot] for day in planning.DAYS}}
 
     @model_validator(mode="after")
     def unique(self) -> Selection:
@@ -59,6 +70,7 @@ class Order(BaseModel):
 
 class Policy(Selection):
     orders: list[Order] = Field(default_factory=list, max_length=100)
+    suspended: list[Domain] = Field(default_factory=list, max_length=3)
 
     @model_validator(mode="after")
     def unambiguous(self) -> Policy:
@@ -74,6 +86,7 @@ class OptimisationControl:
         self.path = Path(data_dir) / "optimisation.json" if data_dir and Path(data_dir).is_dir() else None
         self.policy = Policy(revision=0, enabled=False, domains=[])
         self.error = False
+        self.deliveries: dict[str, dict] = {}
         if self.path and self.path.exists():
             try:
                 self.policy = Policy.model_validate_json(self.path.read_bytes())
@@ -81,11 +94,31 @@ class OptimisationControl:
                 # Une liste ancienne ne doit pas prendre le relais sur un fichier endommagé.
                 self.error = True
 
+    def migrate(self, store) -> None:
+        """Au premier démarrage, ne pas autoriser de nouvelles dépenses par effet de mise à jour."""
+        if not self.path or not self.policy.enabled or "interval_minutes" in self.policy.model_fields_set:
+            return
+        stopped = [fid for fid in self.policy.domains if not store.get(fid)["enabled"]]
+        try:
+            self.save(suspended=stopped, fleet=False)
+        except OSError:
+            self.error = True
+
     def manages(self, domain: str) -> bool:
         return self.policy.enabled and domain in self.policy.domains
 
+    def active(self, domain: str) -> bool:
+        return self.manages(domain) and not self.error and domain not in self.policy.suspended
+
+    def suspend(self, domain: Domain) -> None:
+        """Garder la liste séparée en sommeil même lors d'un arrêt de sécurité."""
+        try:
+            self.save(suspended=list(dict.fromkeys([*self.policy.suspended, domain])))
+        except OSError:
+            self.error = True
+
     def priorities(self) -> dict[str, Order]:
-        return {o.planet: o for o in self.policy.orders if self.manages(o.domain)}
+        return {o.planet: o for o in self.policy.orders if self.active(o.domain)}
 
     def save(self, **changes) -> None:
         data = self.policy.model_dump() | changes
@@ -94,6 +127,7 @@ class OptimisationControl:
         if self.path:
             self._write(policy)
         self.policy, self.error = policy, False
+        self.deliveries = {k: v for k, v in self.deliveries.items() if v["shipments"]}
 
     def _write(self, policy: Policy) -> None:
         assert self.path is not None
@@ -117,6 +151,7 @@ class OptimisationControl:
         return {
             **self.policy.model_dump(), "error": self.error, "persistent": bool(self.path),
             "bot_on": bot.scheduler.on,
+            "paused": next((bot.feature_pause(fid) for fid in self.policy.domains if self.active(fid)), None),
             "features": {fid: bot.scheduler.store.get(fid)["enabled"] for fid in CATALOG},
             "catalog": {fid: {k: LABELS[k] for k in items} for fid, items in CATALOG.items()},
         }
