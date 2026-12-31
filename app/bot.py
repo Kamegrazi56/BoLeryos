@@ -1317,6 +1317,7 @@ class BotSession:
         context, self._context = self._context, None
         self._page = None
         self.api_session = None  # le jeton du contexte fermé ne doit pas survivre
+        self.api_engine.clear_cache()
         self.action_log.clear()
         if context is not None:
             try:

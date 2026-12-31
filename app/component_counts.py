@@ -1,9 +1,6 @@
 """Effectifs de composants de chaque planète, pour le tableau de l'onglet Composants.
 
-Contrairement aux bâtiments, aux recherches et aux populations, les composants ne figurent pas dans Empire › Inventaire (relevé
-sur le vrai jeu le 2026-11-15) : le seul endroit où le jeu affiche leur effectif (« ×N ») est l'onglet « Composants » du Chantier
-spatial, planète par planète. Le bot les note donc à chaque planète qu'il visite pendant un passage, et le bouton « Relever
-maintenant » les relit toutes, sans rien produire. Dernier relevé gardé dans `<data_dir>/component_counts.json`.
+Un relevé direct remplace tout le tableau. La lecture de secours relève les cartes planète par planète.
 """
 
 from __future__ import annotations
@@ -62,6 +59,11 @@ class ComponentCounts:
     def set_planet(self, planet: str, counts: dict[str, int], source: str) -> None:
         """Remplace les effectifs d'UNE planète (les autres planètes gardent leur dernier relevé)."""
         self._data = {"counts": {**self._data["counts"], planet: dict(counts)}, "read_at": time.time(), "source": source, "error": ""}
+        self._save()
+
+    def set_all(self, counts: dict[str, dict[str, int]], source: str) -> None:
+        """Même date pour toutes les planètes de la réponse, sans garder d'anciennes colonnes."""
+        self._data = {"counts": copy.deepcopy(counts), "read_at": time.time(), "source": source, "error": ""}
         self._save()
 
     def set_error(self, message: str) -> None:

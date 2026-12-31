@@ -19,6 +19,7 @@ from datetime import datetime
 
 from . import human, optimisation_pass
 from .builder import COOLDOWN_EXTRA_SECONDS, COOLDOWN_MARGIN, UNCONFIRMED_LIMIT, Card, ConstructionPass
+from .economy_state import pending_until
 from .numbers import norm
 from .planets import GameUiError, Interrupted
 from .planning import TIMEZONE
@@ -173,17 +174,30 @@ class ResearchPass(ConstructionPass):
         if remaining > 0:
             return f"une recherche est en cours (encore environ {int(remaining // 60) + 1} min), rien à lancer"
         try:
-            await self._refresh_inventory()  # niveaux de recherche à jour pour l'onglet (un échec n'empêche pas le lancement)
-            launched = await self._attempt(planet, settings["queue"])
+            fresh = await self._refresh_inventory()
+            queue = self._pending_research(settings["queue"], fresh)
+            launched = await self._attempt(planet, queue) if queue and self._busy_until <= time.monotonic() else None
         except Interrupted as exc:
             return f"interrompu ({exc})"
         except GameUiError as exc:
             self.bot.log(f"Recherches : {exc}.", "warn", event=True, kind="failure")
             return f"arrêté ({exc})"
-        if launched is None and self.next_due() is not None:  # le jeu montre une recherche en cours : rien d'autre à tenter
+        if launched is None and self._busy_until > time.monotonic():
             remaining = self._busy_until - time.monotonic()
             return f"une recherche est en cours (encore environ {int(remaining // 60) + 1} min), rien à lancer"
         return launched or "rien à lancer (recherches de la liste terminées, verrouillées ou trop chères)"
+
+    def _pending_research(self, queue: list[dict], fresh: list[dict] | None) -> list[dict]:
+        """Les niveaux sont communs à l'empire. Une recherche en cours ne vaut pas un niveau acquis."""
+        if not fresh or self.bot.engine.kind != "hybrid":
+            return queue
+        now = time.time()
+        if end := max((pending_until(row, "tech", now) or 0 for row in fresh), default=0):
+            self._set_busy(end)
+        tech = self.bot.inventory.get()["researches"]
+        finished = [(ln["research"], ln["level"]) for ln in queue if tech.get(ln["research"], -1) >= ln["level"]]
+        self._record_finished(queue, finished)
+        return [ln for ln in queue if (ln["research"], ln["level"]) not in finished]
 
     # ------------------------------------------------------------------ minuteur : fin de la recherche en cours
     def _set_busy(self, end: float) -> None:
@@ -240,8 +254,7 @@ class ResearchPass(ConstructionPass):
             for ln in queue
             if (e := found.get(norm(self._labels[ln["research"]]))) is not None and e[1].level is not None and e[1].level >= ln["level"]
         ]
-        for research, level in self._drop_finished(queue, finished):
-            self.bot.log(f"Recherche : {self._labels[research]} a atteint le niveau {level}, ligne retirée de la liste.", event=True, kind="launch")
+        self._record_finished(queue, finished)
         queue = [ln for ln in queue if (ln["research"], ln["level"]) not in set(finished)]
         for line in queue:  # ordre de la liste = priorité
             label = self._labels[line["research"]]
@@ -258,6 +271,10 @@ class ResearchPass(ConstructionPass):
                 continue
             return await self._launch_research(planet, label, tab, card, line.get("pilot"))
         return None
+
+    def _record_finished(self, queue: list[dict], finished: list[tuple[str, int]]) -> None:
+        for research, level in self._drop_finished(queue, finished):
+            self.bot.log(f"Recherche : {self._labels[research]} a atteint le niveau {level}, ligne retirée de la liste.", event=True, kind="launch")
 
     def _drop_finished(self, queue: list[dict], finished: list[tuple[str, int]]) -> list:
         if not finished or any(line.get("pilot") for line in queue):

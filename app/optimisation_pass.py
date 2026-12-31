@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from playwright.async_api import Error as PlaywrightError
 
+from .engine import economic_read
 from .features import IncompletePass
 from .numbers import norm
 from .optimisation_control import CATALOG
@@ -173,12 +174,15 @@ def _choices(plan: dict, domain: str) -> Iterator[tuple[dict, dict]]:
 async def _fresh_plan(bot: BotSession, domain: str) -> dict:
     revision = bot.optimisation.policy.revision
     _check(bot, domain, revision)
-    scan = await bot.supervisor.scan_locked("optimisation")
-    if scan["error"] or not scan["planets"]:
-        raise GameUiError("relevé des planètes indisponible")
-    _check(bot, domain, revision)
-    if not await bot.inventory_reader.update("optimisation"):
-        raise GameUiError("inventaire indisponible")
+    # Les mineurs déterminent la production, les scientifiques la vitesse du laboratoire.
+    units = None if domain == "populations" else frozenset(("mineur", "scientifique"))
+    with economic_read(bot.engine, units=units):
+        scan = await bot.supervisor.scan_locked("optimisation")
+        if scan["error"] or not scan["planets"]:
+            raise GameUiError("relevé des planètes indisponible")
+        _check(bot, domain, revision)
+        if not await bot.inventory_reader.update("optimisation"):
+            raise GameUiError("inventaire indisponible")
     _check(bot, domain, revision)
     inventory = bot.inventory.get()
     seen = {p["name"]: p.get("coords") for p in scan["planets"]}

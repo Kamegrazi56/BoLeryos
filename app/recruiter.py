@@ -267,11 +267,6 @@ class PopulationPass(ConstructionPass):
             ln["mode"] == "target" and known.get(ln["population"]) is not None and known[ln["population"]] >= ln["amount"] for ln in lines
         )
 
-    async def _refresh_inventory(self) -> list[dict] | None:
-        """Relève l'inventaire de l'empire (une seule page). Un échec n'arrête pas le recrutement : toutes les planètes sont visitées."""
-        reader = getattr(self.bot, "inventory_reader", None)
-        return await reader.update("passage") if reader is not None else None
-
     async def run_pass(self) -> str:
         if optimisation_pass.automatic(self.bot, "populations"):
             return await optimisation_pass.run(self.bot, "populations")
@@ -286,7 +281,8 @@ class PopulationPass(ConstructionPass):
     async def _run_list(self, queue: list[dict], planets: list[str]) -> str:
         report = Report()
         try:
-            inventory = await self._refresh_inventory()
+            units = frozenset(line["population"] for line in queue if line["mode"] == "target")
+            inventory = await self._refresh_inventory(units)
             for planet in planets:
                 if optimisation_pass.list_paused(self.bot, "populations", planet):
                     continue

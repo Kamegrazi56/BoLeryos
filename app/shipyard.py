@@ -20,6 +20,7 @@ from . import human
 from .builder import ConstructionPass
 from .component_counts import ComponentCounts, counts_from_cards
 from .components import COMPONENT_LABELS
+from .economy_state import Production
 from .numbers import norm
 from .planets import GameUiError, Interrupted
 from .quantity_pass import CLEAR_MARK_JS, TARGET_ATTRIBUTE, QuantityPass
@@ -192,9 +193,14 @@ class ComponentPass(QuantityPass):
         if counts:
             self.counts.set_planet(planet, counts, "passage")
 
+    async def _direct(self, source: str) -> Production | None:
+        data = await super()._direct(source)
+        if data is not None and self.counts is not None:
+            self.counts.set_all(data.counts, source)
+        return data
+
     async def survey(self, source: str) -> dict:
-        """Relevé à la demande : visite chaque planète du scan, lit les cartes et note les effectifs, sans rien produire.
-        Ne lève jamais : un échec est gardé dans `error` (les effectifs déjà connus restent)."""
+        """Relève les stocks en une fois ou par planète. Un échec conserve les effectifs déjà connus."""
         if self.counts is None or self.reading:
             return self.counts.get() if self.counts is not None else {}
         busy = "une fonctionnalité est en cours, réessayez dans un instant" if self.bot.work.locked() else None
@@ -205,8 +211,9 @@ class ComponentPass(QuantityPass):
         self.reading = True
         try:
             async with self.bot.work:  # jamais en même temps qu'un passage de fonctionnalité
-                await self._survey(source)
-        except Interrupted as exc:
+                if await self._direct(source) is None:
+                    await self._survey(source)
+        except (Interrupted, GameUiError) as exc:
             self.counts.set_error(f"Relevé impossible : {exc}")
         finally:
             self.reading = False

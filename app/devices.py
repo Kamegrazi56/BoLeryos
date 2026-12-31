@@ -86,10 +86,9 @@ class DevicePass(ComponentPass):
         super().__init__(bot, store, counts, DEVICE_LABELS)
         self._away: dict[tuple[str, str], int] | None = {}  # (planète, nom normalisé) → partis en exploration ; None : illisible
 
-    async def run_pass(self) -> str:
-        if any(line["mode"] == "target" for line in self.store.get()["queue"]):
+    async def _prepare(self, visits: dict[str, list[dict]]) -> None:
+        if any(line["mode"] == "target" for lines in visits.values() for line in lines):
             await self._read_away()
-        return await super().run_pass()
 
     async def _read_away(self) -> None:
         """Relève les appareils partis en exploration avant de compléter un minimum. Échec : les minimums attendent ce passage."""

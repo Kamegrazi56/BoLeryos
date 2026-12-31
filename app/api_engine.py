@@ -17,6 +17,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .economy_state import (
+    Production, checked_planets, integer, model_names, production, queue_ends, research_levels,
+)
 from .planets import GameUiError, PlanetInfo
 
 API_HOST_RE = re.compile(r"^https://([a-z0-9-]+)-api\.aleryos\.com$")
@@ -48,19 +51,28 @@ def universe_of(base_url: str) -> str:
 def planet_infos(state: dict) -> list[PlanetInfo]:
     """Planètes du joueur : nom, coordonnées (adresse spatiale), stocks de Fer, Cristal, Éther."""
     out = []
-    for planet in state.get("planets") or []:
-        res = planet.get("resources") or {}
-        coords = (planet.get("spatialLocation") or {}).get("address") or ""
+    for planet in checked_planets(state):
+        res = planet.get("resources")
+        if not isinstance(res, dict):
+            raise GameUiError("ressources de la planète absentes")
+        coords = planet["spatialLocation"]["address"]
         stocks = (_number(res.get("fer")), _number(res.get("cristal")), _number(res.get("ether")))
+        if None in stocks:
+            raise GameUiError("stocks de la planète incomplets")
         out.append(PlanetInfo(str(planet.get("name") or ""), str(coords), stocks, stock_source="api"))
     return [p for p in out if p.name]
 
 
 def model_infos(state: dict) -> list[dict]:
     """Modèles de vaisseaux du joueur, avec l'effectif de la planète active (comme la page Assemblages du jeu)."""
-    planets = state.get("planets") or []
-    active = next((p for p in planets if p.get("id") == state.get("activePlanetId")), planets[0] if planets else {})
-    ships = active.get("ships") or {}
+    planets = checked_planets(state)
+    active = next((p for p in planets if p.get("id") and p["id"] == state.get("activePlanetId")), None)
+    if not active or not isinstance(active.get("ships"), dict):
+        raise GameUiError("planète active ou effectifs des vaisseaux indisponibles")
+    ships = active["ships"]
+    models = model_names(planets)
+    if not any("shipModels" in p for p in planets) or any(not integer(ships.get(mid, 0)) for mid in models):
+        raise GameUiError("modèles ou effectifs des vaisseaux illisibles")
     return [
         {"name": str(m["name"]), "kind": _kind(m.get("role"), m.get("kind")), "owned": _count(ships.get(mid)),
          "planet": str(active.get("name") or ""), "role": str(m.get("role") or ""), "access": str(m.get("access") or "")}
@@ -102,7 +114,7 @@ def _unit_counts(raw: object) -> dict[str, int]:
     if not isinstance(raw, dict):
         return {}
     return {UNIT_IDS[k]: int(v) for k, v in raw.items()
-            if k in UNIT_IDS and type(v) in (int, float) and 0 <= v <= 10**18 and v == int(v)}
+            if k in UNIT_IDS and integer(v)}
 
 
 def inventory_planets(state: dict) -> list[dict]:
@@ -110,16 +122,28 @@ def inventory_planets(state: dict) -> list[dict]:
     out = []
     for planet in state.get("planets") or []:
         # Le jeu n'indique pas les bâtiments jamais construits : niveau 0 (comme la page Inventaire).
-        levels = dict.fromkeys(BUILDING_IDS.values(), 0)
-        levels.update({BUILDING_IDS[k]: _count(v) for k, v in (planet.get("buildings") or {}).items() if k in BUILDING_IDS})
+        buildings = planet.get("buildings")
+        levels = {}
+        if isinstance(buildings, dict):
+            levels = {label: int(buildings.get(key, 0)) for key, label in BUILDING_IDS.items()
+                      if integer(buildings.get(key, 0), 500)}
         units = _unit_counts(planet.get("groundUnits"))
         coords = (planet.get("spatialLocation") or {}).get("address") or ""
-        out.append({"name": str(planet.get("name") or ""), "coords": str(coords), "levels": levels, "units": units})
+        row = {"name": str(planet.get("name") or ""), "coords": str(coords), "levels": levels, "units": units}
+        resources = planet.get("resources")
+        if isinstance(resources, dict):
+            stocks = {key: _number(resources.get(key)) for key in ("fer", "cristal", "ether")}
+            if None not in stocks.values():
+                row["stocks"] = stocks
+        # Les travaux actifs peuvent être fournis séparément de la file générale.
+        if ends := queue_ends(planet):
+            row["queue_ends"] = ends
+        out.append(row)
     return [p for p in out if p["name"]]
 
 
 def _number(value) -> float | None:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    return float(value) if type(value) in (int, float) and 0 <= value <= 10**18 else None
 
 
 def _count(value) -> int:
@@ -138,6 +162,10 @@ def _kind(*raws) -> str:
     return str(raws[0] or "") if raws else ""
 
 
+class SessionChanged(GameUiError):
+    """Un relevé interrompu par un changement de session ne doit pas reprendre sur un autre compte."""
+
+
 class ApiEngine:
     """Lecture de l'état par `POST /join`, avec la session du navigateur de l'instance."""
 
@@ -146,27 +174,47 @@ class ApiEngine:
     def __init__(self, bot, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.bot = bot
         self._transport = transport
-        self._cache: tuple[float, dict] | None = None
+        self._cache: tuple[float, dict, dict] | None = None
 
     def supports(self, feature_id: str) -> bool:
         return False  # lecture seule pour l'instant
+
+    def clear_cache(self) -> None:
+        self._cache = None
 
     def _session(self) -> tuple[str, dict[str, str]]:
         session = getattr(self.bot, "api_session", None)
         if not session:
             raise GameUiError("aucune session du jeu à reprendre : connectez-vous et entrez dans l'univers")
+        slug = universe_of(session["base"])
+        page = getattr(self.bot, "_page", None)
+        if not slug or (page is not None and (page.is_closed() or
+                not urlsplit(page.url).path.startswith(f"/game/{slug}/"))):
+            raise SessionChanged("la session de lecture ne correspond pas à l’univers affiché")
         return session["base"], dict(session["headers"])
 
+    def _check_session(self, base: str, headers: dict[str, str]) -> None:
+        if not self.bot.api_session:
+            raise SessionChanged("session fermée pendant le relevé")
+        current, current_headers = self._session()
+        if current != base or current_headers.get("authorization") != headers.get("authorization"):
+            raise SessionChanged("session modifiée pendant le relevé")
+
     async def state(self, fresh: bool = False) -> dict:
-        if not fresh and self._cache and time.monotonic() - self._cache[0] < STATE_CACHE_SECONDS:
-            return self._cache[1]
         base, headers = self._session()
+        session = self.bot.api_session
+        if (not fresh and self._cache and self._cache[2] is session
+                and time.monotonic() - self._cache[0] < STATE_CACHE_SECONDS):
+            return self._cache[1]
+        self._cache = None
         headers["content-type"] = "application/json"
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._transport) as client:
                 response = await client.post(f"{base}/join", headers=headers, json={})
         except httpx.HTTPError as exc:
+            self._check_session(base, headers)
             raise GameUiError(f"l'API du jeu ne répond pas ({type(exc).__name__})") from exc
+        self._check_session(base, headers)
         if response.status_code in (401, 403):
             raise GameUiError("l'API du jeu refuse la session (jeton expiré : la page doit se reconnecter)")
         if response.status_code != 200:
@@ -177,14 +225,11 @@ class ApiEngine:
             raise GameUiError("réponse de l'API illisible") from exc
         if not isinstance(state, dict):
             raise GameUiError("réponse de l'API illisible")
-        self._cache = (time.monotonic(), state)
+        self._cache = (time.monotonic(), state, session)
         return state
 
     async def scan_planets(self) -> list[PlanetInfo]:
-        planets = planet_infos(await self.state(fresh=True))
-        if not planets:
-            raise GameUiError("l'API n'a renvoyé aucune planète")
-        return planets
+        return planet_infos(await self.state(fresh=True))
 
     async def scan_models(self) -> list[dict]:
         return model_infos(await self.state(fresh=True))
@@ -193,10 +238,17 @@ class ApiEngine:
         return crew_model_infos(await self.state(fresh=True))
 
     async def read_inventory(self) -> tuple[list[dict], dict[str, int]]:
-        planets = inventory_planets(await self.state(fresh=True))
-        if not planets:
-            raise GameUiError("l'API n'a renvoyé aucune planète")
-        return planets, {}  # niveaux de recherche : correspondance avec l'état du jeu pas encore établie
+        state = await self.state(fresh=True)
+        checked_planets(state)
+        return inventory_planets(state), research_levels(state)
+
+    async def scan_economy(self) -> tuple[list[PlanetInfo], tuple[list[dict], dict[str, int]]]:
+        """Les stocks et l'inventaire d'une décision proviennent de la même réponse."""
+        state = await self.state(fresh=True)
+        return planet_infos(state), (inventory_planets(state), research_levels(state))
+
+    async def read_production(self, feature: str, known: list[dict]) -> Production:
+        return production(await self.state(fresh=True), feature, known)
 
 
 def api_session_from_request(url: str, headers: dict[str, str]) -> dict | None:

@@ -19,6 +19,7 @@ import time
 from . import builder, human
 from .dialogs import click_launch
 from .builder import COOLDOWN_EXTRA_SECONDS, COOLDOWN_MARGIN, UNCONFIRMED_LIMIT, ConstructionPass
+from .economy_state import Production
 from .numbers import norm
 from .planets import GameUiError, Interrupted
 from .quantities import LineSettings, applies_to
@@ -105,6 +106,63 @@ class QuantityPass(ConstructionPass):
     async def _observe(self, planet: str) -> None:
         """Appelé à chaque planète visitée, page à jour, avant toute production. Rien par défaut (les composants notent leur effectif)."""
 
+    async def _direct(self, source: str) -> Production | None:
+        engine = self.bot.engine
+        if engine.kind not in ("hybrid", "api"):
+            return None
+        await self._guard()
+        data = await engine.read_production(self.feature_id, self.bot.supervisor.scanned_planets)
+        await self._guard()
+        if data is not None:
+            self.bot.log(f"{self.title} · lecture directe ({source}) sur {len(data.counts)} planète(s).",
+                         event=source == "manuel")
+        return data
+
+    def _needs_visit(self, planet: str, line: dict, data: Production | None) -> bool:
+        if data is None or line["mode"] != "target":
+            return True
+        item = line["item"]
+        owned = data.counts.get(planet, {}).get(item)
+        if owned is not None and owned >= line["amount"]:
+            self.store.mark_done(line, planet)
+            return False
+        # Le stock est distinct de la file. Ne pas clôturer l'objectif sur une production encore en cours.
+        if (planet, item) in data.queued:
+            self.bot.log(f"{self.title} · {self.label(line)} en production sur {planet}, minimum à revérifier.")
+            return False
+        return True
+
+    async def _prepare(self, visits: dict[str, list[dict]]) -> None:
+        """Compléments éventuels avant les contrôles de lancement."""
+
+    async def _visits(self, planets: list[str], queue: list[dict], report: Report) -> None:
+        data = await self._direct("passage")
+        visits: dict[str, list[dict]] = {}
+        for planet in planets:
+            for line in self._lines_for(planet, queue):
+                if self._cooldown.get((planet, line["item"]), 0) > time.monotonic() or self.store.is_done(line, planet):
+                    continue
+                if self._needs_visit(planet, line, data):
+                    visits.setdefault(planet, []).append(line)
+                else:
+                    report.idle += 1
+        await self._prepare(visits)
+        for planet, due in visits.items():
+            await self._open_yard()
+            await self._select_planet(planet)
+            await self._settle(planet, self._cards_signature)
+            if data is None:
+                await self._observe(planet)
+            for line in due:
+                outcome = await self._line(planet, line)
+                if outcome is None:
+                    report.idle += 1
+                else:
+                    report.launched.append(outcome)
+                    if line["mode"] != "target":
+                        self.store.mark_done(line, planet)
+            await self._remember(planet, self._cards_signature)
+
     async def run_pass(self) -> str:
         queue = self.store.get()["queue"]
         if not queue:
@@ -114,28 +172,7 @@ class QuantityPass(ConstructionPass):
             return "aucune planète connue : lancez un scan des planètes (Réglages › Compte et univers)"
         report = Report()
         try:
-            for planet in planets:
-                now = time.monotonic()
-                due = [
-                    ln
-                    for ln in self._lines_for(planet, queue)
-                    if self._cooldown.get((planet, ln["item"]), 0.0) <= now and not self.store.is_done(ln, planet)
-                ]
-                if not due:
-                    continue
-                await self._open_yard()
-                await self._select_planet(planet)
-                await self._settle(planet, self._cards_signature)
-                await self._observe(planet)
-                for line in due:
-                    outcome = await self._line(planet, line)
-                    if outcome is None:
-                        report.idle += 1
-                    else:
-                        report.launched.append(outcome)
-                        if line["mode"] != "target":  # « une seule fois » : ne recommence plus sur cette planète
-                            self.store.mark_done(line, planet)
-                await self._remember(planet, self._cards_signature)
+            await self._visits(planets, queue, report)
         except Interrupted as exc:
             return self._report(report, f"interrompu ({exc})")
         except GameUiError as exc:

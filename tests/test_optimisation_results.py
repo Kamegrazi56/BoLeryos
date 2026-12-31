@@ -126,7 +126,9 @@ def test_browser_fallback_and_insufficient_funds_are_normal(game_client: TestCli
 
     assert game_client.portal.call(bot.scheduler.step)
     outcome = _result(game_client, BUILD)
-    assert refused.await_count == 2 and outcome["last_ok"], outcome["last_result"]
+    # Un seul refus suffit pour basculer le scan ET l'inventaire sur le navigateur.
+    refused.assert_awaited_once_with(fresh=True)
+    assert outcome["last_ok"], outcome["last_result"]
     assert "aucun ordre" in outcome["last_result"] and not game.actions()
     assert all(row["building"]["status"] == "À financer" for row in game_client.get(URL).json()["planets"])
 

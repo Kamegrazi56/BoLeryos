@@ -17,6 +17,12 @@ Source : enregistrement de structure du bot (page Écran › « Exploration de l
 ### Forme de `state.planets[]` (13 planètes sur le compte d'essai)
 `id, name, type, biome, level, ships{<modèle>: n}, slots, defenses{…9 types}, settings{productionRatio}, buildings{chantierSpatial, mineFer, caserne, hangarFer, centreRecherche, usineRobot, institutFormation, hangarCristal, matriceCoalescence, extracteurCristal, terraformeur, cuveEther, resonanceTower, centraleEnergetique, synthetiseurEther}, resources{fer, cristal, ether, astrium, energy}, components{…}`, files de production.
 
+### Lecture économique en mode hybride
+
+Le relevé `/join` fournit `state.techs` pour tout l’empire. Chaque planète fournit `resources`, `buildings`, `groundUnits`, `specialUnits`, `components` et `ships`. Les clés de `ships` correspondent aux identifiants de `shipModels`. Le scan utilise `state.activePlanetId` pour les quantités affichées. Les entrées de `constructionQueue` portent un type et un identifiant. Leur `finishTime` est en millisecondes.
+
+Un refus, y compris HTTP 423, pendant la préparation d’une décision d’Optimisation déclenche une seule bascule vers le navigateur pour le scan et l’inventaire. La décision suivante redemande l’état de l’univers. Le bot ne sollicite pas `/resolve` pour cette lecture. Les tarifs et le maximum réellement payable restent contrôlés sur les cartes avant un ordre.
+
 ## WebSocket : `wss://<slug>-api.aleryos.com/ws`
 Envoyés : `{type:"AUTH_INIT", token, clientContractVersion}` puis `{type:"ACTION", action, requestId, payload}`.
 Reçus : `AUTH_OK {playerId, universeId, topology{universeId, topologyId, manifestHash, geometryVersion}}`, `STATE_UPDATE {universeId, timestamp, state}`.

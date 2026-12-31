@@ -7,6 +7,7 @@ from collections import Counter
 from math import isclose
 from typing import TYPE_CHECKING
 
+from .economy_state import pending_until
 from .explorations import plans
 from .optimisation import Activity, advise
 from .optimisation_rules import (
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
     from .bot import BotSession
 
 
-def _activity(bot: BotSession, tech: dict, now: float) -> Activity:
+def _activity(bot: BotSession, tech: dict, now: float, inventory: dict) -> Activity:
     seen = bot.slots.seen()
     full = (is_fresh(seen.get("at"), 3600, now) and valid(seen.get("max")) and valid(seen.get("active"))
             and 0 < seen["max"] <= seen["active"])
@@ -39,6 +40,8 @@ def _activity(bot: BotSession, tech: dict, now: float) -> Activity:
     priority_lab = next((o.planet for o in control.priorities().values() if o.domain == "researches"), "")
     end = control.readings.science_end
     science_end = end if end and end > now else bot.researcher.next_due()
+    if not inventory["error"] and is_fresh(inventory["read_at"], 300, now):
+        science_end = max((pending_until(r, "tech", now) or 0 for r in inventory["planets"]), default=0) or science_end
     return Activity(
         minings=sum(1 for m in bot.minings.tracked() if m.get("phase") in ("aller", "extraction", "retour")
                     and (not m.get("end") or valid(m["end"]) and m["end"] > now)),
@@ -185,6 +188,9 @@ def _planets(bot: BotSession, scan: dict, inventory: dict, roi: dict, now: float
         _troops(bot, p, troops)
         if matched:
             _apply_readings(bot, p, row.get("coords", ""), now)
+            if not inventory["error"] and is_fresh(inventory["read_at"], 300, now):
+                p.building_end = pending_until(row, "building", now) or p.building_end
+                p.training |= bool(pending_until(row, "unit", now))
         p.priority = priorities.get(name)
         p.single_plant = bot.optimisation.manages("constructions") and not p.buildings.get("centrale-a-impulsion")
         if p.priority and p.priority.domain == "populations":
@@ -217,7 +223,7 @@ def snapshot(bot: BotSession) -> dict:
     scan, inventory, roi = bot.supervisor.scan_summary(), bot.inventory.get(), bot.roi.get()
     planets = _planets(bot, scan, inventory, roi, now)
     tech = levels(inventory["researches"]) if any(p.buildings for p in planets) else {}
-    activity = _activity(bot, tech, now)
+    activity = _activity(bot, tech, now, inventory)
     result = advise(planets, tech, activity)
     for row, p in zip(result["planets"], planets):
         row["levels"] = p.buildings

@@ -5,14 +5,8 @@ Un passage (`run_pass`) :
   PREMIÈRE ligne (ordre de priorité) dont le niveau actuel est sous le niveau cible et dont le bouton « Améliorer » est
   actif, clique UNE fois, et vérifie que les ressources ont été débitées. Au plus une construction par planète et par passage.
 
-Minuteur par planète : le jeu affiche l'heure de fin de la file de chaque planète (« FILE D'ATTENTE (HH:MM:SS) », voir
-queue_clock.py). Le bot la retient (`_states`) : aucun nouveau lancement avant cette heure, mais les dons restent possibles. L'ordonnanceur
-repasse à la plus proche fin (`next_due`). Une planète qui ne peut pas payer reste sur le minuteur du joueur (`needs_loop`),
-sauf si le bot lui a envoyé un transport : on repasse alors à l'arrivée de celui-ci.
-
-Garde-fous : un seul clic par bâtiment tant que sa construction n'est pas censée être finie (durée lue sur la carte),
-arrêt immédiat si le contrôle manuel s'active, et désactivation de la fonctionnalité après deux lancements de suite
-dont le débit n'a pas pu être confirmé.
+Le minuteur tient compte des files du jeu et des transports attendus.
+Le contrôle manuel interrompt le passage. Deux débits incertains consécutifs désactivent la fonction.
 """
 
 from __future__ import annotations
@@ -25,6 +19,8 @@ from playwright.async_api import Error as PlaywrightError
 
 from . import hangars, human, interruptions, optimisation_pass
 from .constructions import BUILDINGS, MODE_ORDER, mode_of
+from .economy_state import pending_until
+from .engine import economic_read
 from .durations import parse_duration  # noqa: F401 - réexporté : d'autres modules l'importent d'ici
 from .numbers import norm, parse_amount
 from .diagnostics import disabled_reason
@@ -488,6 +484,9 @@ class ConstructionPass:
         self._states = {p: st for p, st in self._states.items() if p in lines and lines[p]}  # planète retirée des réglages : oubliée
         try:
             fresh = await self._refresh_inventory()
+            for row in fresh or []:
+                if lines.get(row["name"]) and not self._occupied(row["name"]) and (end := pending_until(row, "building", time.time())):
+                    self._note(row["name"], end=end)
             self.bot.transporter.begin(lines, fresh)
             satisfied = self._satisfied(lines, fresh)
             for planet in planets:
@@ -556,12 +555,13 @@ class ConstructionPass:
             hour = datetime.fromtimestamp(end or estimate, TIMEZONE)
             self.bot.log(f"Construction lancée : {sentence} ({label} {hour:%H:%M:%S}).", event=True, kind="launch")
 
-    async def _refresh_inventory(self) -> list[dict] | None:
-        """Relève l'inventaire de l'empire (une seule page) : tableau de l'onglet Constructions, et choix des planètes à visiter.
-        Un échec de ce relevé n'arrête pas les constructions : il est noté dans l'inventaire (None) et toutes les planètes
-        sont visitées comme avant."""
+    async def _refresh_inventory(self, units: frozenset[str] = frozenset()) -> list[dict] | None:
+        """Relève les niveaux et, si la liste en dépend, les effectifs à comparer aux objectifs."""
         reader = getattr(self.bot, "inventory_reader", None)
-        return await reader.update("passage") if reader is not None else None
+        if reader is not None:
+            with economic_read(self.bot.engine, units=units):
+                return await reader.update("passage")
+        return None
 
     @staticmethod
     def _key(line: dict) -> tuple[str, str]:
