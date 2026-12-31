@@ -5,6 +5,7 @@
   const panel = document.getElementById("panel-optimisation");
   const filter = get("filter");
   const scan = get("scan");
+  const run = get("run");
   const follow = get("follow");
   const format = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 });
   const resources = { fer: "Fer", cristal: "Cristal", ether: "Éther" };
@@ -117,14 +118,28 @@
   }
 
   const age = value => value ? ago(value).toLocaleLowerCase("fr") : "indisponibles";
+  function actions(data) {
+    scan.disabled = data.reading || Boolean(data.read_blocked);
+    scan.title = data.read_blocked || "Actualiser les stocks, l’inventaire, les files et les prix sans dépenser";
+    run.disabled = data.reading || Boolean(data.run_blocked);
+    const help = data.run_blocked || "Un passage peut dépenser des ressources pour les fonctions activées dans Optimisation.";
+    run.title = help;
+    displayMessage("run-help", data.read_blocked || help);
+  }
+
   async function update() {
-    if (!visible() || reading || pending || controls.busy()) return;
+    if (!visible() || pending || controls.busy()) return;
     const controller = new AbortController();
     pending = controller;
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
       const data = await request("/api/optimisation", { signal: controller.signal });
       if (!visible() || pending !== controller) return;
+      if (reading || data.progress) {
+        scan.disabled = run.disabled = true;
+        if (data.progress) displayMessage("run-help", data.progress);
+        return;
+      }
       const key = JSON.stringify(data);
       if (key !== signature) {
         latest = data;
@@ -133,16 +148,18 @@
         signature = key;
       }
       displayMessage("error", "");
-      displayMessage("warning", data.warnings.join(" "));
+      const estimate = data.estimates ? "Certains coûts restent estimés. Consultez le détail des prix." : "";
+      displayMessage("warning", [...data.warnings, estimate].join(" ").trim());
       displayMessage("time", data.reading ? "Relevé en cours…" :
         "Stocks " + age(data.stocks_at) + " · Inventaire " + (data.inventory_at ? age(data.inventory_at) : "indisponible")
-        + " · Prix des mines " + age(data.prices_at));
-      scan.disabled = data.reading;
+        + " · Prix des mines " + age(data.prices_at) + " · Autres prix " + age(data.cards_at));
+      actions(data);
     } catch {
       if (pending !== controller) return;
       displayMessage("error", "Calcul indisponible. Nouvelle tentative dans 5 secondes.");
       displayMessage("time", latest ? "Derniers conseils conservés" : "En attente du bot");
-      scan.disabled = false;
+      run.disabled = true;
+      scan.disabled = reading;
     } finally {
       clearTimeout(timer);
       if (pending === controller) pending = null;
@@ -154,31 +171,52 @@
     pending = null;
   }
 
-  async function readGame() {
-    if (reading || !visible() || scan.disabled || controls.busy()) return;
+  const labels = { constructions: "Constructions", researches: "Recherches", populations: "Population" };
+  function confirmRun(control) {
+    const domains = control.domains.filter(id => !control.suspended.includes(id)).map(id => labels[id]);
+    return window.confirm("Forcer un passage pour " + domains.join(", ") + " ? Le bot pourra dépenser des ressources.");
+  }
+
+  async function readGame(force = false) {
+    if (reading || !visible() || (force ? run : scan).disabled || controls.busy()) return;
+    if (force && (!latest || !confirmRun(latest.control))) return;
     cancel();
-    reading = scan.disabled = true;
+    reading = scan.disabled = run.disabled = true;
     const instance = window.Instance.current();
-    displayMessage("time", "Lecture des stocks et de l’inventaire…");
-    let failure = "";
+    displayMessage("run-help", force ? "Préparation du passage…" : "Lecture du jeu et des prix…");
+    displayMessage("action", "");
+    let message = "";
+    let failed = false;
     try {
-      const stocks = await request("/api/planets/scan", { method: "POST" });
-      if (stocks.error || stocks.scanning) failure = stocks.error || "Relevé des stocks déjà en cours.";
-      else if (visible() && instance === window.Instance.current()) {
-        const { inventory } = await request("/api/constructions/inventory/refresh", { method: "POST" });
-        failure = inventory.error || "";
+      const options = { method: "POST" };
+      if (force) {
+        options.headers = { "Content-Type": "application/json" };
+        options.body = JSON.stringify({ revision: latest.control.revision });
       }
+      const response = await fetch("/api/optimisation/" + (force ? "run" : "refresh"), options);
+      const data = await response.json();
+      failed = !response.ok;
+      if (failed) message = typeof data.detail === "string" ? data.detail : "Demande refusée. Vérifiez le pilotage.";
+      else if (force) message = "Passage demandé pour " + data.requested.map(id => labels[id]).join(", ")
+        + ". Le journal confirmera les ordres lancés.";
+      else message = "Relevé actualisé pour " + data.planets + (data.planets > 1 ? " planètes." : " planète.");
     } catch {
-      failure = "Le jeu n’a pas pu être relu. Vérifiez la connexion de l’instance.";
+      failed = true;
+      message = force ? "Demande non confirmée. Consultez le journal avant de réessayer." : "Lecture impossible. Vérifiez la connexion.";
     } finally {
-      reading = scan.disabled = false;
+      cancel();
+      reading = false;
       nextRead = Date.now() + 300000;
-      await update();
-      if (failure) displayMessage("error", failure);
+      if (instance === window.Instance.current()) {
+        get("action").classList.toggle("op-warning", failed);
+        displayMessage("action", message);
+        await update();
+      }
     }
   }
 
-  scan.addEventListener("click", readGame);
+  scan.addEventListener("click", () => readGame());
+  run.addEventListener("click", () => readGame(true));
   follow.addEventListener("change", () => {
     if (follow.checked) readGame();
   });

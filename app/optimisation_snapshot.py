@@ -37,11 +37,13 @@ def _activity(bot: BotSession, tech: dict, now: float) -> Activity:
     goals = tuple(row["research"] for row in research["queue"] if row["level"] > tech.get(row["research"], 0))
     active = frozenset(fid for fid in control.policy.domains if control.active(fid))
     priority_lab = next((o.planet for o in control.priorities().values() if o.domain == "researches"), "")
+    end = control.readings.science_end
+    science_end = end if end and end > now else bot.researcher.next_due()
     return Activity(
         minings=sum(1 for m in bot.minings.tracked() if m.get("phase") in ("aller", "extraction", "retour")
                     and (not m.get("end") or valid(m["end"]) and m["end"] > now)),
         mining_limit=tech.get("forage-orbital", 0) // 2, quota_full=bot.explorer.quota_blocked(),
-        slots_full=full, lab=research["planet"], science_end=bot.researcher.next_due(), research_goals=goals,
+        slots_full=full, lab=research["planet"], science_end=science_end, research_goals=goals,
         managed=active if control.policy.enabled else None, priority_lab=priority_lab,
     )
 
@@ -125,9 +127,26 @@ def _planet(row: dict, cards: dict, roi_newer: bool) -> Planet:
     units = {k: n for k, n in row.get("units", {}).items() if k in UNIT_COST and type(n) is int and valid(n)}
     buildings = levels(row.get("levels", {}))
     prices = {k: v for k, v in cards.items() if k in PRODUCER_IDS and isinstance(v, dict)
+              and ("coords" not in v or v["coords"] == row.get("coords", ""))
               and v.get("level") == buildings.get(k) and isinstance(v.get("costs"), dict)}
     pending = roi_newer and any(c.get("pending") for c in prices.values())
     return Planet(row["name"], buildings, units, {}, prices, pending=pending)
+
+
+def _apply_readings(bot: BotSession, p: Planet, coords: str, now: float) -> None:
+    readings = bot.optimisation.readings
+    observed = readings.for_planet(p.name, coords, now)
+    if not observed:
+        return
+    # Les trois mines peuvent avoir été relues séparément depuis le relevé complet.
+    p.cards.update({k: v for k, v in observed.cards.items() if k not in PRODUCER_IDS
+                    and (k not in BUILD_COST or v.get("level") == p.buildings.get(k))})
+    if observed.building_end and observed.building_end > now:
+        p.building_end = max(p.building_end or 0, observed.building_end)
+    # Une file sans heure de fin connue ne doit pas geler les conseils toute la journée.
+    if is_fresh(readings.at, 300, now):
+        p.pending |= observed.busy and not observed.building_end
+        p.training |= observed.training
 
 
 def _planets(bot: BotSession, scan: dict, inventory: dict, roi: dict, now: float) -> list[Planet]:
@@ -154,7 +173,8 @@ def _planets(bot: BotSession, scan: dict, inventory: dict, roi: dict, now: float
         name = item["name"]
         row = by_coords.get(item.get("coords")) or by_name.get(name, {})
         clash = row.get("coords") and item.get("coords") and row["coords"] != item["coords"]
-        if clash or row.get("name") != name or names[name] > 1:
+        matched = not clash and row.get("name") == name and names[name] == 1
+        if not matched:
             row = {"name": name}
         cards = roi["planets"].get(name, {}) if use_roi else {}
         p = _planet(row, cards if isinstance(cards, dict) else {}, newer)
@@ -163,6 +183,8 @@ def _planets(bot: BotSession, scan: dict, inventory: dict, roi: dict, now: float
         _projects(bot, p, settings, now)
         _missions(bot, p, missions.get(name, {}), now)
         _troops(bot, p, troops)
+        if matched:
+            _apply_readings(bot, p, row.get("coords", ""), now)
         p.priority = priorities.get(name)
         p.single_plant = bot.optimisation.manages("constructions") and not p.buildings.get("centrale-a-impulsion")
         if p.priority and p.priority.domain == "populations":
@@ -215,9 +237,15 @@ def snapshot(bot: BotSession) -> dict:
     for row, p in zip(result["planets"], planets):
         row["trusted"] = complete and not p.stock_warning
         _delivery(bot, row, now)
+    readings = bot.optimisation.readings
+    if readings.error:
+        warnings.append(readings.error)
+    choices = [result["research"]] + [row[k] for row in result["planets"] for k in ("building", "army")]
     return {
         **result, "technologies": tech, "inventory_at": inventory["read_at"], "stocks_at": stocks_at,
-        "prices_at": roi["read_at"], "reading": scan["scanning"] or bot.inventory_reader.reading,
+        "prices_at": roi["read_at"], "cards_at": readings.at, "progress": readings.progress,
+        "estimates": any(c.get("cost") and not c.get("measured") for c in choices),
+        "reading": bool(readings.progress or scan["scanning"] or bot.inventory_reader.reading or bot.roi_reader.reading),
         "warnings": warnings, "minings": activity.minings, "quota_full": activity.quota_full,
     }
 

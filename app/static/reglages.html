@@ -116,10 +116,15 @@
           <p class="lede">Une recherche pour le compte, un chantier et un recrutement par planète.</p>
         </div>
         <div class="op-actions">
-          <button type="button" class="secondary" id="op-scan" title="Relire les stocks puis l’inventaire dans le jeu">Relire le jeu</button>
+          <div class="op-buttons">
+            <button type="button" class="secondary" id="op-scan" disabled>Relire le jeu</button>
+            <button type="button" id="op-run" aria-describedby="op-run-help" disabled>Forcer un passage</button>
+          </div>
           <label><input id="op-follow" type="checkbox" autocomplete="off"> Relire toutes les 5 min</label>
         </div>
       </header>
+      <p id="op-run-help"></p>
+      <p id="op-action" role="status" hidden></p>
       <section id="op-pilot" aria-label="Pilotage des dépenses" hidden>
         <div class="op-pilot-line">
           <label class="toggle"><input id="op-enabled" type="checkbox" autocomplete="off" aria-describedby="op-mode-help"><span id="op-global-label">Pilotage automatique</span></label>
@@ -181,7 +186,9 @@
         <span id="op-time" role="status">Calcul des conseils…</span>
         <details class="op-help">
           <summary>Comment sont faits les choix ?</summary>
-          <p>Le calcul utilise les derniers relevés du bot toutes les 5 secondes. « Relire le jeu » consulte les stocks puis l’inventaire. La lecture toutes les 5 minutes est facultative et s’arrête en quittant ce panneau. Les prix des mines se relèvent dans <a href="#constructions">Constructions</a>.</p>
+          <p>« Relire le jeu » actualise les stocks, les niveaux, les effectifs, les files et les prix des bâtiments, des recherches civiles et des troupes. Cette lecture ne dépense rien. La relecture toutes les 5 minutes est facultative et s’arrête en quittant ce panneau.</p>
+          <p>« Forcer un passage » avance le prochain passage des fonctions pilotées. Le bot respecte le planning général, les suspensions et les priorités. Il peut engager des ressources. Le journal indique les ordres effectivement lancés.</p>
+          <p>La page recalcule les conseils toutes les 5 secondes. Un prix absent, incomplet, vieux de plus de 24 h ou relevé à un autre niveau est remplacé par un coût estimé.</p>
           <p>Si un conseil indique « À confirmer », vérifiez les ressources en stock dans Empire › Inventaire. Un effectif à zéro permet de proposer un premier recrutement. Un effectif inconnu demande une nouvelle lecture.</p>
           <p>Le calcul compare les gains de production, les paliers proches, l’énergie, le stockage et les travaux prévus. En pilotage automatique, les ressources vont au chantier, puis à la recherche civile, puis au recrutement des domaines pilotés. Un ordre ponctuel passe avant ces choix.</p>
           <p>Le bot relit le jeu à chaque passage. En cas de doute sur le solde, le niveau, la quantité ou la file, il attend. Pour reprendre une liste et son minuteur, activez la fonction sur sa page. Elle seule quitte Optimisation. Couper son pilotage ici ne relance jamais sa liste.</p>

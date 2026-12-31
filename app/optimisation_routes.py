@@ -1,16 +1,22 @@
-"""Consultation des conseils et réglages par instance. Aucune action de jeu depuis HTTP."""
+"""Conseils et relecture par instance. Seul l'ordonnanceur peut engager une dépense."""
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from playwright.async_api import Error as PlaywrightError
 from pydantic import Field
 
 from .optimisation_control import CATALOG, Domain, Options, Order, Revision, Selection
+from .optimisation_read import refresh
 from .optimisation_snapshot import snapshot
+from .planets import GameUiError, Interrupted
 from .scan_cache import is_fresh
+
+if TYPE_CHECKING:
+    from .bot import BotSession
 
 
 class Switch(Selection):
@@ -70,11 +76,84 @@ def _check_order(bot, order: Order) -> None:
         raise HTTPException(422, "Un ordre ponctuel porte sur le prochain niveau uniquement.")
 
 
-def install_optimisation(app: FastAPI, bot, check_origin: Callable[[Request], None]) -> None:
+def _read_blocker(bot: BotSession) -> str | None:
+    if reason := bot.supervisor.game_blocker():
+        return reason
+    if bot.work.locked() or bot.optimisation.readings.progress:
+        return "Le bot est occupé. Attendez la fin de la lecture ou du passage."
+    return None
+
+
+def _run_blocker(bot: BotSession) -> str | None:
+    control = bot.optimisation
+    if control.error:
+        return "Réglages illisibles. Vérifiez le pilotage."
+    active = [fid for fid in CATALOG if control.active(fid)]
+    if not active:
+        return "Activez au moins une fonction dans Optimisation."
+    if not bot.scheduler.on:
+        return "Le bot est arrêté ou en pause."
+    for fid in active:
+        if reason := bot.feature_pause(fid):
+            return reason
+        if bot.scheduler.pending(fid):
+            return "Un passage d’Optimisation est déjà demandé."
+    return None
+
+
+async def _refresh(bot: BotSession) -> int:
+    state = bot.optimisation.readings
+    try:
+        return await refresh(bot)
+    except (Interrupted, GameUiError, PlaywrightError) as exc:
+        state.error = f"Relecture interrompue. {state.progress} Derniers prix conservés."
+        raise HTTPException(409, state.error) from exc
+    finally:
+        state.progress = ""
+
+
+def _check_pass(bot: BotSession, revision: int) -> None:
+    _check_revision(bot, revision)
+    if reason := bot.supervisor.game_blocker() or _run_blocker(bot):
+        raise HTTPException(409, reason)
+
+
+def _install_actions(app: FastAPI, bot: BotSession, check_origin: Callable[[Request], None]) -> None:
     @app.get("/api/optimisation")
-    async def api_optimisation():
-        return JSONResponse({**snapshot(bot), "control": bot.optimisation.describe(bot)},
+    async def api_optimisation() -> JSONResponse:
+        blocked = _read_blocker(bot)
+        return JSONResponse({**snapshot(bot), "control": bot.optimisation.describe(bot),
+                             "read_blocked": blocked, "run_blocked": _run_blocker(bot) or blocked},
                             headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/optimisation/refresh")
+    async def read_game(request: Request) -> dict:
+        check_origin(request)
+        if reason := _read_blocker(bot):
+            raise HTTPException(409, reason)
+        async with bot.work:
+            return {"planets": await _refresh(bot)}
+
+    @app.post("/api/optimisation/run")
+    async def run_now(body: Revision, request: Request) -> dict:
+        check_origin(request)
+        if reason := _read_blocker(bot):
+            raise HTTPException(409, reason)
+        async with bot.work:
+            _check_pass(bot, body.revision)
+            # Un clic juste après « Relire le jeu » ne doit pas refaire toute la tournée.
+            readings = bot.optimisation.readings
+            if readings.error or not is_fresh(readings.at, 300):
+                await _refresh(bot)
+            _check_pass(bot, body.revision)
+            domains = [fid for fid in bot.scheduler.store.order if bot.optimisation.active(fid)]
+            for fid in domains:
+                bot.scheduler.wake(fid)
+            return {"requested": domains}
+
+
+def install_optimisation(app: FastAPI, bot: BotSession, check_origin: Callable[[Request], None]) -> None:
+    _install_actions(app, bot, check_origin)
 
     @app.put("/api/optimisation/settings")
     async def settings(body: Switch, request: Request):

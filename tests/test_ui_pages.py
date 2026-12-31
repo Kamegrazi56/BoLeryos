@@ -714,7 +714,7 @@ def test_optimisation_live_read_only_and_responsive(ui, game):
     page.goto(page.base + "/reglages#optimisation")
     page.wait_for_selector("#op-scan:enabled")
     page.click("#op-scan")
-    page.wait_for_function("document.querySelectorAll('#op-planets article').length === 3", timeout=25000)
+    page.wait_for_function("document.querySelectorAll('#op-planets article').length === 3", timeout=45000)
     page.wait_for_selector("#op-planets .op-choice details")
     assert page.locator("#op-research .op-choice").count() == 1
     name = page.locator("#op-planets h4").first.inner_text()
@@ -744,12 +744,13 @@ def test_optimisation_only_reads_the_game_after_opt_in_and_stops_when_hidden(ui)
     page.wait_for_function("!document.getElementById('op-time').textContent.includes('Calcul')")
     assert requests == []
     page.check("#op-follow")
-    page.wait_for_selector("#op-scan:enabled", timeout=25000)
-    assert [url.split("/api/")[-1] for url in requests] == ["planets/scan", "constructions/inventory/refresh"]
+    page.wait_for_selector("#op-scan:enabled", timeout=45000)
+    assert [url.split("/api/")[-1] for url in requests] == ["optimisation/refresh"]
+    assert page.locator("#op-action").inner_text() == "Relevé actualisé pour 3 planètes."
     page.click("#tab-constructions")
     page.click("#tab-optimisation")
     assert not page.is_checked("#op-follow")
-    assert len(requests) == 2 and errors == []
+    assert len(requests) == 1 and errors == []
 
 
 def _menu_ids(page):

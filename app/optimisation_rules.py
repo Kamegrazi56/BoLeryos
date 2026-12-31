@@ -174,15 +174,20 @@ class Planet:
         if quantity > self.troops.get(key, (0, ""))[0]:
             self.troops[key] = (quantity, reason)
 
+    def quote(self, key: str, level: int | None = None) -> tuple[dict[str, int], bool]:
+        """Prix du prochain niveau ou d'une seule recrue. Ne jamais mélanger deux tarifs."""
+        card = self.cards.get(key, {})
+        cost = price(key, level or 0)
+        read = card.get("costs") or {}
+        if (card.get("level") == level and not card.get("pending") and isinstance(read, dict)
+                and cost.keys() <= read.keys() <= set(RESOURCES)
+                and all(valid(n) and n > 0 for n in read.values())):
+            return {k: ceil(n) for k, n in read.items()}, True
+        return cost, False
+
     def construction(self, key: str, reason: str) -> Advice:
         level = self.buildings[key]
-        card = self.cards.get(key, {})
-        cost = price(key, level)
-        read = card.get("costs") or {}
-        if (card.get("level") == level and not card.get("pending") and isinstance(read, dict) and cost.keys() == read.keys()
-                and all(valid(n) and n > 0 for n in read.values())):
-            return Advice(key, level + 1, reason, {k: ceil(n) for k, n in read.items()}, True)
-        return Advice(key, level + 1, reason, cost)
+        return Advice(key, level + 1, reason, *self.quote(key, level))
 
     def capacity(self, resource: str) -> int | None:
         key, base = STORAGE[resource]

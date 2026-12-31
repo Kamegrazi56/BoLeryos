@@ -2,7 +2,12 @@
 #panel-optimisation { container: optimisation / inline-size; overflow-wrap: anywhere; }
 #panel-optimisation .panel-head { align-items: center; margin-bottom: var(--sp-3); }
 #panel-optimisation .lede { font-size: var(--fs-label); }
-.op-actions { display: grid; gap: var(--sp-2); justify-items: end; }
+.op-actions { display: grid; gap: var(--sp-2); justify-items: end; max-width: 100%; }
+.op-buttons { display: flex; gap: var(--sp-2); }
+.op-buttons button { min-height: 40px; }
+#op-run-help, #op-action { color: var(--text-secondary); font-size: var(--fs-label); padding-bottom: var(--sp-2); }
+#op-action { color: var(--accent); }
+#op-action.op-warning { color: var(--state-warn); }
 .op-actions label {
   display: flex; align-items: center; gap: var(--sp-2); font: inherit; color: var(--text-secondary);
   font-size: var(--fs-label); cursor: pointer;
@@ -108,7 +113,9 @@
 }
 .op-amounts dd { color: var(--text-primary); text-align: right; font-family: var(--font-mono); }
 @container optimisation (max-width: 700px) {
-  .op-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+  .op-actions { width: 100%; justify-items: start; }
+  .op-buttons { width: 100%; display: grid; grid-template-columns: 2fr 3fr; }
+  .op-buttons button { min-height: 44px; padding-inline: var(--sp-1); overflow-wrap: normal; }
   .op-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-4); }
   .op-headings { display: none; }
   .op-name { grid-column: 1 / -1; display: flex; gap: var(--sp-4); justify-content: space-between; }

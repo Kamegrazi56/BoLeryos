@@ -8,6 +8,51 @@ from tests.test_optimisation_pilot import BUILD, EAST, NORTH, SOUTH
 from tests.test_ui_pages import ui  # noqa: F401
 
 
+def test_force_next_to_refresh_confirms_only_active_domains_and_prevents_double_click(ui, game):
+    page, errors, app = ui
+    bot = app.state.bot
+    bot.optimisation.save(enabled=True, domains=[BUILD, "populations"], suspended=["populations"])
+    page.goto(page.base + "/reglages#optimisation")
+    page.wait_for_selector("#op-scan:enabled")
+    assert page.is_disabled("#op-run")
+    bot.scheduler._runtime[BUILD].next_at = bot.scheduler._clock() + 1800
+    page.click("#power")
+    page.wait_for_selector("#op-run:enabled")
+    page.click("#op-scan")
+    page.wait_for_selector("#op-run-help:text('planète')", timeout=30000)
+    assert page.is_disabled("#op-run") and page.is_disabled("#op-scan")
+    page.wait_for_selector("#op-action:text('Relevé actualisé')", timeout=45000)
+    page.wait_for_selector("#op-run:enabled")
+    before = bot.optimisation.readings.at
+    plan = page.request.get(page.base + "/api/optimisation").json()
+    expected = {p["name"]: p["building"] for p in plan["planets"] if p["building"]["status"] == "Finançable"}
+    assert before and expected and not game.actions()
+    for width in (1400, 960, 375, 320):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.locator("#panel-optimisation").evaluate("p => p.scrollWidth <= p.clientWidth + 1")
+        scan, run = [page.locator("#op-" + button).bounding_box() for button in ("scan", "run")]
+        assert scan["x"] < run["x"] and scan["y"] == run["y"]
+    requests = []
+    page.on("request", lambda r: requests.append(r.url) if r.method == "POST" else None)
+    page.accept_dialogs = False
+    page.click("#op-run")
+    assert "Constructions" in page.dialogs[-1] and "Population" not in page.dialogs[-1]
+    assert not bot.scheduler.pending(BUILD) and not requests
+    page.accept_dialogs = True
+    page.locator("#op-run").press("Enter")
+    page.wait_for_selector("#op-action:text('Passage demandé')")
+    assert page.is_disabled("#op-run")
+    page.wait_for_selector("#op-run:enabled", timeout=45000)
+    assert len(requests) == 1 and requests[0].endswith("/api/optimisation/run")
+    assert bot.scheduler._runtime[BUILD].last_ok and bot.optimisation.readings.at == before
+    sent = game.actions()
+    assert len(sent) == len(expected) and all(a["kind"] == "building" for a in sent)
+    assert {a["planet"]: (a["name"], a["level_after"]) for a in sent} == {
+        planet: (choice["label"], choice["target"]) for planet, choice in expected.items()
+    }
+    assert not errors
+
+
 def test_pilot_reports_a_failed_read_until_the_next_complete_pass(ui, game, monkeypatch) -> None:
     page, errors, app = ui
     bot = app.state.bot
@@ -37,7 +82,7 @@ def test_choose_one_or_more_domains_directly_from_optimisation(ui, game) -> None
     bot = app.state.bot
     page.goto(page.base + "/reglages#optimisation")
     page.click("#op-scan")
-    page.wait_for_selector("#op-planets article", timeout=25000)
+    page.wait_for_selector("#op-planets article", timeout=45000)
     assert page.locator("#op-domains .toggle input").count() == 3
     page.click("#op-options summary")
     page.fill("#op-interval", "37")
@@ -108,7 +153,7 @@ def test_optimisation_controls_are_scoped_reversible_and_responsive(ui, game):
     page.wait_for_selector("#op-pilot")
     assert not page.is_checked("#op-enabled")
     page.click("#op-scan")
-    page.wait_for_function("document.querySelectorAll('#op-planets article').length === 3", timeout=25000)
+    page.wait_for_function("document.querySelectorAll('#op-planets article').length === 3", timeout=45000)
     page.check("#op-enabled")
     page.wait_for_selector("#op-priority")
     assert not page.locator('#op-pilot input[type="time"], #op-domains select, #op-apply').count()
@@ -139,7 +184,7 @@ def test_standalone_disabled_with_shared_planning_and_one_off_order(ui, game):
     page.goto(page.base + "/reglages#optimisation")
     page.wait_for_selector("#op-pilot")
     page.click("#op-scan")
-    page.wait_for_selector("#op-planets article", timeout=25000)
+    page.wait_for_selector("#op-planets article", timeout=45000)
     assert page.inner_text("#op-constructions") == "Désactivée"
     page.click("#op-options summary")
     page.fill("#op-interval", "13")

@@ -130,7 +130,7 @@ READ_CARDS_JS = r"""
       }
       else if (leaves[i].toLowerCase() === 'durée') duration = leaves[i + 1] || '';
     }
-    out.push({ name, level: level ? Number(level[1]) : null, costs, duration,
+    out.push({ name, level: level ? Number(level[1]) : null, costs, duration, pending: Number(/\+\s*(\d+)$/.exec(badge)?.[1] || 0),
       disabled: !upgrade || upgrade.disabled, hasUpgrade: !!upgrade,
       busy: leaves.some(t => /^(file pleine|en construction)$/i.test(t)) });
   }
@@ -192,10 +192,10 @@ def debit_seen(was: float, now: float, expected: float, rate: float = 0.0, elaps
 
 class Card:
     """Une carte de bâtiment lue sur la page."""
-
     def __init__(self, raw: dict) -> None:
         self.name: str = raw["name"]
         self.level: int | None = raw["level"]
+        self.pending: int = raw.get("pending", 0)
         self.reason: str = raw.get("reason", "bouton Améliorer grisé")
         self.has_upgrade: bool = raw.get("hasUpgrade", True)
         self.busy: bool = raw.get("busy", False)

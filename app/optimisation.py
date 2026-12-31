@@ -103,7 +103,7 @@ def _power_path(p: Planet, tech: dict, key: str, demand: float) -> tuple[float, 
     """Comparer le coût de couvrir tout le déficit, y compris le combustible supplémentaire."""
     total, start = 0., p.buildings[key]
     for target in range(start + 1, start + 11):
-        total += value(price(key, target - 1))
+        total += value(p.quote(key, target - 1)[0])
         supply, _ = energy({**p.buildings, key: target}, tech)
         if supply >= demand:
             if key == IMPULSE:
@@ -232,7 +232,11 @@ def _science_priorities(planets: list[Planet], tech: dict, activity: Activity) -
         gain = sum(output(p.buildings, future, 0)[prod.resource] - output(p.buildings, tech, 0)[prod.resource]
                    for p in planets if prod.resource not in p.stock or p.stock[prod.resource] < (p.capacity(prod.resource) or float("inf")))
         if gain > 0:
-            ratio = gain * HOURS * FER_EQUIVALENT[prod.resource] / value(price(prod.research, tech[prod.research]))
+            costs = [value(p.quote(prod.research, tech[prod.research])[0]) for p in planets
+                     if not missing(prod.research, tech | p.buildings)]
+            if not costs:
+                continue
+            ratio = gain * HOURS * FER_EQUIVALENT[prod.resource] / min(costs)
             scores[prod.research] = (min(8., ratio * pressure[prod.resource]), f"Gain estimé de {number(gain)} de {NAMES[prod.resource]} par heure sur le compte.")
     deficits = sum(made < used for made, used in (energy(p.buildings, tech) for p in planets))
     scores[ENERGY] = (9., f"Déficit d’énergie estimé sur {deficits} planète(s).") if deficits else (.05, "Renforcer les centrales du compte.")
@@ -273,22 +277,22 @@ def science(planets: list[Planet], tech: dict, activity: Activity, budgets: dict
         if (not order or order.domain != "researches" or tech.get(order.item) != order.target - 1
                 or missing(order.item, tech | site.buildings)):
             return None, None
-        return site, Advice(order.item, order.target, "Ordre ponctuel du compte.", price(order.item, order.target - 1))
+        return site, Advice(order.item, order.target, "Ordre ponctuel du compte.", *site.quote(order.item, order.target - 1))
     scores = _science_options(planets, tech, activity)
     choices = []
     for key, (priority, reason) in scores.items():
         if key not in tech:
             continue
-        cost = price(key, tech[key])
         for p in planets:
             if p.priority or missing(key, tech | p.buildings):
                 continue
+            cost, measured = p.quote(key, tech[key])
             funds = budgets[p.name]
             remaining = value(shortages(funds, cost)) / value(cost) if cost.keys() <= funds.keys() else 1.
             score = priority / (1 + remaining) if p.too_small(cost) is None else 0
             speed = (p.buildings[LAB], p.buildings.get(MATRIX, 0), p.units.get("scientifique", 0))
             rank = (score, -remaining, p.name == activity.lab, speed)
-            choices.append((rank, p, Advice(key, tech[key] + 1, reason, cost)))
+            choices.append((rank, p, Advice(key, tech[key] + 1, reason, cost, measured)))
     if not choices:
         return None, None
     _, site, choice = max(choices, key=lambda row: row[0])
@@ -345,17 +349,17 @@ def army(p: Planet, tech: dict, funds: dict, lab: bool, works: Advice | None) ->
     if needed:
         requirements = ", ".join(f"{LABELS[k]} {n}" for k, n in needed.items())
         return wait(f"{LABELS[key]} requiert {requirements}.", "Prérequis")
-    unit = price(key)
+    unit, measured = p.quote(key)
     if not unit.keys() <= funds.keys():
         return wait("Relever les stocks avant de dimensionner la formation.", "Stock inconnu")
     affordable = min(floor(funds[k] / amount) for k, amount in unit.items())
-    qty = min(quantity, affordable)
-    if qty < 1:
-        return Advice(key, quantity, "Lot à prévoir après financement des priorités. " + why,
-                      price(key, quantity=quantity)).show(funds, status="Épargner")
-    if qty < quantity:
+    qty = min(quantity, affordable) if affordable else quantity
+    if not affordable:
+        why = "Lot à prévoir après financement des priorités. " + why
+    elif qty < quantity:
         why += " Lot limité par le solde disponible."
-    return Advice(key, qty, why, price(key, quantity=qty)).show(funds)
+    total = {resource: amount * qty for resource, amount in unit.items()}
+    return Advice(key, qty, why, total, measured).show(funds, status="" if affordable else "Épargner")
 
 
 def _hold(p: Planet) -> dict:

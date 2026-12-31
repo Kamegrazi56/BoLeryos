@@ -180,6 +180,10 @@ class Scheduler:
         if rt is not None and not rt.running and self._enabled(fid):
             rt.next_at = self._clock()
 
+    def pending(self, fid: str) -> bool:
+        """Un réveil supplémentaire ne ferait que répéter la demande en cours."""
+        return self._runtime[fid].running or self._timer_in(fid, self._clock()) == 0
+
     def reorder(self, order: list[str]) -> list[str]:
         return self.store.set_order(order)
 

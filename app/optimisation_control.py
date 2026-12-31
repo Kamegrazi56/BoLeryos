@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .features import FeatureStore
+from .optimisation_read import Readings
 from .optimisation_rules import BUILD_COST, LABELS, SCIENCE_COST, UNIT_COST
 from .populations import MAX_AMOUNT
 
@@ -83,6 +84,7 @@ class OptimisationControl:
         self.path = Path(data_dir) / "optimisation.json" if data_dir and Path(data_dir).is_dir() else None
         self.policy = Policy(revision=0, enabled=False, domains=[])
         self.error = False
+        self.readings = Readings()
         self.deliveries: dict[str, dict] = {}
         self._old_hours = False
         if self.path and self.path.exists():
