@@ -67,14 +67,16 @@ function loadTrial() {
   render();
 }
 
-function updateSaved(entries, savedId) {
+function updateSaved(entries, { trialId, referenceId } = {}) {
   const active = trial.value;
   const base = reference.value;
   saved = entries;
   buildModels();
   // Une suppression ne doit ni effacer les retouches ni déplacer la sélection vers une autre tenue.
-  trial.value = savedId || (models.has(active) ? active : "custom");
-  reference.value = models.has(base) ? base : "none";
+  trial.value = trialId || (models.has(active) ? active : "custom");
+  reference.value = referenceId || (models.has(base) ? base : "none");
+  // Si « Actuel » est aussi l’essai affiché, ses pièces doivent suivre le nouveau relevé.
+  if (referenceId && active === referenceId) parts = models.get(referenceId);
   render();
 }
 

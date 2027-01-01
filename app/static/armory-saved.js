@@ -4,9 +4,12 @@ import { bonusRows, format, origin, simulate, validOutfit } from "./armory.js";
 const { el } = window.ui;
 const node = (name) => document.getElementById("armor-" + name);
 const idFor = (name) => "saved:" + name.trim().normalize().toLocaleLowerCase("fr");
+const keyFor = (instance) => "boleryos.armurerie.v1." + (instance || "hors-instance");
 const field = node("name");
 const feedback = node("save-message");
 const status = node("manage-message");
+const scan = node("scan");
+const scanMessage = node("scan-message");
 const skipped = new Set();
 let outfits = [];
 let storageKey;
@@ -47,15 +50,20 @@ function store(items, target) {
   }
 }
 
+function updateScanButton() {
+  scan.disabled = node("save").disabled || !window.Instance.current() || scan.hasAttribute("aria-busy");
+}
+
 function restore(refresh) {
   const instance = window.Instance.current();
   // Sans choix explicite, l’instance par défaut arrive avec la première actualisation du bandeau.
   if (!instance && !window.Instance.summary()) return;
-  const key = "boleryos.armurerie.v1." + (instance || "hors-instance");
+  const key = keyFor(instance);
   if (storageKey === key) return;
   storageKey = key;
   skipped.clear();
   outfits = [];
+  feedback.textContent = "";
   node("save").disabled = true;
   try {
     stored = localStorage.getItem(key);
@@ -64,7 +72,30 @@ function restore(refresh) {
   } catch {
     message(feedback, "Tenues locales illisibles. L’enregistrement est désactivé pour protéger vos données.", true);
   }
+  updateScanButton();
   refresh();
+}
+
+function saveOutfit(name, parts, refresh, { automatic = false } = {}) {
+  const id = idFor(name);
+  const index = outfits.findIndex((item) => idFor(item.name) === id);
+  if (!automatic && index >= 0) {
+    if (!window.confirm("Remplacer la tenue « " + outfits[index].name + " » par cet essai ?")) return;
+  }
+  const target = automatic ? scanMessage : feedback;
+  const next = outfits.slice();
+  next[index < 0 ? next.length : index] = { name, parts };
+  if (!store(next, target)) return;
+  skipped.delete(id);
+  refresh(automatic ? { referenceId: id } : { trialId: id });
+  if (automatic) {
+    const count = parts.filter(([set]) => set >= 0).length;
+    const action = index < 0 ? "créée" : "mise à jour";
+    message(target, "Tenue « " + name + " » " + action + " et choisie comme référence (" + count + "/6 pièces).");
+  } else {
+    field.value = name;
+    message(target, "Tenue « " + name + " » enregistrée dans ce navigateur.");
+  }
 }
 
 function save(parts, refresh) {
@@ -79,16 +110,36 @@ function save(parts, refresh) {
     message(feedback, "Ajoutez au moins une pièce avant d’enregistrer.", true);
     return;
   }
-  const id = idFor(name);
-  const index = outfits.findIndex((item) => idFor(item.name) === id);
-  if (index >= 0 && !window.confirm("Remplacer la tenue « " + outfits[index].name + " » par cet essai ?")) return;
-  const next = outfits.slice();
-  next[index < 0 ? next.length : index] = { name, parts };
-  if (!store(next, feedback)) return;
-  skipped.delete(id);
-  refresh(id);
-  field.value = name;
-  message(feedback, "Tenue « " + name + " » enregistrée dans ce navigateur.");
+  saveOutfit(name, parts, refresh);
+}
+
+async function scanCurrent(refresh) {
+  const instance = window.Instance.current();
+  if (scan.disabled || !instance || storageKey !== keyFor(instance)) return;
+  const before = stored;
+  scan.setAttribute("aria-busy", "true");
+  updateScanButton();
+  scanMessage.className = "ic ic-info";
+  scanMessage.textContent = "Lecture de la tenue portée…";
+  try {
+    const response = await window.Instance.fetchAs(instance, "/api/tools/armory/scan", { method: "POST" });
+    const result = await response.json();
+    if (instance !== window.Instance.current() || storageKey !== keyFor(instance)) return;
+    if (!response.ok) {
+      message(scanMessage, typeof result?.detail === "string" ? result.detail : "Lecture impossible.", true);
+    } else if (stored !== before) {
+      message(scanMessage, "Vos tenues ont changé pendant la lecture. Relancez le scan.", true);
+    } else if (!validOutfit(result?.parts) || !result.parts.some(([id]) => id >= 0)) {
+      message(scanMessage, "Tenue illisible. Vos tenues sont conservées.", true);
+    } else {
+      saveOutfit("Actuel", result.parts, refresh, { automatic: true });
+    }
+  } catch {
+    if (instance === window.Instance.current()) message(scanMessage, "Lecture impossible. Relancez le scan.", true);
+  } finally {
+    scan.removeAttribute("aria-busy");
+    updateScanButton();
+  }
 }
 
 function compareRow({ effect, set, i, amounts, same }, selected) {
@@ -166,11 +217,12 @@ function savedRow({ name, parts }, load, remove) {
 }
 
 export function initLibrary({ getTrial, updateSaved, load }) {
-  function refresh(id) {
-    updateSaved(outfits.map(({ name, parts }) => [idFor(name), name, parts]), id);
+  function refresh(selection) {
+    updateSaved(outfits.map(({ name, parts }) => [idFor(name), name, parts]), selection);
     node("saved-count").textContent = outfits.length;
     node("saved").replaceChildren(...outfits.map((item) => savedRow(item, load, remove)));
     status.textContent = "";
+    scanMessage.textContent = "";
     compare();
   }
 
@@ -186,6 +238,7 @@ export function initLibrary({ getTrial, updateSaved, load }) {
   field.addEventListener("input", () => {
     if (!node("save").disabled) feedback.textContent = "";
   });
+  scan.addEventListener("click", () => scanCurrent(refresh));
   node("save-form").addEventListener("submit", (event) => {
     event.preventDefault();
     save(getTrial(), refresh);

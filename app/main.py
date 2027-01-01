@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr
 
 from .account import Account
+from .armory import install_armory
 from .browser_host import BrowserHost
 from .instance_manager import InstanceError, InstanceManager
 from .instance_routing import BotProxy, InstanceScopeMiddleware
@@ -468,6 +469,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install_chests(app, bot, _check_origin)
     install_freight(app, bot, _check_origin)
     install_fleet_calculator(app, bot, _check_origin)
+    install_armory(app, bot, _check_origin)
     install_combat_recycle(app, bot, _check_origin)
 
     @app.post("/api/explore/recording")

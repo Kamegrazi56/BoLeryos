@@ -8,6 +8,9 @@
 #panel-armurerie .help-box, #panel-armurerie .switch { margin: 0; }
 #panel-armurerie :is(select, .armor-grid > *) { min-width: 0; }
 #panel-armurerie .status-line { max-width: 65ch; }
+#panel-armurerie .panel-head > div:first-child { flex: 1 1 360px; }
+#panel-armurerie .panel-head .armor-actions { gap: var(--sp-2); }
+#armor-scan[aria-busy="true"] { cursor: progress; }
 .armor-line, .armor-actions, .armor-slot-title, .armor-group-title {
   display: flex; align-items: center; gap: var(--sp-2);
 }
@@ -165,6 +168,8 @@ button.armor-delete { color: var(--state-err); --fill: var(--fill-err); --line: 
   #armor-comparison td small { grid-column: 2; }
 }
 @container armor (max-width: 470px) {
+  #panel-armurerie .panel-head .armor-actions { width: 100%; }
+  #panel-armurerie .panel-head button { flex: 1 1 165px; }
   #armor-saved li { grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
   #armor-saved .armor-actions { grid-area: auto; padding-left: var(--sp-6); }
   #armor-save-form { grid-template-columns: minmax(0, 1fr); }

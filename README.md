@@ -27,7 +27,9 @@ La barre du haut reste sur une ligne. Sur les écrans étroits, la navigation se
 
 Dans **Outils → Comparateur d’armurerie** (`/outils#armurerie`), choisissez deux tenues ou composez un essai pièce par pièce. **Utiliser l’essai** en fait la référence pour comparer les changements suivants. **Vider l’essai** permet de repartir de zéro. Le catalogue détaille les cinq raretés de chaque collection selon le [barème de Kael](docs/armurerie-kael.md) du 31 décembre 2026.
 
-Pour conserver une combinaison, donnez-lui un nom puis cliquez sur **Enregistrer l’essai**. Les tenues enregistrées sont disponibles dans les deux menus de sélection. **Charger** permet de reprendre une tenue et de la modifier. Donnez-lui un autre nom pour créer une variante. Un remplacement sous le même nom ou une suppression demande confirmation.
+**Scanner ma tenue** lit les pièces portées dans le jeu sur l’instance sélectionnée. Le scan crée ou remplace automatiquement **Actuel** dans ce navigateur et la choisit comme référence. Votre essai reste en place. S’il affichait déjà **Actuel**, il suit la mise à jour. Les emplacements libres restent vides. Si aucune pièce n’est équipée ou si la lecture échoue, la sauvegarde précédente est conservée. L’instance doit être connectée, disponible et hors contrôle manuel.
+
+Pour conserver une combinaison, donnez-lui un nom puis cliquez sur **Enregistrer l’essai**. Les tenues enregistrées sont disponibles dans les deux menus de sélection. **Charger** permet de reprendre une tenue et de la modifier. Donnez-lui un autre nom pour créer une variante. Un remplacement manuel sous le même nom ou une suppression demande confirmation.
 
 **Comparer mes tenues** affiche les bonus individuels et les paliers de toutes les tenues cochées. Chaque ligne indique le meilleur bonus, y compris les ex æquo lorsque les valeurs diffèrent. Un tiret indique un effet absent. **Masquer les bonus identiques** limite le tableau aux différences. Sur téléphone, les noms et les valeurs se lisent sous chaque bonus.
 
@@ -35,7 +37,7 @@ Les sauvegardes restent dans ce navigateur pour l’instance choisie, même apr�
 
 Les six bonus individuels se cumulent avec les paliers de chaque collection. Le palier à deux pièces utilise les deux meilleurs rangs et celui à quatre utilise les quatre meilleurs. Dans **Écarts**, une réduction plus importante de durée ou de coût est un gain.
 
-**Importer ma réserve** lit le relevé du fichier autonome `Kael-Comparateur.html` dans le navigateur. **Adapter à ma réserve** applique le meilleur rang disponible pour chaque pièce choisie et libère les emplacements sans exemplaire. **Réinitialiser** rétablit les tenues de départ et conserve le relevé jusqu’au rechargement de la page. Le simulateur ne transmet aucun fichier, ne scanne pas le jeu et ne modifie aucun équipement.
+**Importer ma réserve** lit le relevé du fichier autonome `Kael-Comparateur.html` dans le navigateur. **Adapter à ma réserve** applique le meilleur rang disponible pour chaque pièce choisie et libère les emplacements sans exemplaire. **Réinitialiser** rétablit les tenues de départ et conserve le relevé jusqu’au rechargement de la page. L’import reste local. Seul **Scanner ma tenue** consulte le jeu. Le comparateur ne modifie aucun équipement.
 
 ### Navigateur complet (page Écran)
 

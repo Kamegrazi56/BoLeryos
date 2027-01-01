@@ -70,11 +70,15 @@
         <header class="panel-head">
           <div>
             <h2 id="armor-title" tabindex="-1">Comparateur d’armurerie</h2>
-            <p class="hint">Composez et comparez vos tenues sans changer votre équipement en jeu.</p>
+            <p class="hint" id="armor-scan-help">Le scan crée ou remplace la référence « Actuel » dans ce navigateur, sans changer votre équipement en jeu.</p>
           </div>
-          <button type="button" id="armor-import" class="secondary" aria-describedby="armor-import-help">Importer ma réserve</button>
+          <div class="armor-actions">
+            <button type="button" id="armor-scan" aria-describedby="armor-scan-help" disabled>Scanner ma tenue</button>
+            <button type="button" id="armor-import" class="secondary" aria-describedby="armor-import-help">Importer ma réserve</button>
+          </div>
           <input type="file" id="armor-file" hidden accept=".html">
         </header>
+        <p id="armor-scan-message" role="status"></p>
         <div class="armor-line">
           <details class="help-box">
             <summary>Règles et import</summary>
