@@ -3,7 +3,7 @@
 from tests.test_ops_help_bubbles import MEASURE
 from tests.test_ui_pages import ui  # noqa: F401  (fixture : application réelle + navigateur)
 
-OTHER_PANELS = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "components", "devices", "ruins", "foundry", "quests", "alliance"]
+OTHER_PANELS = ["account", "features", "planning", "discord", "constructions", "researches", "populations", "ships", "devices", "ruins", "foundry", "quests", "alliance"]
 
 
 def test_every_other_settings_panel_explains_itself_in_info_bubbles(ui):  # noqa: F811

@@ -63,7 +63,7 @@
   function unitInputs(send, suffix) {
     const names = data.units[send.method] || [];
     if (!names.length) {
-      return [el("span", { className: "hint", textContent: send.method === "FLEET" ? "Aucun modèle de vaisseau connu : scannez les modèles (onglet Assemblages)." : "" })];
+      return [el("span", { className: "hint", textContent: send.method === "FLEET" ? "Aucun modèle connu. Scannez les modèles dans Construction vaisseaux." : "" })];
     }
     return names.map((name) => {
       const input = el("input", { type: "number", min: "0", step: "1", value: send.units[name] || "", ariaLabel: `Quantité ${name}${suffix}` });

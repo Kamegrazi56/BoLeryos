@@ -44,7 +44,7 @@ def test_a_quest_needs_an_enabled_feature_and_the_right_exploration_method():
     assert doable("Terminer des explorations de flotte : 2", {"explorations"}, "FLEET")
     assert not doable("Terminer des explorations de flotte : 2", {"explorations"}, "PILLARS")
     assert doable("Terminer des explorations de tout type : 2", {"explorations"}, "PILLARS")
-    assert doable("Produire des vaisseaux / des composants : 3", {"components"}, "PILLARS")
+    assert doable("Produire des vaisseaux / des composants : 3", {"ships"}, "PILLARS")
 
 
 def test_claim_comes_first_then_accept_then_reroll():

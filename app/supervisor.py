@@ -195,15 +195,19 @@ class ConnectionSupervisor:
             self.models_scan_error = f"Scan impossible : erreur technique ({type(exc).__name__})"
             self.bot.log(f"Scan des modèles : erreur technique ({type(exc).__name__}).", "error", event=True)
         else:
-            self.scanned_models = models
-            self.models_scan_at, self.models_scan_source, self.models_scan_error = time.time(), source, ""
-            self._models_done_session = True
-            self.prefs.set_catalog("models", [m["name"] for m in models])
-            self._remember("models", self.scanned_models, self.models_scan_at, source)
-            self.bot.log(f"Scan des modèles ({source}) : {len(models)} modèle(s) trouvé(s).", event=True)
+            self.remember_models(models, source)
         finally:
             self.scanning_models = False
         return self.models_summary()
+
+    def remember_models(self, models: list[dict], source: str) -> None:
+        """Le chantier détaillé alimente aussi le catalogue commun des modèles."""
+        self.scanned_models = models
+        self.models_scan_at, self.models_scan_source, self.models_scan_error = time.time(), source, ""
+        self._models_done_session = True
+        self.prefs.set_catalog("models", [m["name"] for m in models])
+        self._remember("models", models, self.models_scan_at, source)
+        self.bot.log(f"Scan des modèles ({source}) : {len(models)} modèle(s) trouvé(s).", event=True)
 
     # ------------------------------------------------------------ supervision de la connexion
     async def ensure_ready(self) -> str | None:

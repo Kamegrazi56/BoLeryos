@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 from . import builder, human
 from .dialogs import click_launch
@@ -29,6 +31,13 @@ TARGET_ATTRIBUTE = "data-bot-target"
 PENDING_FACTOR = 3.0  # un effectif visé reste « en cours » (donc compté) pendant 3 fois la durée présumée de la production
 MAX_BUTTON = re.compile(r"^(MAX|Quantité maximale)", re.I)  # Composants : « MAX » ; Appareils spécialisés : « Quantité maximale pour … »
 CLEAR_MARK_JS = "(attribute) => document.querySelectorAll('[' + attribute + ']').forEach((e) => e.removeAttribute(attribute))"
+
+
+@dataclass(frozen=True)
+class LaunchCheck:
+    """Garde la trace du clic et vérifie la file si le stock affiché est trop arrondi."""
+    record: Callable[[int], None]
+    queued: Callable[[int], Awaitable[bool]]
 
 
 class QuantityPass(ConstructionPass):
@@ -47,6 +56,7 @@ class QuantityPass(ConstructionPass):
         self.store = store
         self._item_labels = labels or {}
         self._last_qty = 0
+        self._verified = False
         self._pending: dict[tuple[str, str], tuple[int, float]] = {}  # (planète, élément) → (effectif visé, fin de validité)
 
     def label(self, line: dict) -> str:
@@ -213,7 +223,7 @@ class QuantityPass(ConstructionPass):
         Les Appareils spé y ajoutent les unités parties en exploration (`DevicePass._have`)."""
         return (card.owned or 0) + card.queued
 
-    async def _line(self, planet: str, line: dict) -> str | None:
+    async def _line(self, planet: str, line: dict, check: LaunchCheck | None = None) -> str | None:
         """Retourne « 12 × Mineur sur Concorde » si une production est lancée, sinon None."""
         label = self.label(line)
         # Après un changement de mode, relire les coûts et recalculer la quantité.
@@ -243,13 +253,14 @@ class QuantityPass(ConstructionPass):
         if not card.can:
             await self._blocked_card(planet, label, card.costs, card.reason)
             return None
-        sentence = await self._produce(planet, label, line, card, wanted)
+        sentence = await self._produce(planet, label, line, card, wanted, check)
         if sentence is not None and line["mode"] == "target" and self._last_qty == wanted:
             self.store.mark_done(line, planet)  # tout ce qui manquait est lancé : l'effectif sera atteint
         return sentence
 
     # ------------------------------------------------------------------ production
-    async def _produce(self, planet: str, label: str, line: dict, card: PopCard, wanted: int | None) -> str | None:
+    async def _produce(self, planet: str, label: str, line: dict, card: PopCard, wanted: int | None,
+                       check: LaunchCheck | None = None) -> str | None:
         page = self.page
         await self._guard()
         if not await page.evaluate(self.mark_js, [norm(label), TARGET_ATTRIBUTE]):
@@ -282,8 +293,7 @@ class QuantityPass(ConstructionPass):
                 self.bot.log(f"{label} sur {planet} — bouton de lancement {why} pour {qty} unité(s).", event=True)
                 await clear_quantity(quantity)  # sinon le jeu afficherait des coûts totaux au prochain passage
                 return None
-            await self._guard()
-            await click_launch(page, go, self.settings, self.bot.log)  # file > 1 jour : le jeu demande de confirmer
+            await self._launch_quantity(go, planet, qty, check)
         finally:
             await page.evaluate(CLEAR_MARK_JS, TARGET_ATTRIBUTE)
         wait = (card.unit_seconds or 1.0) * qty * COOLDOWN_MARGIN + COOLDOWN_EXTRA_SECONDS
@@ -291,11 +301,21 @@ class QuantityPass(ConstructionPass):
         self._pending[(planet, line["item"])] = (self._have(planet, line["item"], card) + qty, time.monotonic() + wait * PENDING_FACTOR)
         self._last_qty = qty
         sentence = f"{qty} × {label} sur {planet}"
-        await self._confirm(label, card, qty, before, sentence)
+        await self._confirm(label, card, qty, before, sentence, check)
         return sentence
 
-    async def _confirm(self, label: str, card: PopCard, qty: int, before: dict, sentence: str) -> None:
-        """Débit visible des ressources, ou effectif en hausse ; sinon le lancement est « non confirmé »."""
+    async def _launch_quantity(self, go, planet: str, qty: int, check: LaunchCheck | None) -> None:
+        if check and norm(await self._current_planet()) != norm(planet):
+            raise GameUiError("la planète affichée a changé avant le lancement")
+        await self._guard()
+        if check:
+            check.record(qty)
+        self._verified = False
+        await click_launch(self.page, go, self.settings, self.bot.log)
+
+    async def _confirm(self, label: str, card: PopCard, qty: int, before: dict, sentence: str,
+                       check: LaunchCheck | None = None) -> None:
+        """Le débit, une hausse de l'effectif ou une nouvelle production identifiée confirment le clic."""
         key = max(card.costs, key=lambda k: card.costs[k])
         expected = card.costs[key] * qty
         was = before.get(key)
@@ -311,8 +331,14 @@ class QuantityPass(ConstructionPass):
                 self._confirmed(sentence)
                 return
             await asyncio.sleep(0.3)
-        if not visible:
+        if check and await check.queued(qty):
+            self._confirmed(sentence)
+            return
+        if not visible and not check:
             self.bot.log(f"{self.title} lancé : {sentence} (débit trop petit pour être vérifié à l'écran).", event=True, kind="launch")
+            return
+        if not visible:
+            self.bot.log(f"Lancement à vérifier ({sentence}). Débit trop petit et production non confirmée.", "warn", event=True)
             return
         self._unconfirmed += 1
         self.bot.log(f"Clic fait ({sentence}) mais le débit des ressources n'a pas été constaté ({self._stock_note(key, was, expected)}).", "warn", event=True, kind="attention")
@@ -322,5 +348,6 @@ class QuantityPass(ConstructionPass):
             raise Interrupted("désactivé après deux lancements non confirmés")
 
     def _confirmed(self, sentence: str) -> None:
+        self._verified = True
         self._unconfirmed = 0
         self.bot.log(f"{self.title} lancé : {sentence}.", event=True, kind="launch")

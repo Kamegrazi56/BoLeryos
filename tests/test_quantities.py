@@ -178,9 +178,9 @@ def test_api_refuses_bad_lists_in_french_and_checks_the_origin(api):
     assert api.post("/api/models/scan", headers={"Origin": "http://evil.example"}).status_code == 403
 
 
-def test_the_two_new_features_exist_with_their_own_timer_and_the_empty_lists_do_nothing(api):
+def test_single_shipbuilding_timer_and_empty_file(api):
     ids = [f.id for f in FEATURES]
-    assert "ships" in ids and "components" in ids and ids.index("populations") < ids.index("ships") < ids.index("test")
-    for fid in ("ships", "components"):
-        feature = next(f for f in FEATURES if f.id == fid)
-        assert "rien à faire" in asyncio.run(feature.run(api.app.state.bot))
+    assert "components" not in ids and ids.index("populations") < ids.index("ships") < ids.index("test")
+    feature = next(f for f in FEATURES if f.id == "ships")
+    assert feature.label == "Construction vaisseaux"
+    assert "rien à faire" in asyncio.run(feature.run(api.app.state.bot))

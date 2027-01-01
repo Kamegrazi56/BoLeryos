@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/icons.css">
   <link rel="stylesheet" href="/static/optimisation.css">
+  <link rel="stylesheet" href="/static/chantier.css">
 </head>
 <body class="reglages-page">
   <header class="top">
@@ -41,8 +42,7 @@
         <button role="tab" id="tab-constructions" data-tab="constructions" aria-controls="panel-constructions">Constructions<span class="dot" data-dot="constructions" aria-hidden="true"></span></button>
         <button role="tab" id="tab-researches" data-tab="researches" aria-controls="panel-researches">Recherches<span class="dot" data-dot="researches" aria-hidden="true"></span></button>
         <button role="tab" id="tab-populations" data-tab="populations" aria-controls="panel-populations">Population<span class="dot" data-dot="populations" aria-hidden="true"></span></button>
-        <button role="tab" id="tab-ships" data-tab="ships" aria-controls="panel-ships">Assemblages<span class="dot" data-dot="ships" aria-hidden="true"></span></button>
-        <button role="tab" id="tab-components" data-tab="components" aria-controls="panel-components">Composants<span class="dot" data-dot="components" aria-hidden="true"></span></button>
+        <button role="tab" id="tab-ships" data-tab="ships" aria-controls="panel-ships">Construction vaisseaux<span class="dot" data-dot="ships" aria-hidden="true"></span></button>
         <button role="tab" id="tab-devices" data-tab="devices" aria-controls="panel-devices">Appareils spé<span class="dot" data-dot="devices" aria-hidden="true"></span></button>
         <p class="side-group" aria-hidden="true">Opérations</p>
         <button role="tab" id="tab-slots" data-tab="slots" aria-controls="panel-slots">Places de mission</button>
@@ -297,43 +297,167 @@
 
     <section class="tabpanel card" id="panel-ships" role="tabpanel" aria-labelledby="tab-ships" hidden>
       <header class="panel-head">
-        <div><p class="eyebrow">Économie</p><h2 id="shp-title">Assemblages <span data-help-text="Construire des vaisseaux à partir des modèles du jeu.&#10;Chaque ligne règle un modèle de vaisseau (créé dans le jeu, onglet Modèle) : quantité fixe ou MAX, à chaque passage ou une seule fois (une fois par planète, puis la ligne disparaît), ou effectif à atteindre (le bot construit ce qui manque, planète par planète, puis la ligne disparaît). Planètes : toutes, une seule ou plusieurs. Le bot construit uniquement avec des ressources (mode « Construction » de la carte, jamais « Assemblages »). L&#x27;ordre de la liste est la priorité. Quand la fonctionnalité est activée et le bot sur ON, il clique sur « Lancer » et dépense les ressources de la planète : attention au MAX, qui vide les stocks. Quand la dernière ligne est terminée et que la liste est vide, la fonctionnalité se désactive d&#x27;elle-même." data-help-wide></span></h2></div>
+        <div>
+          <p class="eyebrow">Économie</p>
+          <h2 id="shp-title">Construction vaisseaux <span data-help-wide data-help-text="Scannez les modèles pour relever les prix, les vaisseaux à quai et les équipages. Choisissez une planète et un lot. Le bot dépense les ressources de cette planète quand la fonction et le bot sont actifs.&#10;La construction directe utilise les ressources du chantier. Les composants seuls restent en stock, sans assemblage ni déduction du stock existant.&#10;Les prix sont arrondis par lot après chaque remise. Les équipages à quai sont déduits métier par métier. Le manque de personnel est indicatif. La file compte chaque demande une fois et indique le coût restant des lots entamés."></span></h2>
+        </div>
         <div class="fhead-slot" data-feature-head="ships"></div>
       </header>
-      <div class="row">
-        <button id="shp-scan" type="button" class="secondary">Scanner les modèles</button>
-        <span id="shp-scan-msg" class="hint" role="status" aria-live="polite"></span>
-      </div>
-      <p id="shp-scan-status" class="status-line" role="status" aria-live="polite">Aucun scan pour l'instant.</p>
-      <ul id="shp-scan-list" class="hint chips"></ul>
-      <h3>Lignes de construction</h3>
-      <ol id="shp-queue" class="cons-queue"></ol>
-      <div class="row add-row">
-        <label>Ajouter <select id="shp-add-item" aria-label="Modèle à ajouter"></select></label>
-        <label>mode <select id="shp-add-mode" aria-label="Mode de construction"></select></label>
-        <span id="shp-add-repeat"></span>
-        <label id="shp-add-amount-label">quantité <input id="shp-add-amount" type="number" min="1" step="1" value="1"></label>
-        <div id="shp-add-planets" class="add-planets"></div>
-        <button id="shp-add" type="button" class="secondary ic ic-plus">Ajouter à la liste</button>
-      </div>
-      <p id="shp-msg" class="msg" role="status" aria-live="polite"></p>
-    </section>
+      <div id="shp-root">
+        <svg class="defs" aria-hidden="true" width="0" height="0"><defs>
+          <symbol id="shp-i-scan" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v2m0 10v2a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-2m-1-5h20"/></symbol>
+          <symbol id="shp-i-rocket" viewBox="0 0 24 24"><path d="M4.5 16.5c-1.6 1.3-2 5-2 5s3.7-.4 5-2a2.1 2.1 0 0 0-3-3ZM9 15l-3-3C9.5 3.8 15 2 22 2c0 7-1.8 12.5-10 16l-3-3Zm-3-3-4-1c0-2 2-6 8-5m2 12 1 4c2 0 6-2 5-8"/><circle cx="15.5" cy="8.5" r="2"/></symbol>
+          <symbol id="shp-i-boxes" viewBox="0 0 24 24"><path d="m12 2 5 2.7v5.6l-5 2.7-5-2.7V4.7L12 2ZM7 4.7l5 2.8 5-2.8M12 7.5V13M7 10.3l-5 2.8v5.5l5 2.8 5-2.8 5 2.8 5-2.8v-5.5l-5-2.8m-15 2.8 5 2.7 5-2.8 5 2.8 5-2.7M7 15.8v5.6m5-8.4v5.6m5-2.8v5.6"/></symbol>
+          <symbol id="shp-i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+          <symbol id="shp-i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></symbol>
+          <symbol id="shp-i-shield" viewBox="0 0 24 24"><path d="M20 5c-3 0-6-1-8-3-2 2-5 3-8 3v7q0 6 8 10 8-4 8-10Z"/></symbol>
+          <symbol id="shp-i-guard" viewBox="0 0 24 24"><path d="M20 5c-3 0-6-1-8-3-2 2-5 3-8 3v7q0 6 8 10 8-4 8-10Z"/><path d="m8 12 3 3 5-6"/></symbol>
+          <symbol id="shp-i-engine" viewBox="0 0 24 24"><path d="m13 2-10 12h8l-1 8 11-13h-8l1-7Z"/></symbol>
+          <symbol id="shp-i-frame" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7ZM3 7l9 5 9-5M12 12v10"/></symbol>
+          <symbol id="shp-i-pencil" viewBox="0 0 24 24"><path d="m16 4 1.2-1.2a2.8 2.8 0 0 1 4 4L7.8 20.2 2 22l1.8-5.8L16 4Zm-1.5 1.5 4 4"/></symbol>
+          <symbol id="shp-i-trash" viewBox="0 0 24 24"><path d="M3 6h18M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14M9 6V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3m-5 4v8m4-8v8"/></symbol>
+          <symbol id="shp-i-check" viewBox="0 0 24 24"> <path d="M20 6 9 17l-5-5" /> </symbol>
+          <symbol id="shp-i-chevron-down" viewBox="0 0 24 24"> <path d="m6 9 6 6 6-6" /> </symbol>
+          <symbol id="shp-i-chevron-right" viewBox="0 0 24 24"> <path d="m9 18 6-6-6-6" /> </symbol>
+          <symbol id="shp-i-loader-circle" viewBox="0 0 24 24"> <path d="M21 12a9 9 0 1 1-6.219-8.56" /> </symbol>
+          <symbol id="shp-i-plus" viewBox="0 0 24 24"> <path d="M5 12h14" /> <path d="M12 5v14" /> </symbol>
+          <symbol id="shp-i-triangle-alert" viewBox="0 0 24 24"> <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" /> </symbol>
+          <symbol id="shp-i-iron" viewBox="0 0 24 24"><path d="M2 14l5-8h10l5 8-5 5H7Zm0 0h20M7 6l4 8-4 5m10-13-4 8 4 5"/></symbol>
+          <symbol id="shp-i-crystal" viewBox="0 0 24 24"><path d="m12 2 7 6v8l-7 6-7-6V8Zm0 0L9 8v8l3 6 3-6V8L12 2ZM5 8h14M5 16h14"/></symbol>
+          <symbol id="shp-i-ether" viewBox="0 0 24 24"><path d="M12 2c-2 4-8 9-8 13a8 8 0 0 0 16 0c0-4-6-9-8-13ZM8 15a4 4 0 0 0 4 4"/></symbol>
+        </defs></svg>
+        <div class="scanBlock">
+          <button id="shp-scan" class="secondary" type="button"><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-scan"/></svg>Scanner les modèles</button>
+          <span id="shp-scanState" role="status">Lecture du dernier relevé…</span>
+        </div>
+        <p id="shp-msg" role="status"></p>
+        <p id="shp-start" class="empty" hidden>Scannez les modèles pour consulter les coûts et les équipages de chaque planète.</p>
+        <div class="planets" id="shp-planets" hidden>
+          <span id="shp-worldLabel">Planète</span>
+          <div id="shp-worlds" role="group" aria-labelledby="shp-worldLabel"></div>
+          <label class="picker worldPicker">
+            <span id="shp-worldIcon"></span><select id="shp-mobileWorld" aria-labelledby="shp-worldLabel"></select><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-chevron-down"/></svg>
+          </label>
+        </div>
+        <form id="shp-form" hidden novalidate>
+          <div class="options">
+            <div class="field">
+              <label for="shp-model">Modèle de vaisseau</label>
+              <div class="picker">
+                <select id="shp-model" name="model"></select><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-chevron-down"/></svg>
+              </div>
+            </div>
+            <fieldset>
+              <legend>Mode de production</legend>
+              <label class="choice">
+                <input id="shp-direct" name="mode" type="radio" value="ship">
+                <svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-rocket"/></svg>
+                <span><b>Construction directe</b><small>Construire le vaisseau avec les ressources.</small></span>
+              </label>
+              <label class="choice">
+                <input id="shp-parts" name="mode" type="radio" value="parts">
+                <svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-boxes"/></svg>
+                <span><b>Composants seuls</b><small>Produire les pièces sans assembler le vaisseau.</small></span>
+              </label>
+            </fieldset>
+            <div class="settings">
+              <div class="field">
+                <label for="shp-qty" id="shp-qtyLabel">Nb de vaisseaux</label>
+                <div class="stepper">
+                  <button type="button" class="plain" id="shp-minus" aria-label="Retirer une unité"><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-minus"/></svg></button>
+                  <input id="shp-qty" type="number" step="1" min="1" value="1" max="1000000000" required inputmode="numeric" aria-describedby="shp-error">
+                  <button type="button" class="plain" id="shp-plus" aria-label="Ajouter une unité"><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-plus"/></svg></button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="shp-cycle">Fréquence</label>
+                <div class="picker"><select id="shp-cycle">
+                  <option value="once">Une seule fois</option><option value="repeat">À chaque passage</option>
+                </select><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-chevron-down"/></svg></div>
+              </div>
+            </div>
+            <p id="shp-error" role="alert" hidden>Indiquez un nombre entier positif.</p>
+          </div>
 
-    <section class="tabpanel card" id="panel-components" role="tabpanel" aria-labelledby="tab-components" hidden>
-      <header class="panel-head">
-        <div><p class="eyebrow">Économie</p><h2 id="cmp-title">Composants <span data-help-text="Produire des composants : quantité fixe, maximum ou effectif à atteindre.&#10;Chaque ligne règle un composant sur une planète (37 composants, en 6 catégories) : quantité fixe (produite à chaque passage ou une seule fois), MAX (le maximum payable) ou effectif à atteindre (le bot produit ce qui manque, puis la ligne disparaît). Chaque planète est traitée séparément, et la ligne d&#x27;une planète l&#x27;emporte sur une ligne « toutes les planètes » du même composant. L&#x27;ordre de la liste est la priorité quand plusieurs composants se partagent les mêmes ressources. Quand la fonctionnalité est activée et le bot sur ON, il clique sur « Produire » et dépense les ressources de la planète : attention au MAX, qui vide les stocks. Quand la dernière ligne est terminée et que la liste est vide, la fonctionnalité se désactive d&#x27;elle-même.&#10;Le tableau « Effectifs actuels » montre le nombre de chaque composant sur chaque planète, tel qu&#x27;il s&#x27;affiche dans l&#x27;onglet « Composants » du Chantier spatial : le bot le note à chaque passage de la production, ou à la demande avec « Relever maintenant » (le bot relève les stocks sans rien produire, directement en mode Hybride ou planète par planète dans le navigateur). C&#x27;est par là qu&#x27;on ajoute des lignes : au-dessus du tableau, choisissez ce que font les boutons — Max, Quantité définie (produire N unités) ou Nombre à atteindre (produire ce qui manque pour atteindre N) — avec le nombre N, et l&#x27;interrupteur À chaque passage de la boucle / Une seule fois (un effectif à atteindre ne se répète jamais). Un clic sur le bouton d&#x27;une case crée la ligne de cette planète (ou remplace la sienne, à sa place dans la liste) ; le bouton en début de ligne le fait sur chaque planète. Une case jaune est sous son effectif voulu (« 57 → 100 »), une case verte l&#x27;a atteint ; « — » signale un composant jamais relevé sur cette planète ; sous le nombre, « MAX » ou « +N » avec ↻ (à chaque passage) ou 1× (une seule fois) rappelle une ligne de production. Un clic sur le nom d&#x27;une catégorie masque ou réaffiche ses composants." data-help-wide></span></h2></div>
-        <div class="fhead-slot" data-feature-head="components"></div>
-      </header>
-      <h3>Lignes de production</h3>
-      <ol id="cmp-queue" class="cons-queue"></ol>
-      <p id="cmp-msg" class="msg" role="status" aria-live="polite"></p>
-      <h3>Effectifs actuels</h3>
-      <div class="row inv-bar">
-        <p id="cmp-inv-info" class="inv-info" role="status" aria-live="polite"></p>
-        <button id="cmp-inv-refresh" type="button" class="secondary small" title="Visite l'onglet Composants de chaque planète et relit les effectifs (le bot doit être dans une partie)">Relever maintenant</button>
+          <section id="shp-preview" aria-label="Aperçu du lot">
+            <div class="blueprint">
+              <div class="ship-art" id="shp-visual" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" viewBox="0 0 480 176" preserveAspectRatio="xMidYMid meet"><defs> <pattern id="shp-grid" width="18" height="18" patternUnits="userSpaceOnUse">
+                    <path d="M18 0H0V18" fill="none" stroke="#548ab4" opacity=".18"/></pattern> <linearGradient id="shp-top" x1="0" x2="0.35" y2="1">   <stop stop-color="#cff4ff"/><stop offset=".5" stop-color="#77a6c8"/><stop offset="1" stop-color="#426a8b"/> </linearGradient> <linearGradient id="shp-side" x1="0" y1="0" x2="0" y2="1">   <stop stop-color="#3d6586"/><stop offset=".45" stop-color="#233b56"/><stop offset="1" stop-color="#0d1b32"/> </linearGradient> <linearGradient id="shp-jet"><stop stop-color="#27beff" stop-opacity="0"/><stop offset=".78" stop-color="#00baff" stop-opacity=".85"/><stop offset="1" stop-color="#c5ffff"/></linearGradient> <pattern id="shp-vents" width="5" height="8" patternUnits="userSpaceOnUse" patternTransform="skewX(-18)">   <rect width="5" height="8" fill="#121e33"/>
+                    <path d="M0 0V8" stroke="#5a89a9" stroke-width="2"/> </pattern> <pattern id="shp-lamps" width="8" height="3" patternUnits="userSpaceOnUse">
+                    <path d="M0 2H5" stroke="#9eecff" stroke-width="1.7"/></pattern> <pattern id="shp-rib" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="skewX(20)">   <path d="M4 0V16" stroke="#152b44" stroke-width="1"/>
+                    <path d="M5 0V16" stroke="#73a0bf"/> </pattern> <g id="shp-nozzle">   <path d="M-89 2H0V15L-94 13Z" stroke="none" fill="url(#shp-jet)" opacity=".55"/>   <path d="M-99 7L0 5V11L-81 9Z" stroke="none" fill="url(#shp-jet)"/>   <path d="M0 0H35L51 8 35 17H0Z" fill="url(#shp-side)"/>
+                    <path d="M4 0H36L43 4H4Z" fill="url(#shp-top)"/>   <path d="M1 3H4V14H1Z" stroke="#74edff" fill="#cdfdff"/>   <path d="M10 6H29V15H10Z" fill="url(#shp-vents)"/> </g> <g id="shp-battery">  <path d="M0 9L5 2H18L24 9Z" fill="url(#shp-top)"/>  <path d="M3 9H26V12H1Z" fill="url(#shp-side)"/>  <path d="M17 3H42M17 6H37" stroke="#89c8e7" stroke-width="1.4"/> </g> <g id="shp-module">  <path d="M5 0H26L31 5V24H0V5Z" fill="url(#shp-top)"/>  <path d="M0 6H31V24H0Z" fill="url(#shp-side)"/>  <path d="M5 10H25V21H5Z" fill="url(#shp-vents)"/>  <path d="M5 0V6M26 0V6" fill="none"/> </g></defs><rect width="480" height="176" fill="url(#shp-grid)"/>
+                    <g fill="none" stroke="#69ceff" stroke-width=".7" opacity=".6"> <path d="M12 47V37H22M458 37H468V47M12 154V164H22M458 164H468V154"/> <path stroke-dasharray="2 7" d="M12 96H468M240 10V164" opacity=".6"/> <path stroke-dasharray="1 9" d="M100 164H380M100 14H380" stroke-width="4"/></g>
+                    <g id="shp-shipGroup" stroke="#152b42" stroke-width=".85" stroke-linejoin="round" stroke-linecap="round"> <g class="frigate">   <path d="M119 77L78 32 102 36 178 65 321 75 440 91 341 107 175 118 92 156 78 157 128 113Z" fill="url(#shp-side)" stroke="#719ab5"/>   <path d="M136 86L93 44 179 78 382 89 179 102 101 143 147 102Z" fill="url(#shp-top)"/> </g> <g class="tower">   <path d="M100 88L64 57 112 57 173 84 288 88 261 117 202 120 135 145 93 141Z" fill="url(#shp-side)" stroke="#73bce4"/>   <path d="M64 57H110L163 76 129 75 103 66 78 66Z" fill="url(#shp-top)"/>   <path d="M90 65L121 85M139 135L217 111M133 133H176L153 142H109" fill="none" stroke="#7ab1d3"/>   <path d="M142 80L177 53 187 53 192 38H211L219 51 243 55 275 79Z" fill="url(#shp-side)" stroke="#79c9ed"/>   <path d="M168 63L185 53 192 53 195 42H209L215 55 233 57 245 63Z" fill="url(#shp-top)"/>   <path d="M178 54H219L222 57 180 58Z" fill="#1b455e"/>   <path d="M191 36V23M204 44V16M211 45V31M198 37V28M220 51V43M163 62V46" stroke="#779fb7"/>   <path d="M190 36H213V40H189Z" fill="url(#shp-top)"/>
+                    <path d="M184 55H218" stroke="#56efff"/>   <path d="M171 62H242L253 67H163Z" fill="#4a7597"/>
+                    <path d="M205 66H246" stroke="#9aecff" stroke-width="2" stroke-dasharray="3 2"/>   <use href="#shp-battery" transform="translate(252 60) scale(.8)"/>   <use href="#shp-battery" transform="translate(296 66) scale(.73)"/>   <use href="#shp-battery" transform="translate(255 121) scale(.6 -.6)"/> </g> <use href="#shp-nozzle" transform="translate(86 75) scale(.9)"/> <use href="#shp-nozzle" transform="translate(84 94) scale(.92)"/> <use href="#shp-nozzle" transform="translate(91 113) scale(.68)"/> <path d="M107 74L190 69 250 72 334 76 385 85 406 90 399 102 368 108 318 108 295 114 254 114 222 124 120 122 95 109Z" fill="url(#shp-side)" stroke="#94c2e0"/> <path d="M113 72L164 67 258 71 320 79 389 84 407 89 324 92 224 87 159 88 103 83Z" fill="url(#shp-top)"/> <path d="M111 81L210 77 351 85 326 90 153 89Z" fill="url(#shp-rib)"/> <path d="M174 70L244 72 263 77 171 76Z" fill="#274561"/> <path d="M120 96H363L342 103 125 116Z" fill="#0b1628"/> <path d="M134 98H337" stroke="#7edfff" stroke-dasharray="3 3 6 8" stroke-width="1.6"/> <path d="M267 84L335 78 391 81 429 91 420 98 355 101 327 94 279 95Z" fill="url(#shp-side)" stroke="#689abd"/> <path d="M267 84L339 78 394 80 431 89 351 89 329 87Z" fill="url(#shp-top)"/> <path d="M349 91H415L411 94H353Z" fill="url(#shp-lamps)"/> <path d="M388 81L412 87M363 81L376 88M358 106L384 98" fill="none"/> <path d="M253 111L311 102 347 103 371 107 350 112H292L274 117H245Z" fill="url(#shp-top)"/> <path d="M266 112H323L303 116H259Z" fill="url(#shp-side)"/> <path d="M399 93H453M380 104H428M349 79H420" stroke="#809fb6" stroke-width="1.5"/> <path d="M431 93H453" stroke="#8feaff" stroke-width="1.2"/> <g class="armor">  <path d="M127 83H217L246 91 302 92 281 107 237 112 213 121 106 120 89 108Z" fill="url(#shp-side)" stroke="#74afcf"/>  <path d="M126 81H217L251 90 296 92 262 96H128L105 91Z" fill="url(#shp-top)"/>  <path d="M143 83H218L246 90 292 92 258 95H147Z" fill="url(#shp-rib)"/>  <path d="M225 99H274L250 106 216 110Z" fill="#0e1e37"/>  <path d="M238 103L263 100M146 117L211 117" stroke="#5eddff" stroke-width="2" stroke-dasharray="11 4 2 3"/>  <path d="M131 104L170 99 209 101 196 111H142Z" fill="url(#shp-vents)"/>  <path d="M100 91L166 93 172 114 147 122H110L92 112Z" fill="url(#shp-side)" stroke="#78b8cf"/>  <path d="M90 93H165L174 99 96 101Z" fill="url(#shp-top)"/>  <path d="M103 106H151L141 116H103Z" fill="url(#shp-vents)"/>  <path d="M96 105V114M99 104V115" stroke="#5be8ff" stroke-width="2"/> </g> <g class="cargo">  <use href="#shp-module" x="143" y="87"/><use href="#shp-module" x="177" y="87"/><use href="#shp-module" x="211" y="87"/>  <use href="#shp-module" x="245" y="87"/><use href="#shp-module" x="279" y="87"/><use href="#shp-module" x="313" y="87"/> </g> <path d="M133 71H164L156 79 111 80Z" fill="#344c62"/> <path d="M113 76H166M341 85H398M277 77H308" stroke="#c3f3ff" stroke-width="1.4"/> <path d="M186 92H231M190 94H236" stroke="#426681" stroke-width="1"/></g>
+                    <g class="diagrams" fill="none" stroke="#66cefb" opacity=".78" stroke-width=".9"> <path d="M150 76L114 42H64M307 71L334 36H391M264 111L286 139H352M123 111L93 137H51"/> <circle cx="150" cy="76" r="3"/><circle cx="307" cy="71" r="3"/><circle cx="264" cy="111" r="3"/><circle cx="123" cy="111" r="3"/> <path d="M64 42H85M369 36H391M331 139H352M51 137H72" stroke-width="2.5"/></g></svg></div>
+              <span id="shp-className"></span><span id="shp-vQty"></span>
+            </div>
+            <section class="expenses" aria-labelledby="shp-priceTitle">
+              <div class="sectionLine">
+                <h3 id="shp-priceTitle">Coût de construction</h3>
+                <small id="shp-source"></small>
+              </div>
+              <table class="numbers" id="shp-priceList">
+                <thead><tr><th scope="col">Ressource</th><th scope="col" id="shp-unitPrice">Par vaisseau</th><th scope="col" id="shp-lotPrice">Lot</th></tr></thead>
+                <tbody id="shp-resourceRows"></tbody>
+                <tfoot id="shp-resourceFoot"></tfoot>
+              </table>
+            </section>
+          </section>
+          <section id="shp-outcome" aria-label="Vaisseaux du modèle sur cette planète"></section>
+          <section class="quote" id="shp-pieces" hidden aria-labelledby="shp-partTitle">
+            <div class="sectionLine">
+              <h3 id="shp-partTitle">Composants à produire</h3>
+              <small>Lot complet, sans déduction du stock</small>
+            </div>
+            <table class="numbers short" id="shp-partList">
+              <thead><tr><th scope="col">Composant</th><th scope="col">Quantité</th><th scope="col">Fer</th><th scope="col">Cristal</th><th scope="col">Éther</th></tr></thead>
+              <tbody id="shp-partRows"></tbody>
+            </table>
+          </section>
+          <section class="quote" id="shp-crew" aria-labelledby="shp-crewTitle">
+            <div class="sectionLine">
+              <h3 id="shp-crewTitle">Équipage</h3>
+              <span id="shp-verdict" class="verdict" role="status"></span>
+            </div>
+            <p id="shp-crewScope"></p>
+            <table class="numbers roleList" id="shp-crewList">
+              <thead><tr>
+                <th scope="col">Métier</th><th scope="col">Présents</th><th scope="col">Réservés à quai</th>
+                <th scope="col">Libres</th><th scope="col">Par vaisseau</th><th scope="col" id="shp-crewFor">Pour le lot</th><th scope="col">Bilan</th>
+              </tr></thead>
+              <tbody id="shp-staffRows"></tbody>
+            </table>
+            <details id="shp-dock">
+              <summary><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-chevron-right"/></svg><span id="shp-dockLabel"></span></summary>
+              <div class="detail">
+                <table class="numbers short" id="shp-dockList">
+                  <thead id="shp-dockHead"></thead>
+                  <tbody id="shp-dockRows"></tbody>
+                  <tfoot id="shp-dockFoot"></tfoot>
+                </table>
+              </div>
+            </details>
+          </section>
+          <p id="shp-formMsg" role="alert" hidden></p>
+          <div class="actions">
+            <span id="shp-actionHint"></span>
+            <button type="button" class="plain" id="shp-cancel" hidden>Annuler</button>
+            <button type="submit" class="mainButton" id="shp-add"><span>Ajouter à la file</span></button>
+          </div>
+        </form>
+
+
+        <section class="queue" id="shp-list" hidden aria-labelledby="shp-queueTitle">
+          <div class="queueTop">
+            <div class="inline"><h3 id="shp-queueTitle">File de production</h3><span id="shp-count"></span></div>
+            <label class="toggle"><input id="shp-all" type="checkbox" role="switch">Toutes les planètes</label>
+          </div>
+          <div id="shp-queue"></div>
+        </section>
       </div>
-      <div id="cmp-tools" class="row pop-tools" role="group" aria-label="Réglages des boutons du tableau"></div>
-      <div id="cmp-inv" class="cons-wrap" role="region" aria-label="Effectifs de composants par planète"></div>
     </section>
 
     <section class="tabpanel card" id="panel-devices" role="tabpanel" aria-labelledby="tab-devices" hidden>
@@ -916,7 +1040,6 @@
   <script src="/static/mode-choice.js"></script>
   <script src="/static/line-table.js"></script>
   <script src="/static/population.js"></script>
-  <script src="/static/composants.js"></script>
   <script src="/static/appareils.js"></script>
   <script src="/static/chantier.js"></script>
   <script src="/static/exploration.js"></script>

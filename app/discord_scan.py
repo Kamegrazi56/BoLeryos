@@ -29,7 +29,6 @@ READINGS: tuple[Reading, ...] = (
     Reading("Modèles de vaisseaux", lambda b: b.supervisor.scan_models(SOURCE), ("ships",)),
     Reading("Inventaire (bâtiments, recherches, population)", lambda b: b.inventory_reader.refresh(SOURCE),
             ("constructions", "researches", "populations")),
-    Reading("Effectifs de composants", lambda b: b.producer.survey(SOURCE), ("components",)),
     Reading("Effectifs d'appareils spécialisés", lambda b: b.device_producer.survey(SOURCE), ("devices",)),
     Reading("Piliers", lambda b: b.pillar.scan(SOURCE), ("pillars",)),
     Reading("Explorations", lambda b: b.explorer.scan(SOURCE), ("explorations",)),

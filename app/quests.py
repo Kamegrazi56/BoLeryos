@@ -247,7 +247,7 @@ class QuestPass(ConstructionPass):
     def _enabled(self) -> set[str]:
         store = self.bot.scheduler.store
         return {f for f in ("excavations", "minings", "explorations", "constructions", "researches", "populations", "ships",
-                            "components", "alliance_tokens") if store.get(f)["enabled"]}
+                            "alliance_tokens") if store.get(f)["enabled"]}
 
     async def run_pass(self) -> str:
         counts = {"Récupérer": 0, "Accepter": 0, "Actualiser": 0}

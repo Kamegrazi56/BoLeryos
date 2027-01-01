@@ -52,6 +52,7 @@ from .researcher import ResearchPass
 from .researches import ResearchSettings
 from .component_counts import ComponentCounts
 from .shipyard import ComponentPass, ShipPass
+from .shipbuilding_pass import Workshop
 from .devices import DevicePass
 from .explorations import ExplorationStore
 from .explorer import ExplorationPass
@@ -225,6 +226,7 @@ class BotSession:
         self.components = LineSettings(settings.data_dir, components.SPEC)  # Composants : composant + mode + quantité + planètes
         self.component_counts = ComponentCounts(settings.data_dir)  # effectif de chaque composant sur chaque planète (tableau de l'onglet Composants)
         self.producer = ComponentPass(self, self.components, self.component_counts)  # production de composants (bouton « Produire »)
+        self.workshop = Workshop(self, settings.data_dir)
         self.devices = LineSettings(settings.data_dir, devices.SPEC)  # Appareils spé : appareil + mode + quantité + planètes
         self.device_counts = ComponentCounts(settings.data_dir, devices.COUNTS_FILE)  # effectif de chaque appareil sur chaque planète
         self.device_producer = DevicePass(self, self.devices, self.device_counts)  # production d'appareils spécialisés (bouton « Lancer »)
@@ -302,7 +304,9 @@ class BotSession:
     def reset_failures(self, feature_id: str) -> None:
         """Remet à zéro les lancements non confirmés d'une fonctionnalité (appelé quand l'utilisateur la réactive)."""
         passes = {"constructions": self.builder, "researches": self.researcher, "populations": self.recruiter,
-                  "ships": self.shipper, "components": self.producer, "devices": self.device_producer, "explorations": self.explorer, "excavations": self.excavator, "hackings": self.hacker, "minings": self.miner, "ruins": self.ruiner}
+                  "ships": self.shipper, "devices": self.device_producer, "explorations": self.explorer, "excavations": self.excavator, "hackings": self.hacker, "minings": self.miner, "ruins": self.ruiner}
+        if feature_id == "ships":
+            self.workshop.parts._unconfirmed = 0
         if feature_id in passes:
             passes[feature_id]._unconfirmed = 0
 

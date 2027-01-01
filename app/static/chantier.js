@@ -1,170 +1,538 @@
-// Chantier spatial : listes « élément + mode + quantité + planètes » des Assemblages (vaisseaux) et des Composants.
-// Même principe que l'onglet Population ; les planètes sont « toutes » ou une ou plusieurs planètes cochées
-// (choix commun : planet-choice.js).
-// Les lignes atteintes ou « une seule fois » faites sont retirées par le bot : la liste se rafraîchit toute seule.
+// Une commande appartient à une seule planète. La file enregistrée par le bot fait foi.
 (() => {
+  const $ = id => document.getElementById("shp-" + id);
+  const api = "/api/shipbuilding";
+  const fmt = new Intl.NumberFormat("fr-FR").format;
+  const number = n => n == null ? "—" : fmt(n);
+  const resources = ["Fer", "Cristal", "Éther"];
+  const occupations = new Map([
+    ["pilote", "Pilotes"], ["technicien", "Techniciens"], ["informaticien", "Informaticiens"],
+    ["soldat", "Soldats"], ["scientifique", "Scientifiques"], ["ingenieur", "Ingénieurs"], ["mineur", "Mineurs"],
+  ]);
+  const drafts = new Map();
+  let state, report, models, pieces, current, editing, lastAdded;
+  let saving = false, reading = false, version = 0;
+  const selected = () => report.planets.find(p => p.name === current);
+  const orders = name => state.queue.filter(row => row.planet === name);
+  const partial = row => Object.keys(row.remaining).length > 0;
+  const sum = values => values.reduce((a, b) => a + b, 0n);
+  const totals = lines => resources.map((_, j) => sum(lines.map(line => line[j])));
+  const qtyLeft = row => row.remaining?.[row.model] ?? row.qty;
+  const jobName = key => occupations.get(key) ?? key;
   const { el } = window.ui;
-  const $ = (id) => document.getElementById(id);
 
-  const errorText = (data) => (Array.isArray(data.detail) ? data.detail.join(" · ") : data.detail || "Refusé.");
-  const NO_PLANET = "Cochez au moins une planète, ou choisissez « Toutes les planètes ».";
+  function node(tag, className = "", text = "") {
+    return el(tag, { className, textContent: text });
+  }
 
-  function editor({ prefix, api, itemsOf, emptyText }) {
-    const id = (s) => $(`${prefix}-${s}`);
-    let items = [];
-    let planets = [];
-    let state = { queue: [] };
-    let saveTimer = null;
-    let saving = false;
-    let rev = 0; // change à chaque modification locale : une lecture partie avant ne doit pas écraser la liste
-    const label = (item) => (items.find((i) => i.value === item) || { label: item }).label;
+  function icon(name) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "yard-icon");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    const use = document.createElementNS(ns, "use");
+    use.setAttribute("href", "#shp-i-" + name);
+    svg.append(use);
+    return svg;
+  }
 
-    const say = (text, kind) => { id("msg").textContent = text; id("msg").className = "msg " + (kind || ""); };
-    async function save() {
-      saveTimer = null;
-      saving = true;
-      try {
-        const res = await fetch(api, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state) });
-        if (res.ok) { say("Enregistré.", "ok"); return; }
-        say(errorText(await res.json().catch(() => ({}))), "error");
-      } catch { say("Enregistrement impossible : le bot ne répond pas.", "error"); } finally { saving = false; rev++; }
-    }
-    function scheduleSave() {
-      clearTimeout(saveTimer);
-      rev++;
-      say("Enregistrement…");
-      saveTimer = setTimeout(save, 500);
-    }
+  function orb(name) {
+    const planet = node("span", "orb");
+    planet.dataset.world = report.planets.findIndex(p => p.name === name) % 4;
+    planet.setAttribute("aria-hidden", "true");
+    return planet;
+  }
 
-    function renderQueue() {
-      const list = id("queue");
-      if (!state.queue.length) {
-        list.replaceChildren(el("li", { className: "empty-state", textContent: emptyText }));
-        return;
-      }
-      list.replaceChildren(...state.queue.map((line, i) => {
-        const name = label(line.item);
-        const amount = el("input", { type: "number", min: "1", step: "1", value: line.amount || 1, ariaLabel: `Quantité de ${name}`, disabled: line.mode === "max" });
-        const choice = window.modeChoice({ name, mode: line.mode, repeat: line.repeat, onChange: () => {
-          line.mode = choice.mode();
-          line.repeat = choice.repeat();
-          amount.disabled = line.mode === "max";
-          if (line.mode !== "max" && !line.amount) line.amount = 1;
-          scheduleSave();
-        } });
-        amount.addEventListener("input", () => { if (amount.value !== "") { line.amount = Number(amount.value); scheduleSave(); } });
-        const where = window.planetChoice({ planets, selected: line.planets, name, compact: true, onChange: () => {
-          const chosen = where.value();
-          if (chosen === null) { say(NO_PLANET, "error"); return; } // rien coché : la ligne garde ses planètes
-          line.planets = chosen;
-          scheduleSave();
-        } });
-        const button = (text, title, onClick, disabled = false) => {
-          const b = el("button", { type: "button", className: ui.arrow[text] ? `secondary small ic ic-only ${ui.arrow[text]}` : "secondary small", textContent: ui.arrow[text] ? "" : text, title, ariaLabel: `${title} : ${name}`, disabled });
-          b.addEventListener("click", onClick);
-          return b;
-        };
-        const swap = (j) => { [state.queue[i], state.queue[j]] = [state.queue[j], state.queue[i]]; renderQueue(); scheduleSave(); };
-        const item = el("li", {},
-          el("span", { className: "rank", textContent: String(i + 1) }),
-          el("strong", { className: "name", textContent: name }),
-          choice.select, choice.node, el("label", {}, "quantité ", amount), where.node,
-          button("↑", "Monter", () => swap(i - 1), i === 0),
-          button("↓", "Descendre", () => swap(i + 1), i === state.queue.length - 1),
-          button("Supprimer", "Supprimer", () => { state.queue.splice(i, 1); renderAll(); scheduleSave(); }));
-        item.dataset.item = line.item;
-        return item;
-      }));
-    }
-
-    function renderAddForm() {
-      const select = id("add-item");
-      const chosen = select.value;
-      const groups = [...new Set(items.map((i) => i.group).filter(Boolean))];
-      const option = (i) => el("option", { value: i.value, textContent: i.label });
-      select.replaceChildren(...(groups.length
-        ? groups.map((g) => el("optgroup", { label: g }, ...items.filter((i) => i.group === g).map(option)))
-        : items.map(option)));
-      if (chosen && items.some((i) => i.value === chosen)) select.value = chosen;
-      addPlanets.setPlanets(planets); // garde les cases déjà cochées
-      id("add").disabled = !items.length;
-      id("add-amount-label").hidden = addChoice.mode() === "max";
-    }
-    const renderAll = () => { renderQueue(); renderAddForm(); };
-
-    const addChoice = window.modeChoice({ name: "la nouvelle ligne", select: id("add-mode"), onChange: () => {
-      id("add-amount-label").hidden = addChoice.mode() === "max";
-    } });
-    id("add-repeat").replaceChildren(addChoice.node);
-    const addPlanets = window.planetChoice({ planets: [], name: "la nouvelle ligne" });
-    id("add-planets").replaceChildren(addPlanets.node);
-    id("add").addEventListener("click", () => {
-      const item = id("add-item").value;
-      const mode = addChoice.mode();
-      const chosen = addPlanets.value();
-      const amount = mode === "max" ? 0 : Number(id("add-amount").value);
-      if (!item) return;
-      if (mode !== "max" && (!Number.isInteger(amount) || amount < 1)) { say("La quantité est un nombre entier d'au moins 1.", "error"); return; }
-      if (chosen === null) { say(NO_PLANET, "error"); return; }
-      state.queue.push({ item, mode, amount, planets: chosen, repeat: addChoice.repeat() });
-      renderAll();
-      scheduleSave();
+  function rowOf(name, values, labels = [], code = "") {
+    const row = node("tr");
+    const heading = node("th");
+    heading.scope = "row";
+    const label = node("span", "rowLabel");
+    if (code) label.append(icon(code));
+    label.append(name);
+    heading.append(label);
+    row.append(heading);
+    values.forEach((value, i) => {
+      const cell = node("td", "", typeof value === "string" ? value : number(value));
+      if (labels[i]) cell.dataset.title = labels[i];
+      row.append(cell);
     });
+    return row;
+  }
 
-    async function refresh(first) {
-      try {
-        const at = rev;
-        const data = await (await fetch(api)).json();
-        items = itemsOf(data);
-        planets = data.planets;
-        const idle = at === rev && !saveTimer && !saving;
-        if (first === true) { if (!saveTimer) state = data.settings; renderAll(); return; }
-        renderAddForm(); // nouvelles planètes ou nouveaux modèles : les cases cochées sont gardées
-        const editing = id("queue").contains(document.activeElement) || !!id("queue").querySelector("details[open]");
-        if (idle && !editing) {
-          if (JSON.stringify(data.settings.queue) !== JSON.stringify(state.queue)) state = data.settings; // lignes retirées par le bot
-          renderQueue();
-        }
-      } catch { /* le bot redémarre : on réessaie */ }
+  // Comme dans le calculateur de flotte, le jeu arrondit après chaque remise sur le lot.
+  function price(item, count, planet) {
+    return item.cost.map(unit => {
+      const base = unit * count;
+      if (!Number.isSafeInteger(base)) throw new RangeError();
+      const reduced = Math.floor(base * (1 - report.globalPct / 100));
+      return BigInt(Math.floor(reduced * (1 - planet.localPct / 100)));
+    });
+  }
+
+  function partsFor(row, planet) {
+    const model = models.get(row.model);
+    const rest = row.remaining && partial(row);
+    const codes = {infra: "frame", weapon: "target", shield: "guard", hull: "shield", engine: "engine"};
+    return Object.entries(rest ? row.remaining : model.parts).map(([id, units]) => {
+      const part = pieces.get(id);
+      const count = rest ? units : units * row.qty;
+      if (count > 1e9) throw new RangeError();
+      const code = codes[id.split("_")[0]] || "boxes";
+      return {code, name: part.name, count, cost: price(part, count, planet)};
+    });
+  }
+
+  function amount(row, planet) {
+    if (row.mode === "ship") return price(models.get(row.model), qtyLeft(row), planet);
+    return totals(partsFor(row, planet).map(part => part.cost));
+  }
+
+  function showPrices(draft, n, parts) {
+    const planet = selected();
+    const one = amount({...draft, qty: 1}, planet);
+    const batch = n ? amount(draft, planet) : null;
+    $("unitPrice").textContent = parts ? "Pour 1 vaisseau" : "Par vaisseau";
+    $("lotPrice").textContent = n ? "Lot de " + fmt(n) : "Lot";
+    $("priceTitle").textContent = parts ? "Coût des pièces" : "Coût de construction";
+    $("source").textContent = draft.repeat ? "Par passage" : "Prix au scan";
+    $("resourceRows").replaceChildren(...resources.map((r, j) =>
+      rowOf(r, [one[j], batch?.[j]], [], ["iron", "crystal", "ether"][j])));
+    $("resourceFoot").replaceChildren(rowOf("Total", [sum(one), batch && sum(batch)]));
+    $("pieces").hidden = !parts;
+    $("partRows").replaceChildren();
+    if (!parts) return;
+    for (const p of partsFor({...draft, qty: n || 1}, planet)) {
+      const values = n ? [p.count, ...p.cost] : [null, null, null, null];
+      $("partRows").append(rowOf(p.name, values, ["Quantité", ...resources], p.code));
     }
-    refresh(true);
-    setInterval(refresh, 5000);
   }
 
-  editor({
-    prefix: "shp",
-    api: "/api/ships",
-    itemsOf: (data) => data.models.map((m) => ({ value: m, label: m })),
-    emptyText: "Aucune ligne : scannez les modèles, puis ajoutez un modèle ci-dessous.",
-  });
+  function outcome(draft, n, parts) {
+    const target = $("outcome");
+    target.classList.toggle("piecesOnly", parts);
+    if (parts) {
+      target.replaceChildren(icon("boxes"), node("span", "", "Les pièces restent en stock. Aucun assemblage ni équipage réservé."));
+      return;
+    }
+    const ships = selected().dock[draft.model] ?? 0;
+    const planned = orders(current).filter(row => row.mode === "ship" && row.model === draft.model &&
+      !row.stale && !row.pending && row.id !== editing?.id);
+    const count = sum(planned.map(row => BigInt(qtyLeft(row))));
+    const stored = planned.some(row => row.id === lastAdded);
+    const result = n ? BigInt(ships) + count + (stored ? 0n : BigInt(n)) : null;
+    const labels = [["À quai", ships], [editing ? "Autres lots" : "Déjà en file", count], ["Total prévu", result]];
+    target.replaceChildren(...labels.map(([key, value]) => {
+      const item = node("span", "subtotal");
+      item.append(node("small", "", key), node("b", "", number(value)));
+      return item;
+    }));
+  }
 
-  // ---- scan des modèles (onglet Assemblages)
-  const SOURCES = { démarrage: "au démarrage", manuel: "à la demande" };
-  function renderScan(scan) {
-    $("shp-scan").disabled = !!scan.scanning;
-    $("shp-scan").textContent = scan.scanning ? "Scan en cours…" : "Scanner les modèles";
-    const parts = [];
-    if (scan.scanned_at) {
-      const when = new Date(scan.scanned_at * 1000).toLocaleTimeString("fr-FR");
-      parts.push(el("strong", { textContent: `${scan.models.length} modèle(s)` }), ` — dernier scan à ${when} (${SOURCES[scan.source] || scan.source})`);
-    } else parts.push("Aucun scan pour l'instant : il se fait tout seul dès que le bot est dans la partie.");
-    if (scan.error) parts.push(" — ", el("strong", { className: "warn", textContent: scan.error }));
-    $("shp-scan-status").replaceChildren(...parts);
-    $("shp-scan-list").replaceChildren(...scan.models.map((m) => el("li", {}, `${m.name} — ${m.kind || "?"}${m.owned === null ? "" : `, ${m.owned} sur ${m.planet || "la planète affichée"}`}`)));
+  // On ne compte ni les composants seuls ni les vaisseaux en vol comme des équipages à quai.
+  function staffing(planet, ships) {
+    const dock = Object.entries(planet.dock).filter(([, qty]) => qty > 0)
+      .map(([id, qty]) => ({model: models.get(id), qty}));
+    const demand = ships.map(row => ({model: models.get(row.model), qty: qtyLeft(row)}));
+    const known = [...dock, ...demand].every(row => row.model?.crew != null);
+    const needed = (row, key) => BigInt(row.model.crew[key] ?? 0) * BigInt(row.qty);
+    const used = new Set([...dock, ...demand].flatMap(row =>
+      Object.keys(row.model?.crew ?? {}).filter(key => row.model.crew[key] > 0)));
+    const keys = [...new Set([...occupations.keys(), ...used])].filter(key => used.has(key));
+    const jobs = keys.map(key => {
+      const present = planet.staff[key];
+      const reserved = known ? sum(dock.map(row => needed(row, key))) : null;
+      const free = present == null || !known ? null : BigInt(present) - reserved;
+      const required = known ? sum(demand.map(row => needed(row, key))) : null;
+      const available = free == null ? null : free > 0n ? free : 0n;
+      const balance = available == null ? null : available - required;
+      return {key, name: jobName(key), present, reserved, available, required, balance};
+    });
+    const missing = jobs.filter(j => j.balance != null && j.balance < 0n).map(j => {
+      const label = j.name.toLowerCase();
+      return fmt(-j.balance) + " " + (j.balance === -1n && label.endsWith("s") ? label.slice(0, -1) : label);
+    });
+    const unknown = !known || jobs.some(j => j.balance == null && j.required > 0n);
+    const message = unknown ? "Équipage à vérifier" : missing.length ?
+      "Il manque " + new Intl.ListFormat("fr").format(missing) : "Équipage suffisant";
+    return {jobs, dock, known, needed, message, warn: unknown || missing.length > 0};
   }
-  async function refreshScan() {
-    try { renderScan(await (await fetch("/api/models")).json()); } catch { /* idem */ }
+
+  function showDock({dock, jobs, known, needed}) {
+    $("dock").hidden = !dock.length || !known;
+    if ($("dock").hidden) return;
+    const total = sum(dock.map(m => BigInt(m.qty)));
+    $("dockLabel").textContent = total === 1n ? "Équipage du vaisseau à quai" :
+      "Répartition des équipages des " + fmt(total) + " vaisseaux à quai";
+    const labels = ["À quai", ...jobs.map(job => job.name)];
+    const head = node("tr");
+    for (const title of ["Modèle", ...labels]) head.append(el("th", {scope: "col", textContent: title}));
+    $("dockHead").replaceChildren(head);
+    $("dockRows").replaceChildren(...dock.map(m =>
+      rowOf(m.model.name, [m.qty, ...jobs.map(job => needed(m, job.key))], labels)));
+    $("dockFoot").replaceChildren(rowOf("Total réservé", [total, ...jobs.map(j => j.reserved)], labels));
   }
-  $("shp-scan").addEventListener("click", async () => {
-    $("shp-scan").disabled = true;
-    $("shp-scan-msg").textContent = "";
+
+  function balanceRow(job, model, n) {
+    const delta = n ? job.balance : null;
+    const status = delta == null ? "—" : delta < 0n ? "Manque " + fmt(-delta) :
+      delta === 0n ? "Juste assez" : "Reste " + fmt(delta);
+    const labels = ["Présents", "À quai", "Libres", "Par unité", n ? "Pour " + fmt(n) : "Lot", "Bilan"];
+    const row = rowOf(job.name, [job.present, job.reserved, job.available,
+      model.crew?.[job.key] ?? 0, n ? job.required : null, status], labels);
+    if (delta != null) row.className = delta < 0n ? "lack" : "enough";
+    return row;
+  }
+
+  function showCrew(draft, n, parts) {
+    const model = models.get(draft.model);
+    const status = staffing(selected(), [{...draft, qty: n || 1}]);
+    $("crewTitle").textContent = parts ? "Équipage après assemblage" : "Équipage sur " + current;
+    $("crewFor").textContent = n ? "Pour " + fmt(n) : "Lot";
+    const verdict = $("verdict");
+    verdict.className = "verdict";
+    verdict.replaceChildren();
+    if (n) {
+      verdict.classList.add(status.warn ? "lack" : "enough");
+      verdict.append(icon(status.warn ? "triangle-alert" : "check"), node("span", "", status.message));
+    }
+    const perShip = sum(Object.values(model.crew ?? {}).map(BigInt));
+    const total = perShip * BigInt(n || 1);
+    const text = fmt(total) + (total === 1n ? " personne" : " personnes");
+    let note = parts ? "Après assemblage sur " + current + ", il faudrait " + text + ". Produire les pièces ne mobilise personne." :
+      text + (n > 1 ? " pour le lot, soit " + fmt(perShip) + " par vaisseau." : " pour ce vaisseau.") +
+      " Les équipages à quai sont déduits. La file est évaluée séparément.";
+    if (!status.known) note = "Un équipage ou un modèle à quai est inconnu. Relancez le scan.";
+    else if (status.jobs.some(j => j.present == null)) note += " Les tirets signalent un effectif inconnu.";
+    $("crewScope").textContent = n ? note : "Indiquez une quantité pour calculer les besoins du lot.";
+    $("crewList").hidden = !status.known || !status.jobs.length;
+    $("staffRows").replaceChildren(...status.jobs.map(job => balanceRow(job, model, n)));
+    showDock(status);
+    $("actionHint").textContent = parts ? "Seules les pièces seront ajoutées à la file." :
+      status.warn ? "Le bilan de personnel ne bloque pas la construction." : "La demande concerne uniquement cette planète.";
+  }
+
+  function queueTotals(rows, name) {
+    const planet = report.planets.find(p => p.name === name);
+    const block = node("div", "queueTotals");
+    if (!planet || rows.some(row => row.stale || row.pending)) {
+      block.append(node("span", "warn", "Total indisponible. Vérifiez les demandes en attente."));
+      return block;
+    }
+    const priceLine = node("div", "priceLine");
+    priceLine.append(node("strong", "", rows.some(partial) ? "Coût restant" : "Coût de la file"));
     try {
-      const res = await fetch("/api/models/scan", { method: "POST" });
-      if (res.ok) renderScan(await res.json());
-      else $("shp-scan-msg").textContent = errorText(await res.json().catch(() => ({})));
-    } catch { $("shp-scan-msg").textContent = "Le bot ne répond pas."; }
-    $("shp-scan").disabled = false;
-  });
-  refreshScan();
-  setInterval(refreshScan, 5000);
+      const costs = totals(rows.map(row => amount(row, planet)));
+      for (const [j, key] of [...resources, "Total"].entries()) {
+        const area = node("span");
+        area.append(node("small", "", key), node("b", "", fmt(j === 3 ? sum(costs) : costs[j])));
+        priceLine.append(area);
+      }
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      priceLine.append("Montant trop élevé pour un calcul exact.");
+    }
+    const ships = rows.filter(row => row.mode === "ship");
+    const {message, warn} = staffing(planet, ships);
+    const alert = ships.length && warn;
+    const staff = node("div", "queueCrew " + (alert ? "lack" : "enough"));
+    const label = ships.length ? message : "Pièces seules, aucun équipage requis";
+    staff.append(icon(alert ? "triangle-alert" : "check"), node("span", "", label),
+      node("small", "", "Chaque demande compte une fois, même si elle se répète."));
+    block.append(priceLine, staff);
+    return block;
+  }
+
+  function progress(row) {
+    if (row.pending) return (state.running ? "Vérification en cours · " : "À vérifier dans le jeu · ") + row.pending;
+    if (row.stale) return "En attente · modèle ou planète modifiés";
+    if (!partial(row)) return "";
+    const items = Object.entries(row.remaining).map(([id, count]) =>
+      fmt(count) + " × " + (row.mode === "ship" ? row.name : pieces.get(id).name));
+    return "Reste à lancer · " + items.join(", ");
+  }
+
+  function queueRow(row) {
+    const parts = row.mode === "parts";
+    const line = node("div", "qRow" + (row.id === editing?.id ? " editing" : ""));
+    const title = node("b", "", row.name);
+    const note = progress(row);
+    if (note) title.append(node("small", "", note));
+    const type = node("span", "mode" + (parts ? " compo" : ""));
+    type.append(icon(parts ? "boxes" : "rocket"), parts ? "Composants seuls" : "Construction directe");
+    const qty = node("span", "qty", fmt(row.qty));
+    const frequency = node("span", "cadence", row.repeat ? "À chaque passage" : "Une seule fois");
+    const tools = node("div", "rowActions");
+    for (const [code, label, action] of [["pencil", "Modifier", edit], ["trash", "Supprimer", remove]]) {
+      const button = node("button", "plain " + code);
+      button.type = "button";
+      button.title = label + " la demande";
+      button.setAttribute("aria-label", label + " " + row.name + " sur " + row.planet);
+      button.disabled = saving || state.running || (code === "pencil" && Boolean(note));
+      button.append(icon(code));
+      button.onclick = () => action(row);
+      tools.append(button);
+    }
+    line.append(title, type, qty, frequency, tools);
+    return line;
+  }
+
+  function renderQueues() {
+    const all = $("all").checked;
+    const target = $("queue");
+    let count = 0;
+    target.replaceChildren();
+    const groups = all ? new Set(state.queue.map(row => row.planet)) : [current];
+    for (const name of groups) {
+      const rows = orders(name);
+      if (!rows.length) continue;
+      count += rows.length;
+      const group = node("div", "queueGroup");
+      if (all) group.append(el("div", {className: "planetTitle"}, orb(name), name));
+      const header = node("div", "qHead");
+      for (const text of ["Modèle", "Production", "Quantité", "Fréquence", ""]) header.append(node("span", "", text));
+      group.append(header, ...rows.map(queueRow), queueTotals(rows, name));
+      target.append(group);
+    }
+    $("queueTitle").textContent = all ? "Files de production" : "File de " + current;
+    $("count").textContent = count;
+    if (!count) target.append(node("p", "empty", all ? "Aucune demande sur vos planètes." :
+      "Aucune demande sur " + current + ". Choisissez un modèle et ajoutez un lot."));
+  }
+
+  function renderWorlds() {
+    const focused = document.activeElement?.dataset?.planet;
+    const tabs = report.planets.map(({name}) => {
+      const button = node("button", "world");
+      button.type = "button";
+      button.dataset.planet = name;
+      button.setAttribute("aria-pressed", String(current === name));
+      const total = orders(name).length;
+      button.setAttribute("aria-label", name + " · " + total + (total > 1 ? " demandes" : " demande"));
+      button.append(orb(name), node("span", "", name));
+      if (total) button.append(node("sup", "", total));
+      button.onclick = () => choose(name);
+      return button;
+    });
+    $("worlds").replaceChildren(...tabs);
+    tabs.find(button => button.dataset.planet === focused)?.focus({preventScroll: true});
+    $("worldIcon").replaceChildren(orb(current));
+    $("mobileWorld").replaceChildren(...report.planets.map(p => new Option(p.name, p.name)));
+    $("mobileWorld").value = current;
+  }
+
+  function shape(model) {
+    if (model.hull === "infra_transporteur" || model.role.toLowerCase().startsWith("civ")) return 2;
+    if (["infra_chasseur", "infra_intercepteur"].includes(model.hull)) return 3;
+    if (["infra_fregate", "infra_corvette", "infra_navette"].includes(model.hull)) return 4;
+    return model.hull.startsWith("infra_croiseur") ? 1 : 0;
+  }
+
+  function preview() {
+    if ($("form").hidden) return;
+    const draft = editing?.line ?? drafts.get(current);
+    const model = models.get(draft.model);
+    let n = Number.isSafeInteger(draft.qty) && draft.qty >= 1 && draft.qty <= 1e9 ? draft.qty : null;
+    const parts = draft.mode === "parts";
+    $("error").textContent = "Indiquez un nombre entier de 1 à 1 000 000 000.";
+    try {
+      showPrices(draft, n, parts);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      $("error").textContent = "Quantité trop grande pour ce modèle. Réduisez le lot.";
+      n = null;
+      showPrices(draft, n, parts);
+    }
+    $("preview").classList.toggle("direct", !parts);
+    $("className").textContent = pieces.get(model.hull).name;
+    $("visual").dataset.shape = shape(model);
+    $("vQty").textContent = "× " + number(n);
+    $("qty").setAttribute("aria-invalid", String(!n));
+    $("minus").disabled = !n || n === 1;
+    $("plus").disabled = n === 1e9;
+    $("error").hidden = !!n;
+    $("add").disabled = !n || saving || state.running;
+    $("add").title = editing ? "Modifier cette demande" : "Ajouter à la file de " + current;
+    const justAdded = state.queue.some(row => row.id === lastAdded);
+    const text = editing ? "Enregistrer" : justAdded ? "Ajouter le même lot" : "Ajouter à la file";
+    $("add").replaceChildren(icon(editing ? "check" : "plus"), node("span", "", text));
+    outcome(draft, n, parts);
+    showCrew(draft, n, parts);
+  }
+
+  function showDraft() {
+    if ($("form").hidden) return;
+    if (!models.has(drafts.get(current)?.model)) {
+      drafts.set(current, {model: report.models[0].id, planet: current, mode: "ship", qty: 1, repeat: false});
+    }
+    const draft = editing?.line ?? drafts.get(current);
+    $("model").value = draft.model;
+    $(draft.mode === "parts" ? "parts" : "direct").checked = true;
+    $("qty").value = draft.qty || "";
+    $("cycle").value = draft.repeat ? "repeat" : "once";
+    $("cancel").hidden = !editing;
+    preview();
+  }
+
+  function read() {
+    lastAdded = null;
+    const line = {model: $("model").value, mode: $("parts").checked ? "parts" : "ship",
+      planet: current, qty: Number($("qty").value), repeat: $("cycle").value === "repeat"};
+    if (editing) editing.line = line;
+    else drafts.set(current, line);
+    $("formMsg").hidden = true;
+    preview();
+  }
+
+  function choose(name, row = null) {
+    current = name;
+    editing = null;
+    lastAdded = null;
+    if (row) {
+      const {id, planet, model, mode, qty, repeat} = row;
+      editing = {id, original: JSON.stringify(row), line: {planet, model, mode, qty, repeat}};
+    }
+    $("formMsg").hidden = true;
+    renderWorlds();
+    showDraft();
+    renderQueues();
+  }
+
+  function edit(row) {
+    choose(row.planet, row);
+    $("model").focus({preventScroll: true});
+    $("planets").scrollIntoView({block: "start"});
+  }
+
+  function display(data) {
+    state = data;
+    report = data.report;
+    const any = report?.models.length;
+    $("start").hidden = !!any;
+    $("start").textContent = report ? "Aucun modèle trouvé. Créez un modèle dans le jeu puis relancez le scan." :
+      "Scannez les modèles pour consulter les coûts et les équipages de chaque planète.";
+    $("form").hidden = !any;
+    $("list").hidden = !any && !state.queue.length;
+    $("planets").hidden = !any;
+    $("scanState").textContent = "Aucun relevé du chantier.";
+    if (!report) return;
+    const when = new Date(report.scanned_at * 1000).toLocaleString("fr-FR", {dateStyle: "short", timeStyle: "short"});
+    const count = report.models.length;
+    $("scanState").textContent = fmt(count) + (count > 1 ? " modèles" : " modèle") + " · " + when +
+      (data.persistent ? "" : " · En mémoire uniquement") + (data.running ? " · Passage en cours" : "");
+    models = new Map(report.models.map(m => [m.id, m]));
+    pieces = new Map(report.components.map(c => [c.id, c]));
+    if (!selected()) current = report.active;
+    if (editing && (!models.has(editing.line.model) || !state.queue.some(row => row.id === editing.id &&
+        JSON.stringify(row) === editing.original && !progress(row)))) {
+      editing = null;
+      tell("Le modèle ou la demande a changé. Modification annulée. Vérifiez la file.", true);
+    }
+    if (state.queue.some(row => !report.planets.some(p => p.name === row.planet))) $("all").checked = true;
+    $("model").replaceChildren(...report.models.map(m => new Option(m.name, m.id)));
+    renderWorlds();
+    showDraft();
+    renderQueues();
+  }
+
+  function tell(message, failed = false) {
+    $("msg").textContent = message;
+    $("msg").className = failed ? "error" : "ok";
+  }
+
+  async function request(url, options = {}) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Vérifiez la demande.");
+    return data;
+  }
+
+  async function refresh() {
+    if (saving || reading || document.getElementById("panel-ships").hidden) return;
+    const at = version;
+    reading = true;
+    try {
+      const data = await request(api);
+      if (at !== version || (data.revision === state?.revision && data.running === state?.running &&
+          data.report?.scanned_at === state?.report?.scanned_at)) return;
+      display(data);
+    } catch (error) {
+      tell(error.message, true);
+    } finally {
+      reading = false;
+    }
+  }
+
+  function lock(value) {
+    saving = value;
+    $("scan").disabled = value;
+    $("form").inert = value;
+    $("list").inert = value;
+    $("planets").inert = value;
+  }
+
+  async function scan() {
+    version++;
+    lock(true);
+    tell("");
+    $("scan").replaceChildren(icon("loader-circle"), "Scan en cours…");
+    try {
+      const data = await request(api + "/scan", {method: "POST"});
+      lock(false);
+      display(data);
+    } catch (error) {
+      tell(error.message + (report ? " Dernier relevé conservé." : ""), true);
+    } finally {
+      lock(false);
+      $("scan").replaceChildren(icon("scan"), "Scanner les modèles");
+    }
+  }
+
+  async function save(change, success) {
+    version++;
+    lock(true);
+    $("formMsg").hidden = true;
+    tell("");
+    try {
+      const data = await request(api, {method: "PUT", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({revision: state.revision, ...change})});
+      if (change.id === editing?.id) editing = null;
+      if (change.line) drafts.set(current, change.line);
+      lastAdded = change.line ? change.id ?? data.queue.at(-1)?.id : null;
+      lock(false);
+      display(data);
+      tell(success);
+    } catch (error) {
+      tell(error.message, true);
+      $("formMsg").textContent = error.message;
+      $("formMsg").hidden = false;
+      lock(false);
+      await refresh();
+    }
+  }
+
+  function remove(row) {
+    if (confirm("Retirer la demande « " + row.name + " » sur " + row.planet +
+      " ? Les productions déjà lancées dans le jeu seront conservées.")) {
+      save({id: row.id}, "Demande retirée de la file de " + row.planet + ".");
+    }
+  }
+
+  $("form").onsubmit = event => {
+    event.preventDefault();
+    if ($("add").disabled || saving) return;
+    const line = editing?.line ?? drafts.get(current);
+    save({id: editing?.id, line}, "Demande " + (editing ? "modifiée" : "ajoutée") + " sur " + current + ".");
+  };
+  $("plus").onclick = () => { $("qty").value = Number($("qty").value) + 1; read(); };
+  $("minus").onclick = () => { $("qty").value = Math.max(1, Number($("qty").value) - 1); read(); };
+  $("form").oninput = read;
+  $("scan").onclick = scan;
+  $("mobileWorld").onchange = () => choose($("mobileWorld").value);
+  $("cancel").onclick = () => choose(current);
+  $("all").onchange = renderQueues;
+  document.getElementById("tab-ships").addEventListener("outil-selectionne", refresh);
+  refresh();
+  setInterval(refresh, 5000);
 })();

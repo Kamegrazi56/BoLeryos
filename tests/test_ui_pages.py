@@ -687,7 +687,7 @@ def test_settings_page_has_only_one_panel_at_a_time(ui):
     page.goto(page.base + "/reglages")
     # ordre du menu latéral : Bot, Économie, Opérations, Événement (ruines, Appel des profondeurs, Fonderie), Missions (quêtes), Alliance
     ids = ["account", "features", "planning", "discord", "optimisation", "constructions", "researches", "populations",
-           "ships", "components", "devices", "slots", "explorations", "excavations", "hackings", "minings", "pillars",
+           "ships", "devices", "slots", "explorations", "excavations", "hackings", "minings", "pillars",
            "fleet-save", "fleets", "errants", "combat", "ruins", "digevent", "foundry", "quests", "alliance"]
     assert page.locator("[role=tab]").count() == len(ids)
     for tab in ids:
@@ -1452,46 +1452,6 @@ def test_exploration_panel_lets_the_player_tick_the_allowed_units_for_the_automa
     assert errors == []
 
 
-def test_ships_panel_scans_the_models_then_sets_mode_quantity_and_several_planets(ui):
-    page, errors, app = ui
-    page.click("#scan-run")
-    page.wait_for_function("document.querySelectorAll('#scan-list tr').length === 4", timeout=10000)
-    page.goto(page.base + "/reglages#ships")
-    assert page.locator("#shp-add").is_disabled()  # aucun modèle connu tant que le scan n'a pas eu lieu
-    page.click("#shp-scan")
-    page.wait_for_function("document.querySelectorAll('#shp-scan-list li').length === 3", timeout=10000)
-    assert "3 modèle(s)" in page.inner_text("#shp-scan-status")
-    page.wait_for_function("document.querySelectorAll('#shp-add-item option').length === 3", timeout=10000)
-    page.select_option("#shp-add-item", "Anode")
-    page.select_option("#shp-add-mode", "target")
-    assert page.is_disabled("#shp-add-repeat input[value='1']") and page.is_disabled("#shp-add-repeat input[value='0']")
-    page.fill("#shp-add-amount", "60")
-    page.wait_for_function("document.querySelectorAll('#shp-add-planets .planet-grid input').length === 3", timeout=10000)
-    page.check("#shp-add-planets input[value='some']")
-    page.check("#shp-add-planets input[aria-label^='6-79-Egide']")
-    page.check("#shp-add-planets input[aria-label^='9-169-Strate']")
-    page.click("#shp-add")
-    page.select_option("#shp-add-item", "Plasmatique")
-    page.select_option("#shp-add-mode", "max")
-    page.check("#shp-add-repeat input[value='0']")  # MAX une seule fois
-    assert page.is_checked("#shp-add-planets input[aria-label^='9-169-Strate']")  # le formulaire garde le dernier choix de planètes
-    page.check("#shp-add-planets input[value='all']")  # on revient à « toutes »
-    assert page.locator("#shp-add-amount-label").is_hidden()  # MAX : pas de quantité
-    page.click("#shp-add")
-    page.wait_for_function("document.querySelector('#shp-msg').textContent.includes('Enregistré')", timeout=5000)
-    assert app.state.bot.ships.get()["queue"] == [
-        {"item": "Anode", "mode": "target", "amount": 60, "planets": ["6-79-Egide", "9-169-Strate"], "repeat": False},
-        {"item": "Plasmatique", "mode": "max", "amount": 0, "planets": [], "repeat": False},
-    ]
-    page.select_option("select[aria-label='Mode de Plasmatique']", "fixed")
-    page.check("input[aria-label='À chaque passage : Plasmatique']")
-    page.fill("input[aria-label='Quantité de Plasmatique']", "3")
-    page.click("button[aria-label='Monter : Plasmatique']")
-    page.wait_for_function("document.querySelector('#shp-msg').textContent.includes('Enregistré')", timeout=5000)
-    assert [(ln["item"], ln["mode"], ln["amount"], ln["repeat"]) for ln in app.state.bot.ships.get()["queue"]] == [("Plasmatique", "fixed", 3, True), ("Anode", "target", 60, False)]
-    assert errors == []
-
-
 def test_planet_choice_sorts_naturally_on_two_rows_and_checks_all(ui):
     page, errors, _ = ui
     page.goto(page.base + "/reglages#populations")
@@ -1517,35 +1477,6 @@ def test_planet_choice_sorts_naturally_on_two_rows_and_checks_all(ui):
     assert result["all"] == result["order"]  # « Tout cocher » : la liste explicite des planètes connues
     assert result["none"] is None  # « Planètes choisies » sans case cochée : refusé par la page
     assert result["everything"] == [] and result["disabled"]  # « Toutes les planètes » : cases grisées
-    assert errors == []
-
-
-def test_a_line_removed_by_the_bot_disappears_from_the_page(ui):
-    page, errors, app = ui
-    page.click("#scan-run")
-    page.wait_for_function("document.querySelectorAll('#scan-list tr').length === 4", timeout=10000)
-    page.goto(page.base + "/reglages#components")
-    assert page.locator("#cmp-add, #cmp-add-item, #cmp-add-mode, #cmp-add-amount").count() == 0  # plus de liste déroulante : on ne passe que par le tableau
-    page.wait_for_function("document.querySelectorAll('#cmp-inv td[data-planet]').length > 0", timeout=5000)
-    page.fill("#cmp-tool-amount", "150")  # mode par défaut : nombre à atteindre
-    cell = "#cmp-inv tr[data-item='canon-laser'] td[data-planet='6-79-Egide']"
-    assert page.text_content(cell + " .lv") == "—"  # pas encore relevé
-    page.click("#cmp-inv-refresh")
-    page.wait_for_function("document.querySelector('#cmp-inv tr[data-item=\"canon-laser\"] td[data-planet] .lv').textContent !== '—'", timeout=30000)
-    assert page.text_content(cell + " .lv") == "100"  # effectif lu dans l'onglet Composants du Chantier spatial
-    assert page.locator("#cmp-inv button[aria-expanded]").evaluate_all("b => b.map(x => x.textContent.trim().split(' · ')[0])") == ["Infrastructures", "Hangars", "Armement", "Blindages", "Boucliers", "Propulsion"]
-    assert page.locator("#cmp-inv tr[data-item]").count() == 37
-    assert page.locator("#cmp-inv").evaluate("e => getComputedStyle(e).maxHeight === 'none' && e.scrollHeight <= e.clientHeight + 1")
-    page.fill("#cmp-tool-amount", "")  # champ vidé : les boutons se grisent au lieu de garder l'ancien nombre
-    assert page.locator("#cmp-inv button.add-level:not([disabled])").count() == 0
-    page.fill("#cmp-tool-amount", "150")
-    page.click(cell + " button.add-level")
-    page.wait_for_function("document.querySelector('#cmp-msg').textContent.includes('Enregistré')", timeout=5000)
-    assert app.state.bot.components.get()["queue"] == [{"item": "canon-laser", "mode": "target", "amount": 150, "planets": ["6-79-Egide"], "repeat": False}]
-    assert page.locator("#cmp-queue li[data-item='canon-laser']").count() == 1
-    assert page.text_content(cell + " .lv") == "100 → 150"
-    app.state.bot.components.replace({"queue": []})  # le bot retire la ligne atteinte
-    page.wait_for_function("document.querySelectorAll('#cmp-queue li.empty-state').length === 1", timeout=8000)
     assert errors == []
 
 
