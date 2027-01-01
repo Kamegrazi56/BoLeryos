@@ -48,6 +48,11 @@ def universe_of(base_url: str) -> str:
     return match.group(1) if match else ""
 
 
+def _page_universe(url: str) -> str:
+    match = re.match(r"^/game/([a-z0-9-]+)/", urlsplit(url).path)
+    return match.group(1) if match else ""
+
+
 def planet_infos(state: dict) -> list[PlanetInfo]:
     """Planètes du joueur : nom, coordonnées (adresse spatiale), stocks de Fer, Cristal, Éther."""
     out = []
@@ -183,13 +188,22 @@ class ApiEngine:
         self._cache = None
 
     def _session(self) -> tuple[str, dict[str, str]]:
+        # Une adresse incomplète doit aussi bloquer le secours HTML au démarrage.
+        page = getattr(self.bot, "_page", None)
+        displayed = None
+        if page is not None:
+            if page.is_closed():
+                raise SessionChanged("la page du jeu a été fermée")
+            displayed = _page_universe(page.url)
+            if not displayed:
+                raise SessionChanged("l’adresse de la page ne permet pas de confirmer l’univers")
         session = getattr(self.bot, "api_session", None)
         if not session:
             raise GameUiError("aucune session du jeu à reprendre : connectez-vous et entrez dans l'univers")
         slug = universe_of(session["base"])
-        page = getattr(self.bot, "_page", None)
-        if not slug or (page is not None and (page.is_closed() or
-                not urlsplit(page.url).path.startswith(f"/game/{slug}/"))):
+        if not slug:
+            raise SessionChanged("le serveur de lecture n’est pas reconnu")
+        if displayed is not None and displayed != slug:
             raise SessionChanged("la session de lecture ne correspond pas à l’univers affiché")
         return session["base"], dict(session["headers"])
 
@@ -267,11 +281,17 @@ class ApiEngine:
         return production(await self.state(fresh=True), feature, known)
 
 
-def api_session_from_request(url: str, headers: dict[str, str]) -> dict | None:
-    """Session reprenable depuis une requête du navigateur vers l'API de l'univers (None si ce n'en est pas une)."""
+def api_session_from_request(url: str, headers: dict[str, str], *, page_url: str | None = None) -> dict | None:
+    """Ne reprendre que les appels de jeu authentifiés de l’univers affiché."""
     parts = urlsplit(url)
     base = f"{parts.scheme}://{parts.netloc}"
-    if not API_HOST_RE.match(base) or "authorization" not in {k.lower() for k in headers}:
+    slug = universe_of(base)
+    # Le forum commun passe par un serveur de jeu, y compris depuis les autres univers.
+    if not slug or parts.path == "/platform" or parts.path.startswith("/platform/"):
+        return None
+    if page_url is not None and _page_universe(page_url) != slug:
         return None
     kept = {k.lower(): v for k, v in headers.items() if k.lower() in FORWARDED_HEADERS}
+    if not kept.get("authorization", "").strip():
+        return None
     return {"base": base, "headers": kept}

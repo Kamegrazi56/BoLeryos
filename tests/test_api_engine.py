@@ -1,9 +1,12 @@
 """Moteur « api » (lecture seule) : état du jeu → planètes, modèles, inventaire ; session reprise du navigateur."""
 
 import asyncio
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
+from playwright.async_api import Page, Route
 
 from app.api_engine import (
     ApiEngine,
@@ -13,8 +16,9 @@ from app.api_engine import (
     planet_infos,
     universe_of,
 )
-from app.engine import GameEngine
-from app.planets import GameUiError
+from app.engine import GameEngine, economic_read
+from app.planets import GameUiError, Interrupted, PlanetInfo
+from tests.conftest import GameHandle
 
 STATE = {
     "activePlanetId": "p2",
@@ -71,6 +75,9 @@ def test_a_browser_request_to_the_universe_api_gives_a_session_without_cookies()
     ("https://auth.aleryos.com/auth/v1/user", HEADERS),
     ("https://evil.example/join", HEADERS),
     (BASE + "/public/universe-stats", {"user-agent": "x"}),  # sans jeton : rien à reprendre
+    (BASE + "/platform", HEADERS),
+    (BASE + "/platform/forum/notifications/list", HEADERS),
+    (BASE + "/join", {"authorization": " "}),
 ])
 def test_other_requests_give_no_session(url, headers):
     assert api_session_from_request(url, headers) is None
@@ -134,6 +141,148 @@ def test_the_bot_keeps_the_api_session_of_its_page(game_client):
     bot._on_request(type("R", (), {"url": BASE + "/join", "headers": HEADERS})())
     assert bot.api_session["headers"]["authorization"] == "Bearer secret-token"
     assert bot.engine.kind == "browser"  # le moteur ne change que sur choix de l'utilisateur
+
+
+def test_only_the_game_tab_can_update_the_session_in_chromium(game_client: TestClient) -> None:
+    bot = game_client.app.state.bot
+
+    async def simulate(route: Route) -> None:
+        await route.fulfill(status=200, body="{}", headers={
+            "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "authorization",
+        })
+
+    async def call(page: Page, path: str) -> None:
+        await page.evaluate("""async url => {
+            const response = await fetch(url, {method: 'POST', headers: {authorization: 'test'}});
+            if (!response.ok) throw Error('Appel simulé en échec');
+        }""", BASE + path)
+
+    async def run() -> None:
+        page = bot._page
+        other = await page.context.new_page()
+        await page.context.route(BASE + "/**", simulate)
+        await page.context.set_offline(True)
+        await call(page, "/join")
+        session = bot.api_session
+        assert session is not None
+        await call(page, "/platform/forum/notifications/list")
+        await call(other, "/join")
+        assert bot.api_session is session
+
+    game_client.portal.call(run)
+
+
+def test_kael_keeps_its_session_when_the_forum_contacts_asterion(
+    game_client: TestClient, game: GameHandle, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bot = game_client.app.state.bot
+    game_client.put("/api/preferences", json={"engine": "hybrid"}).raise_for_status()
+    game_client.portal.call(bot._page.evaluate, "() => history.replaceState(null, '', '/game/kael/empire')")
+    kael = "https://kael-api.aleryos.com"
+    forum = BASE + "/platform/forum/"
+    calls = []
+
+    def observe(url: str, token: str = "forum") -> None:
+        bot._on_request(SimpleNamespace(url=url, headers={"Authorization": token}))
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        calls.append((str(request.url), request.headers["authorization"]))
+        observe(forum + "publications/presentation")
+        return httpx.Response(200, json={"state": STATE})
+
+    monkeypatch.setattr(bot.api_engine, "_transport", httpx.MockTransport(reply))
+    observe(forum + "notifications/list")
+    assert bot.api_session is None
+    observe(kael + "/join", "initial")
+    session = bot.api_session
+    assert session is not None
+    for path in ("notifications/list", "sections/activity", "activity/snapshot"):
+        observe(forum + path)
+        assert bot.api_session is session
+    observe(BASE + "/join", "autre")
+    assert bot.api_session is session
+    observe(kael + "/spatial-missions", "nouveau")
+    planets = game_client.portal.call(bot.engine.scan_planets)
+    assert len(planets) == 2 and all(p.stock_source == "api" for p in planets)
+    assert calls == [(kael + "/join", "nouveau")]
+    game_client.portal.call(bot._page.evaluate, "() => history.replaceState(null, '', '/game/asterion/empire')")
+    with pytest.raises(Interrupted, match="univers affiché"):
+        game_client.portal.call(bot.engine.scan_planets)
+    assert len(calls) == 1 and not game.actions()
+
+
+def test_forum_on_the_same_host_does_not_prevent_html_fallback(
+    game_client: TestClient, game: GameHandle, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bot = game_client.app.state.bot
+    game_client.put("/api/preferences", json={"engine": "hybrid"}).raise_for_status()
+    bot._on_request(SimpleNamespace(url=BASE + "/join", headers=HEADERS))
+    session = bot.api_session
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == BASE + "/join"
+        forum = SimpleNamespace(url=BASE + "/platform/forum/activity/snapshot", headers={"authorization": "forum"})
+        bot._on_request(forum)
+        return httpx.Response(423)
+
+    async def read() -> tuple[list[PlanetInfo], list[dict]]:
+        with economic_read(bot.engine):
+            planets = await bot.engine.scan_planets()
+            inventory, _ = await bot.engine.read_inventory()
+            return planets, inventory
+
+    monkeypatch.setattr(bot.api_engine, "_transport", httpx.MockTransport(refuse))
+    planets, inventory = game_client.portal.call(read)
+    assert session is not None and bot.api_session is session
+    assert len(planets) == len(inventory) == 3 and all(p.stock_source == "menu" for p in planets)
+    assert {p.name for p in planets} == {p["name"] for p in inventory}
+    assert any("423" in e["msg"] and "navigateur" in e["msg"] for e in bot.logs())
+    assert not game.actions()
+
+
+def test_unconfirmed_universe_never_replaces_the_session_or_reads_the_menu(
+    game_client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bot = game_client.app.state.bot
+    game_client.put("/api/preferences", json={"engine": "hybrid"}).raise_for_status()
+    transport = httpx.MockTransport(lambda _: pytest.fail("Aucune lecture directe attendue"))
+    monkeypatch.setattr(bot.api_engine, "_transport", transport)
+    navigate = "url => history.replaceState(null, '', url)"
+    game_client.portal.call(bot._page.evaluate, navigate, "/game/asterion")
+    with pytest.raises(Interrupted, match="confirmer l’univers"):
+        game_client.portal.call(bot.engine.scan_planets)
+    game_client.portal.call(bot._page.evaluate, navigate, "/game/asterion/empire")
+    bot._on_request(SimpleNamespace(url=BASE + "/join", headers=HEADERS))
+    session = bot.api_session
+    assert session is not None
+    for path, reason in (
+        ("/servers?next=/game/asterion/empire", "confirmer l’univers"),
+        ("/game/asterion", "confirmer l’univers"),
+        ("/game/asterion-2/empire", "univers affiché"),
+    ):
+        game_client.portal.call(bot._page.evaluate, navigate, path)
+        bot._on_request(SimpleNamespace(url=BASE + "/join", headers={"authorization": "retard"}))
+        assert bot.api_session is session
+        with pytest.raises(Interrupted, match=reason):
+            game_client.portal.call(bot.engine.scan_planets)
+    game_client.portal.call(bot._page.close)
+    with pytest.raises(Interrupted, match="fermée"):
+        game_client.portal.call(bot.engine.scan_planets)
+
+
+def test_new_browser_context_forgets_the_old_session_and_snapshot(
+    game_client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bot = game_client.app.state.bot
+    bot._on_request(SimpleNamespace(url=BASE + "/join", headers=HEADERS))
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json={"state": STATE}))
+    monkeypatch.setattr(bot.api_engine, "_transport", transport)
+    assert game_client.portal.call(bot.api_engine.state) == STATE
+    game_client.portal.call(bot._reset_context)
+    assert bot.api_session is None and bot.api_engine._cache is None
+    with pytest.raises(GameUiError, match="aucune session"):
+        game_client.portal.call(bot.api_engine.state)
 
 
 def test_choosing_the_api_engine_makes_the_scan_go_through_it(game_client):

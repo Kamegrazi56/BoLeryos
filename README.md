@@ -394,11 +394,13 @@ Les tests utilisent un faux site de connexion local (`tests/mock_site.py`) : auc
 ## Moteur de lecture (Réglages › Compte et univers)
 Chaque instance a son moteur :
 - **Navigateur** (par défaut) : le bot lit les pages et clique dans Chromium. La recherche de mines utilise aussi la liste des secteurs du serveur quand la session est disponible.
-- **Hybride** utilise la session ouverte dans Chromium pour lire directement les données de l’univers affiché. Si la lecture échoue, le bot le signale dans le journal et reprend la lecture à l’écran. Le relevé de secours des planètes se limite au menu Planètes pour écarter les destinations de mission.
+- **Hybride** utilise la session ouverte dans Chromium pour lire directement les données de l’univers affiché. Seuls les appels du jeu pour cet univers, dans l’onglet du bot, peuvent mettre à jour la session de lecture. Le bot ignore les appels de la plateforme commune, dont le forum, même si elle partage le serveur du jeu. Quand il recrée sa session de navigation, il oublie l’ancienne session de lecture et les données temporaires associées.
 - **API seule** (diagnostic, choisie par l'API `PUT /api/preferences`, pas dans l'interface) : lecture seule, aucune fonctionnalité d'action.
 
 ### Ce que lit le mode Hybride
 
+- Si le serveur refuse la lecture ou si la session manque, le bot le signale dans le journal et lit le HTML de la page. Pour Optimisation, il consulte le menu **Planètes** puis le tableau **Empire › Inventaire**. Le menu permet d’écarter les destinations de mission.
+- Si la page est fermée, si son adresse ne permet plus de confirmer l’univers ou si la session change pendant le relevé, le bot interrompt la lecture, y compris le secours HTML. Le journal en précise la raison. Cette protection évite de mélanger les données de deux parties.
 - **Constructions, Recherches et Population** utilisent les niveaux, les effectifs, les stocks et les fins de file communiqués par le jeu. Au début d’une décision automatique d’Optimisation, la liste des planètes et l’inventaire proviennent d’une même réponse. Chaque nouvelle décision repart d’un relevé frais.
 - **Appareils spéciaux et Composants** relèvent les stocks de toutes les planètes en une fois. **Assemblages** associe les vaisseaux à leur modèle et à leur planète. Le scan des modèles affiche les effectifs de la planète active et vérifie les stocks et les files des autres planètes dans la même réponse. Le journal indique le résultat de ce contrôle séparément du catalogue.
 - Quand le jeu renvoie une **file vide ou nulle**, le bot continue de lire les autres travaux en cours. Si une file a un format inattendu, le journal indique le champ concerné et le bot reprend la lecture à l’écran pour préparer sa décision.

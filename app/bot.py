@@ -22,7 +22,7 @@ from datetime import datetime
 from enum import Enum
 from urllib.parse import urlsplit
 
-from playwright.async_api import BrowserContext, Page
+from playwright.async_api import BrowserContext, Error as PlaywrightError, Page, Request
 
 from .crew_report import CrewReport
 from .fleet_calculator import FleetReportStore
@@ -689,11 +689,7 @@ class BotSession:
 
         `restore=True` (démarrage du navigateur seulement) repart des cookies enregistrés lors de la dernière
         connexion, pour rester connecté après un redémarrage du conteneur."""
-        if self._context is not None:
-            try:
-                await self._context.close()
-            except Exception:  # noqa: BLE001
-                pass
+        await self._close_context()
         if self.display is not None:  # la page suit la taille de la fenêtre, comme dans un navigateur normal
             options: dict = {"no_viewport": True, "locale": "fr-FR"}
         else:
@@ -721,7 +717,7 @@ class BotSession:
             self.ruiner.on_popup,  # pop-up « Nouvelle vague détectée » : lu avant d'être fermé
         )
         self._context.on("response", self._on_response)
-        self._context.on("request", self._on_request)
+        self._page.on("request", self._on_request)
         self._page.on("websocket", self._on_websocket)
         self._page.on("framenavigated", self._on_navigated)
         if self.display is None:
@@ -1149,11 +1145,14 @@ class BotSession:
                 await page.keyboard.press(key)
 
     # ------------------------------------------------ exploration de la structure
-    def _on_request(self, request) -> None:
-        """Retient la session que la page utilise vers l'API de l'univers (pour le moteur « api »). Aucun contenu n'est lu."""
+    def _on_request(self, request: Request) -> None:
+        """Les requêtes sans rapport avec la partie ne doivent pas remplacer la session en cours."""
         try:
-            session = api_session_from_request(request.url, dict(request.headers))
-        except Exception:  # noqa: BLE001 - jamais gênant pour la navigation
+            page = self._page
+            if page is None or page.is_closed():
+                return
+            session = api_session_from_request(request.url, request.headers, page_url=page.url)
+        except (PlaywrightError, ValueError):  # navigation interrompue ou URL illisible
             return
         if session is not None:
             self.api_session = session
@@ -1310,20 +1309,24 @@ class BotSession:
             return self.status()
 
     # --------------------------------------------------------------- nettoyage
+    async def _close_context(self) -> None:
+        """Même en cas de reconnexion sur le même univers, le compte peut changer."""
+        context, self._context = self._context, None
+        self._page = None
+        self.api_session = None
+        self.api_engine.clear_cache()
+        if context is not None:
+            try:
+                await context.close()
+            except PlaywrightError:  # le navigateur peut déjà être fermé
+                pass
+
     async def _teardown(self) -> None:
         if self._capture_task is not None:
             self._capture_task.cancel()
             self._capture_task = None
-        context, self._context = self._context, None
-        self._page = None
-        self.api_session = None  # le jeton du contexte fermé ne doit pas survivre
-        self.api_engine.clear_cache()
+        await self._close_context()
         self.action_log.clear()
-        if context is not None:
-            try:
-                await context.close()
-            except Exception:  # noqa: BLE001
-                pass
         if self._owns_host:  # Chromium partagé : il reste, seul le contexte de cette session est fermé
             await self.host.close()
 
