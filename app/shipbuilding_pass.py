@@ -9,7 +9,7 @@ from playwright.async_api import Error as BrowserError
 from playwright.async_api import TimeoutError as BrowserTimeout
 from pydantic import ValidationError
 
-from .api_engine import _kind
+from .api_engine import UNIT_IDS, _kind
 from .components import COMPONENT_LABELS
 from .economy_state import PART_IDS, integer, queue_lines
 from .fleet_calculator import SCAN
@@ -17,6 +17,8 @@ from .planets import GameUiError, Interrupted
 from .quantity_pass import LaunchCheck
 from .shipbuilding import Change, Order, Orders, WorkshopStore, YardReport
 from .shipyard import ComponentPass, ShipPass
+
+STAFF_MAX_AGE = 5 * 60
 
 
 def _format_error(exc: ValidationError) -> str:
@@ -31,6 +33,20 @@ def _format_error(exc: ValidationError) -> str:
             if field in {"staff", "dock", "crew", "parts"}:
                 break
     return f"Format du chantier invalide ({path or 'catalogue'}, {error['type']})."
+
+
+def _inventory_staff(report: YardReport, jobs: set[str], rows: list[dict]) -> dict[tuple[str, str], int]:
+    """Les colonnes peuvent changer d'ordre. Seul un couple nom et coordonnées unique est fiable."""
+    counts = {}
+    for planet in report.planets:
+        matches = [row for row in rows if row.get("name") == planet.name and row.get("coords") == planet.coords]
+        if len(matches) != 1 or not isinstance(matches[0].get("units"), dict):
+            continue
+        for key in jobs:
+            count = matches[0]["units"].get(UNIT_IDS[key])
+            if type(count) is int and 0 <= count <= 2**53 - 1:
+                counts[planet.name, key] = count
+    return counts
 
 
 class Workshop:
@@ -77,6 +93,25 @@ class Workshop:
         except ValidationError as exc:
             raise GameUiError(_format_error(exc)) from None
 
+    async def _complete_staff(self, report: YardReport, scope: str) -> None:
+        """Le chantier peut omettre un métier à zéro. Seul un effectif confirmé comble le manque."""
+        jobs = {key for model in report.models for key, n in (model.crew or {}).items() if n and key in UNIT_IDS}
+        missing = {(p.name, key): p for p in report.planets for key in jobs if p.staff.get(key) is None}
+        if not missing:
+            return
+        rows = self.bot.inventory.recent_planets(scope, STAFF_MAX_AGE)
+        counts = _inventory_staff(report, jobs, rows or [])
+        if any(cell not in counts for cell in missing):
+            # Un autre passage a pu relever seulement certains métiers. Le scan détient déjà le verrou du bot.
+            rows = await self.bot.inventory_reader.update("chantier")
+            await self.ships._guard()
+            if scope != self.scope():
+                raise Interrupted("changement de compte ou d’univers")
+            counts.update(_inventory_staff(report, jobs, rows or []))
+        for (name, key), planet in missing.items():
+            if (name, key) in counts:
+                planet.staff[key] = counts[name, key]
+
     async def scan(self, scope: str, source: str) -> Orders:
         supervisor = self.bot.supervisor
         await self.ships._guard()
@@ -90,6 +125,7 @@ class Workshop:
             p["name"] not in actual or (p.get("coords") and p["coords"] != actual[p["name"]]) for p in known
         )):
             raise GameUiError("les planètes diffèrent du dernier relevé. Relancez le scan des planètes")
+        await self._complete_staff(report, scope)
         data = self.store.read(scope)
         data.report = report
         self.store.save(scope, data)

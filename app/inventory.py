@@ -25,6 +25,7 @@ from .numbers import norm
 from .planets import GameUiError, Interrupted
 from .populations import POPULATIONS
 from .researches import RESEARCHES
+from .scan_cache import is_fresh
 
 FILE_NAME = "inventory.json"
 TAB_NAME = "Inventaire"
@@ -177,6 +178,8 @@ class InventoryStore:
         folder = Path(data_dir) if data_dir and os.path.isdir(data_dir) else None
         self._path = folder / FILE_NAME if folder else None
         self._data = _empty()
+        # Le fichier partagé par les outils ne permet pas de confirmer le compte après redémarrage.
+        self._scope: str | None = None
         if self._path is not None and self._path.exists():
             try:
                 saved = json.loads(self._path.read_text(encoding="utf8"))
@@ -191,7 +194,16 @@ class InventoryStore:
     def get(self) -> dict:
         return copy.deepcopy(self._data)
 
-    def set(self, planets: list[dict], source: str, researches: dict[str, int] | None = None) -> None:
+    def recent_planets(self, scope: str, max_age: float) -> list[dict] | None:
+        if not scope or self._scope != scope or self._data["error"] or not self._data["planets"]:
+            return None
+        if not is_fresh(self._data["read_at"], max_age):
+            return None
+        return copy.deepcopy(self._data["planets"])
+
+    def set(self, planets: list[dict], source: str, researches: dict[str, int] | None = None,
+            *, scope: str = "") -> None:
+        self._scope = scope
         self._data = {"planets": copy.deepcopy(planets), "researches": dict(researches or {}), "read_at": time.time(), "source": source, "error": ""}
         self._save()
 
@@ -291,6 +303,7 @@ class InventoryReader(ConstructionPass):
         """Relit et enregistre ; rend les planètes qui viennent d'être lues, ou None si la lecture a échoué (l'ancien tableau
         reste affiché mais n'est plus « frais »). L'appelant tient `bot.work`. Un échec est gardé dans l'inventaire (et
         journalisé) ; seule une interruption (contrôle manuel…) remonte."""
+        scope = self.bot.supervisor._scope()
         was_reading, self.reading = self.reading, True
         try:
             planets, researches = await self._read_of_this_universe()
@@ -303,7 +316,9 @@ class InventoryReader(ConstructionPass):
             return None
         finally:
             self.reading = was_reading
-        self.store.set(planets, source, researches)
+        if scope != self.bot.supervisor._scope():
+            raise Interrupted("changement de compte ou d’univers pendant la lecture de l’inventaire")
+        self.store.set(planets, source, researches, scope=scope)
         known = {p["name"] for p in self.bot.supervisor.scanned_planets}
         if known and known != {p["name"] for p in planets}:  # colonnes manquantes (affichage partiel ?) : on le dit
             self.bot.log(f"Inventaire : {len(planets)} planète(s) lue(s) pour {len(known)} planète(s) connue(s) au scan.", "warn", event=True)

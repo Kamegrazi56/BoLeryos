@@ -1,5 +1,8 @@
 """Contrôles du panneau et des calculs avec les données du faux chantier."""
 
+from copy import deepcopy
+from unittest.mock import AsyncMock
+
 from playwright.sync_api import expect
 
 from app.shipbuilding import Change
@@ -25,10 +28,15 @@ def open_panel(ui, monkeypatch, report=REPORT):
     return page
 
 
-def test_scan_button_reads_eight_planets_from_the_game(ui, game, monkeypatch):
-    page, errors, app = ui
+def scan_eight_planets(ui, monkeypatch):
+    page, _, app = ui
     bot = app.state.bot
     scan = bot.workshop._read_report
+    monkeypatch.setattr(bot.supervisor, "_scope", lambda: "univers-test")
+    bot.inventory.set([
+        {"name": f"Monde {i}", "coords": f"A01 01 0{i + 1}", "levels": {},
+         "units": {"pilote": 0, "technicien": 0, "informaticien": 0}} for i in (7, 6)
+    ], "test", scope="univers-test")
 
     async def read_game():
         # Installer le module du faux jeu dans la boucle du navigateur du bot.
@@ -38,16 +46,19 @@ def test_scan_button_reads_eight_planets_from_the_game(ui, game, monkeypatch):
           const {catalogue} = await import("/assets/useGameStore-yard.js");
           const models = Array.from({length:8}, (_, i) => {
             const weapon = "weapon_" + i, shield = "shield_" + i;
+            const crewReq = i === 6 ? {pilote:1} : {pilote:400,technicien:150,informaticien:60,soldat:2};
             catalogue.push({id:weapon,name:"Laser " + i,cost:{fer:100}},
               {id:shield,name:"Bouclier " + i,cost:{cristal:100}});
             return {id:"m" + i, name:"Modèle " + i, active:i<6, components:{infra:"infra_chasseur",
               weapon:{id:weapon,count:2},shield:{id:shield,count:1}},
-              stats:{crewReq:{pilote:1,soldat:2},cost:{fer:1000,cristal:200,ether:100}}};
+              stats:{crewReq,cost:{fer:1000,cristal:200,ether:100}}};
           });
           const planets = models.map((_, i) => ({id:"p" + i,name:"Monde " + i,
             spatialLocation:{address:"A01 01 0" + (i+1)},percent:0,shipModels:structuredClone(models),
-            groundUnits:{pilote:20,soldat:10.7},ships:{m0:i,m7:1}}));
-          planets[7].shipModels[0].stats.crewReq.technicien = 0;
+            groundUnits:{pilote:5000,technicien:5000,informaticien:5000,soldat:10.7},ships:i<6?{m0:i,m7:1}:{}}));
+          planets[6].groundUnits = {pilote:0,soldat:10};
+          planets[7].groundUnits = {soldat:10};
+          planets[7].shipModels[6].stats.crewReq.technicien = 0;
           window.fleetState = {activePlanetId:"p0", planets, reductions:{shipyard:{costReductionPct:7.03}}};
         }""")
         return await scan()
@@ -59,6 +70,11 @@ def test_scan_button_reads_eight_planets_from_the_game(ui, game, monkeypatch):
     assert result.value.status == 200 and len(result.value.json()["report"]["components"]) == 17
     expect(page.locator("#shp-model option")).to_have_count(8)
     expect(page.locator("#shp-mobileWorld option")).to_have_count(8)
+    return page
+
+
+def test_scan_button_reads_eight_planets_from_the_game(ui, game, monkeypatch):
+    page = scan_eight_planets(ui, monkeypatch)
     page.get_by_role("button", name="Monde 3").click()
     page.fill("#shp-qty", "2")
     assert numbers(page, "#shp-resourceRows td") == [929, 1859, 185, 371, 92, 185]
@@ -66,7 +82,7 @@ def test_scan_button_reads_eight_planets_from_the_game(ui, game, monkeypatch):
     assert page.inner_text("#shp-verdict") == "Il manque 2 soldats"
     page.click("label:has(#shp-parts)")
     assert numbers(page, "#shp-partRows td:nth-child(2)") == [2, 4, 2]
-    assert not errors and not game.actions()
+    assert not ui[1] and not game.actions()
 
 
 def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
@@ -120,6 +136,7 @@ def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
 
 
 def test_shipbuilding_mobile_and_unknown_staff(ui, monkeypatch):
+    monkeypatch.setattr(ui[2].state.bot.inventory_reader, "update", AsyncMock(return_value=None))
     first, *others = REPORT["planets"]
     report = {**REPORT, "planets": [{**first, "staff": {**first["staff"], "pilote": None}}, *others]}
     page = open_panel(ui, monkeypatch, report)
@@ -140,6 +157,63 @@ def test_shipbuilding_mobile_and_unknown_staff(ui, monkeypatch):
     assert page.is_checked("#shp-direct")
     page.select_option("#shp-mobileWorld", CONCORDE)
     assert page.is_checked("#shp-parts") and page.input_value("#shp-qty") == "2"
+    assert not ui[1]
+
+
+def test_missing_crew_on_two_colonies_in_preview_and_queue(ui, game, monkeypatch):
+    page = scan_eight_planets(ui, monkeypatch)
+    # Cinq cases absentes faussaient 7 bilans sur l'avant-dernière planète et 8 sur la dernière.
+    for planet in range(8):
+        page.get_by_role("button", name=f"Monde {planet}").click()
+        for model in range(8):
+            page.select_option("#shp-model", f"m{model}")
+            expected = "Équipage suffisant"
+            if planet >= 6:
+                expected = ("Il manque 1 pilote" if model == 6 else
+                            "Il manque 400 pilotes, 150 techniciens et 60 informaticiens")
+            elif planet >= 4 and model != 6:
+                expected = "Il manque 2 soldats"
+            assert page.inner_text("#shp-verdict") == expected, (planet, model)
+    page.select_option("#shp-model", "m6")
+    assert page.inner_text("#shp-verdict") == "Il manque 1 pilote"
+    assert numbers(page, "#shp-staffRows td:not(:last-child)") == [0, 0, 0, 1, 1]
+    page.click("#shp-add")
+    expect(page.locator(".queueCrew")).to_contain_text("Il manque 1 pilote")
+    page.reload()
+    page.get_by_role("button", name="Monde 7").click()
+    expect(page.locator(".queueCrew")).to_contain_text("Il manque 1 pilote")
+    assert not ui[1] and not game.actions()
+
+
+def test_proven_shortage_remains_visible_with_an_unknown_job(ui, monkeypatch):
+    raw = deepcopy(REPORT)
+    raw["planets"][0]["staff"]["technicien"] = None
+    monkeypatch.setattr(ui[2].state.bot.inventory_reader, "update", AsyncMock(return_value=None))
+    page = open_panel(ui, monkeypatch, raw)
+    assert page.inner_text("#shp-verdict") == "Équipage à vérifier"
+    page.fill("#shp-qty", "2")
+    assert "Il manque 2 pilotes" in page.inner_text("#shp-verdict")
+    assert "à vérifier" in page.inner_text("#shp-verdict")
+    assert "—" in page.inner_text("#shp-staffRows")
+    page.click("#shp-add")
+    expect(page.locator(".queueCrew")).to_contain_text("Il manque 2 pilotes")
+    assert "à vérifier" in page.inner_text(".queueCrew")
+    page.set_viewport_size({"width": 320, "height": 900})
+    assert page.locator("#shp-root").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    assert not ui[1]
+
+
+def test_unknown_docked_model_only_allows_a_minimum_shortage(ui, monkeypatch):
+    raw = deepcopy(REPORT)
+    raw["planets"][0]["dock"]["ancien"] = 1
+    page = open_panel(ui, monkeypatch, raw)
+    assert page.inner_text("#shp-verdict") == "Équipage à vérifier"
+    page.fill("#shp-qty", "2")
+    assert "Il manque au moins 2 pilotes" in page.inner_text("#shp-verdict")
+    assert page.is_hidden("#shp-crewList")
+    page.click("label:has(#shp-parts)")
+    page.click("#shp-add")
+    expect(page.locator(".queueCrew")).to_contain_text("aucun équipage requis")
     assert not ui[1]
 
 

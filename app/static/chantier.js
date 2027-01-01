@@ -136,15 +136,16 @@
       .map(([id, qty]) => ({model: models.get(id), qty}));
     const demand = ships.map(row => ({model: models.get(row.model), qty: qtyLeft(row)}));
     const known = [...dock, ...demand].every(row => row.model?.crew != null);
-    const needed = (row, key) => BigInt(row.model.crew[key] ?? 0) * BigInt(row.qty);
+    // Même si une fiche manque, les équipages connus peuvent déjà établir une pénurie minimale.
+    const needed = (row, key) => BigInt(row.model?.crew?.[key] ?? 0) * BigInt(row.qty);
     const used = new Set([...dock, ...demand].flatMap(row =>
       Object.keys(row.model?.crew ?? {}).filter(key => row.model.crew[key] > 0)));
     const keys = [...new Set([...occupations.keys(), ...used])].filter(key => used.has(key));
     const jobs = keys.map(key => {
       const present = planet.staff[key];
-      const reserved = known ? sum(dock.map(row => needed(row, key))) : null;
-      const free = present == null || !known ? null : BigInt(present) - reserved;
-      const required = known ? sum(demand.map(row => needed(row, key))) : null;
+      const reserved = sum(dock.map(row => needed(row, key)));
+      const free = present == null ? null : BigInt(present) - reserved;
+      const required = sum(demand.map(row => needed(row, key)));
       const available = free == null ? null : free > 0n ? free : 0n;
       const balance = available == null ? null : available - required;
       return {key, name: jobName(key), present, reserved, available, required, balance};
@@ -154,8 +155,11 @@
       return fmt(-j.balance) + " " + (j.balance === -1n && label.endsWith("s") ? label.slice(0, -1) : label);
     });
     const unknown = !known || jobs.some(j => j.balance == null && j.required > 0n);
-    const message = unknown ? "Équipage à vérifier" : missing.length ?
-      "Il manque " + new Intl.ListFormat("fr").format(missing) : "Équipage suffisant";
+    let message = unknown ? "Équipage à vérifier" : "Équipage suffisant";
+    if (missing.length) {
+      message = (known ? "Il manque " : "Il manque au moins ") + new Intl.ListFormat("fr").format(missing);
+      if (unknown) message += " · Équipage à vérifier";
+    }
     return {jobs, dock, known, needed, message, warn: unknown || missing.length > 0};
   }
 
