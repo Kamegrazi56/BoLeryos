@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/icons.css">
   <link rel="stylesheet" href="/static/fleet-calculator.css">
+  <link rel="stylesheet" href="/static/armory-comparator.css">
 </head>
 <body class="outils-page">
   <header class="top">
@@ -32,6 +33,7 @@
       <div class="tabs side-nav" role="tablist" data-order="outils" title="Ctrl + glisser ou Ctrl + flèche haut/bas pour déplacer un outil" aria-label="Outils" aria-orientation="vertical">
         <button type="button" role="tab" id="tab-equipage" data-tab="equipage" aria-controls="panel-equipage" aria-selected="true">Calculateur d’équipage</button>
         <button type="button" role="tab" id="tab-flotte" data-tab="flotte" aria-controls="panel-flotte" aria-selected="false">Calculateur de flotte</button>
+        <button type="button" role="tab" id="tab-armurerie" data-tab="armurerie" aria-controls="panel-armurerie" aria-selected="false">Comparateur d’armurerie</button>
         <button type="button" role="tab" data-tab="manuel-concepteur" data-atelier="concepteur" id="tab-manuel-concepteur" aria-controls="panel-manuel-concepteur" aria-selected="false">Concepteur de vaisseau</button>
         <button type="button" role="tab" data-tab="manuel-recyclage" data-atelier="recyclage" id="tab-manuel-recyclage" aria-controls="panel-manuel-recyclage" aria-selected="false">Fret recyclage</button>
         <button type="button" role="tab" data-tab="manuel-coffres" data-atelier="coffres" id="tab-manuel-coffres" aria-controls="panel-manuel-coffres" aria-selected="false">Calculateur coffre ressource</button>
@@ -64,6 +66,85 @@
         <div id="fleet-models"></div>
         <div id="fleet-parts"></div>
       </section>
+      <section hidden class="tabpanel card" id="panel-armurerie" role="tabpanel" aria-labelledby="tab-armurerie">
+        <header class="panel-head">
+          <div>
+            <h2 id="armor-title" tabindex="-1">Comparateur d’armurerie</h2>
+            <p class="hint">Comparez deux tenues sans changer votre équipement en jeu.</p>
+          </div>
+          <button type="button" id="armor-import" class="secondary" aria-describedby="armor-import-help">Importer ma réserve</button>
+          <input type="file" id="armor-file" hidden accept=".html">
+        </header>
+        <div class="armor-line">
+          <details class="help-box">
+            <summary>Règles et import</summary>
+            <p>Chaque pièce ajoute son effet. Le premier bonus dépend des deux meilleurs rangs de la collection. Le second s’y ajoute avec les quatre meilleurs. Les pièces suivantes peuvent améliorer les moyennes.</p>
+            <p id="armor-import-help">Sélectionnez le fichier Kael-Comparateur.html pour retrouver la réserve et les tenues du relevé. Ces données restent dans cette page jusqu’au rechargement. Aucun scan du jeu.</p>
+          </details>
+          <div class="armor-actions">
+            <button type="button" class="armor-jump" data-target="armor-changes">Voir les écarts</button>
+            <button type="button" class="armor-jump" data-target="armor-catalog">Catalogue des bonus</button>
+          </div>
+        </div>
+        <p id="armor-message" role="status"></p>
+        <div class="armor-grid armor-models">
+          <div>
+            <label for="armor-trial">Tenue à essayer</label>
+            <button type="button" class="secondary small" id="armor-clear">Vider l’essai</button>
+            <select id="armor-trial"></select>
+          </div>
+          <div>
+            <label for="armor-reference">Tenue de référence</label>
+            <button type="button" class="small" id="armor-pin" aria-label="Utiliser l’essai comme référence">Utiliser l’essai</button>
+            <select id="armor-reference"></select>
+          </div>
+        </div>
+        <p id="armor-advice" class="hint"></p>
+        <div class="armor-grid">
+          <div>
+            <div class="armor-line">
+              <h3>Bonus individuels</h3>
+              <select id="armor-uniform" aria-label="Appliquer une rareté à toutes les pièces">
+                <option value="">Rareté globale</option>
+              </select>
+            </div>
+            <div id="armor-slots"></div>
+            <div class="armor-actions">
+              <button type="button" class="secondary small" id="armor-adapt" hidden>Adapter à ma réserve</button>
+              <button type="button" class="secondary small" id="armor-reset">Réinitialiser</button>
+            </div>
+            <p class="hint" id="armor-stock"></p>
+          </div>
+          <div>
+            <div class="armor-line">
+              <h3>Bonus de collection</h3>
+              <span id="armor-count"></span>
+            </div>
+            <div id="armor-sets"></div>
+            <div class="armor-line">
+              <h3 id="armor-changes" tabindex="-1">Écarts</h3>
+              <label class="switch"><input type="checkbox" id="armor-same"> Inclure les effets identiques</label>
+            </div>
+            <p class="status-line" id="armor-result" role="status"></p>
+            <table id="armor-delta" aria-label="Comparaison des bonus">
+              <thead><tr><th>Effet</th><th>Référence</th><th>Essai</th></tr></thead>
+              <tbody></tbody>
+            </table>
+            <details class="armor-details"><summary>Pièces de référence</summary><ul id="armor-baseline"></ul></details>
+          </div>
+        </div>
+        <div class="armor-line armor-catalog-line">
+          <h3 id="armor-catalog" tabindex="-1">Catalogue des bonus</h3>
+          <select id="armor-series" aria-label="Collection à consulter"></select>
+        </div>
+        <p class="status-line" id="armor-note"></p>
+        <p id="armor-legend" class="hint"></p>
+        <table id="armor-ranks" aria-label="Bonus par rareté"></table>
+        <div class="armor-line">
+          <p class="status-line">Barème de Kael du 31 décembre 2026. Les paliers du tableau supposent des pièces de même rareté.</p>
+          <button type="button" class="armor-jump ic ic-arrow-up" data-target="armor-title">Retour à l’essai</button>
+        </div>
+      </section>
       <section hidden class="tabpanel card" id="panel-manuel-concepteur" role="tabpanel" aria-labelledby="tab-manuel-concepteur">
         <header class="panel-head"><h2>Concepteur de vaisseau</h2></header>
       </section>
@@ -88,5 +169,6 @@
   <script src="/static/menu-order.js"></script>
   <script src="/static/outils.js"></script>
   <script src="/static/fleet-calculator.js"></script>
+  <script type="module" src="/static/armory-comparator.js"></script>
 </body>
 </html>

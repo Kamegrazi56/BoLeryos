@@ -23,6 +23,14 @@ Les anciennes adresses `/vision` et `/actions` redirigent vers `/ecran` et `/reg
 
 La barre du haut reste sur une ligne. Sur les écrans étroits, la navigation se réduit à ses icônes et la barre défile horizontalement en gardant le statut de connexion visible. Le logo BoLeryos (B bleu glacier dans un anneau doré) apparaît aussi dans l’onglet du navigateur. Les icônes sont dans `app/static/` et leur source dans `design/favicon/`.
 
+### Comparateur d’armurerie (Outils)
+
+Dans **Outils → Comparateur d’armurerie** (`/outils#armurerie`), choisissez deux tenues ou composez un essai pièce par pièce. **Utiliser l’essai** en fait la référence pour comparer les changements suivants. **Vider l’essai** permet de repartir de zéro. Le catalogue détaille les cinq raretés de chaque collection selon le [barème de Kael](docs/armurerie-kael.md) du 31 décembre 2026.
+
+Les six bonus individuels se cumulent avec les paliers de chaque collection. Le palier à deux pièces utilise les deux meilleurs rangs et celui à quatre utilise les quatre meilleurs. Dans **Écarts**, une réduction plus importante de durée ou de coût est un gain.
+
+**Importer ma réserve** lit le relevé du fichier autonome `Kael-Comparateur.html` dans le navigateur. **Adapter à ma réserve** applique le meilleur rang disponible pour chaque pièce choisie et libère les emplacements sans exemplaire. **Réinitialiser** rétablit les tenues de départ et conserve le relevé jusqu’au rechargement de la page. Le simulateur ne transmet aucun fichier, ne scanne pas le jeu et ne modifie aucun équipement.
+
 ### Navigateur complet (page Écran)
 
 Dans l'image Docker, le Chromium du bot tourne avec sa **vraie fenêtre** (onglets, barre d'adresse) sur un écran virtuel, affiché dans la page **Écran** par **noVNC** : on navigue et on joue comme dans un vrai navigateur, au clavier et à la souris, comme avec le conteneur « Chromium » de linuxserver. C'est le même navigateur que celui qu'utilise le bot.
