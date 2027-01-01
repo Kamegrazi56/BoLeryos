@@ -1,7 +1,7 @@
 // Les formulaires changent le pilotage de cette instance. Seul l’ordonnanceur peut dépenser.
 window.createOptimisationControls = (get, refresh, cancel) => {
   const { el } = window.ui;
-  const labels = { constructions: "Constructions", researches: "Recherches", populations: "Population" };
+  const labels = { constructions: "Constructions", populations: "Population", researches: "Recherches" };
   const domains = Object.keys(labels);
   let state = null;
   let rows = [];
@@ -62,13 +62,16 @@ window.createOptimisationControls = (get, refresh, cancel) => {
   }
 
   function populateItems() {
-    const row = rows.find(p => p.name === get("world").value);
     const fid = get("domain").value;
+    const fixed = fid === "researches" && state.research_planet;
+    get("world").disabled = !!fixed;
+    if (fixed) get("world").value = fixed;
+    const row = rows.find(p => p.name === get("world").value);
     const army = fid === "populations";
     const levels = army ? row?.units : fid === "researches" ? technologies : row?.levels;
     const pairs = Object.entries(state.catalog[fid] || {}).flatMap(([key, name]) => {
       const n = levels?.[key];
-      if (!Number.isInteger(n) || (!army && n >= 500)) return [];
+      if (!row || !Number.isInteger(n) || (!army && n >= 500)) return [];
       return [[key, name + (army ? " · " + n.toLocaleString("fr-FR") + " sur place" : " · niv. " + (n + 1))]];
     });
     choices(get("item"), pairs);
@@ -106,7 +109,19 @@ window.createOptimisationControls = (get, refresh, cancel) => {
       else if (!get("feedback").classList.contains("op-warning")) feedback("");
       resetOptions();
     }
-    choices(get("world"), rows.map(row => [row.name, row.name]));
+    const planets = rows.map(row => [row.name, row.name]);
+    choices(get("world"), planets);
+    const site = state.research_planet || "";
+    const missing = site && !rows.some(row => row.name === site);
+    const select = get("lab-planet");
+    const sites = [["", "Choix automatique"], ...planets];
+    if (missing) sites.push([site, site + " (introuvable)"]);
+    choices(select, sites);
+    select.value = site;
+    select.disabled = state.error || (!rows.length && !site);
+    get("lab-help").textContent = missing ? "Planète absente. La recherche attendra une nouvelle sélection ou un relevé."
+      : site ? "Si elles sont activées, les recherches partiront uniquement de cette planète."
+      : "Si les recherches sont activées, le bot choisit un laboratoire disponible.";
     choices(get("domain"), domains.filter(active).map(fid => [fid, labels[fid]]));
     modeLabels();
     showOrders();
@@ -118,7 +133,7 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     cancel();
     saving = true;
     const panel = get("pilot");
-    const domainSwitch = get("domains").querySelector("input:focus");
+    const domainSwitch = panel.querySelector("#op-domains input:focus, #op-lab-planet:focus");
     panel.inert = true;
     feedback("Enregistrement…");
     try {
@@ -132,7 +147,7 @@ window.createOptimisationControls = (get, refresh, cancel) => {
         return;
       }
       state = result;
-      if (path === "settings") resetOptions();
+      if (path === "settings" && !("research_planet" in values)) resetOptions();
       if (path === "settings" || path.startsWith("domains/")) {
         document.dispatchEvent(new Event("optimisation-modifiee"));
       }
@@ -164,6 +179,9 @@ window.createOptimisationControls = (get, refresh, cancel) => {
 
   get("enabled").addEventListener("change", () => toggle(get("enabled").checked));
   get("resume").addEventListener("click", () => toggle(true));
+  get("lab-planet").addEventListener("change", event => {
+    save("settings", { research_planet: event.target.value }, "Planète de recherche enregistrée.", "PATCH");
+  });
   for (const fid of domains) {
     const input = get("enabled-" + fid);
     input.addEventListener("change", () => save("domains/" + fid, { enabled: input.checked }, "", "PUT"));

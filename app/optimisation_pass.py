@@ -62,16 +62,16 @@ def _check(bot: BotSession, domain: str, revision: int) -> None:
         raise Interrupted(reason)
 
 
-def _reserved(bot: BotSession, domain: str, row: dict, study: dict) -> dict:
+def _reserved(bot: BotSession, domain: str, row: dict) -> dict:
     """Protéger les dépenses en amont même si le prix affiché diffère du catalogue."""
-    earlier = {"constructions": row["building"], "researches": study if study.get("planet") == row["name"] else {}}
     total = dict.fromkeys(RESOURCES, 0)
-    for fid, choice in earlier.items():
+    for fid, key in (("constructions", "building"), ("populations", "army")):
         if fid == domain:
             break
+        choice = row[key]
         if bot.optimisation.active(fid):
-            for key, amount in choice.get("cost", {}).items():
-                total[key] += amount
+            for resource, amount in choice.get("cost", {}).items():
+                total[resource] += amount
     return total
 
 
@@ -84,6 +84,7 @@ class Payment:
     study: dict
     read_at: float
     confirmed: str | None = field(default=None, init=False)
+    total: dict[str, float] = field(default_factory=dict, init=False)
 
     def record_debit(self, bot: BotSession, sentence: str) -> None:
         """Le débit est acquis même si la lecture suivante échoue."""
@@ -97,7 +98,7 @@ class Payment:
             control.save(orders=[item for item in control.policy.orders if item != order])
             self.revision = control.policy.revision
 
-    async def verify(self, runner, qty: int = 1) -> None:
+    async def verify(self, runner, qty: int = 1, unit: dict | None = None) -> None:
         """Relire la bonne carte et le solde juste avant de donner l'ordre au jeu."""
         bot, name = runner.bot, self.row["name"]
         _check(bot, self.domain, self.revision)
@@ -107,10 +108,14 @@ class Payment:
         label = norm(LABELS[key])
         if self.domain == "populations":
             card = (await runner._read_pop_cards()).get(label)
-            if (not card or card.queued or card.unreadable or card.owned is None
-                    or card.owned != self.row["units"].get(key) or qty != self.choice["target"]):
+            if (not card or card.queued or card.queue_busy or card.unreadable or not card.can or card.owned is None
+                    or card.owned != self.row["units"].get(key) or not 1 <= qty <= self.choice["target"]
+                    or unit is not None and (card.quantity != qty or qty > 1 and card.costs == unit)):
                 raise Deferred("effectif, file ou quantité modifiés")
         else:
+            if self.domain == "researches" and (
+                    self.study.get("planet") != name or bot.optimisation.policy.research_planet not in ("", name)):
+                raise Deferred("planète de recherche différente")
             cards = await runner._read_lab() if self.domain == "researches" else await runner._read_cards()
             card = cards.get(label)
             if (not card or card.busy or card.disabled or card.level != self.choice["target"] - 1
@@ -119,17 +124,20 @@ class Payment:
         names = {"Fer": "fer", "Cristal": "cristal", "Éther": "ether"}
         stocks = {names.get(k, k): v for k, v in (await runner._stocks()).items()}
         costs = {names.get(k, k): v for k, v in card.costs.items()}
-        reserve = _reserved(bot, self.domain, self.row, self.study)
-        if not costs or not self.choice["cost"].keys() <= costs.keys():
+        reserve = _reserved(bot, self.domain, self.row)
+        if not costs or not self.choice["cost"].keys() <= costs.keys() or unit and not unit.keys() <= card.costs.keys():
             raise Deferred("prix incomplet")
+        # Après saisie le jeu affiche le prix du lot, réductions et arrondis déjà appliqués.
         for resource, price in costs.items():
             stock = stocks.get(resource)
-            if (resource not in reserve or not valid(stock) or not valid(price) or price <= 0
-                    or min(stock, self.row["stock"][resource]) < price * qty + reserve[resource]):
+            known = self.row["stock"].get(resource)
+            if (resource not in reserve or not valid(stock) or not valid(known) or not valid(price) or price <= 0
+                    or min(stock, known) < price + reserve[resource]):
                 raise Deferred("prix ou ressources disponibles à vérifier")
         if not is_fresh(self.read_at, 300) or await runner._left_planet(name):
             raise Deferred("nouveau relevé nécessaire")
         _check(bot, self.domain, self.revision)
+        self.total = card.costs
 
 
 def _waiting(bot: BotSession, payment: Payment) -> bool:
@@ -175,7 +183,7 @@ async def _fresh_plan(bot: BotSession, domain: str) -> dict:
     revision = bot.optimisation.policy.revision
     _check(bot, domain, revision)
     # Les mineurs déterminent la production, les scientifiques la vitesse du laboratoire.
-    units = None if domain == "populations" else frozenset(("mineur", "scientifique"))
+    units = None if domain == "populations" or bot.optimisation.active("populations") else frozenset(("mineur", "scientifique"))
     with economic_read(bot.engine, units=units):
         scan = await bot.supervisor.scan_locked("optimisation")
         if scan["error"] or not scan["planets"]:
@@ -196,10 +204,42 @@ async def _fresh_plan(bot: BotSession, domain: str) -> dict:
         bot.log(f"Objectif atteint sur {order.planet} · {LABELS[order.item]} {order.target}.", event=True)
     if domain == "constructions":
         _reconcile_bookings(bot, inventory)
+    if domain == "populations":
+        _align_training(bot, inventory)
     plan = snapshot(bot)
     if plan["reading"] or not is_fresh(plan["stocks_at"], 300) or not is_fresh(plan["inventory_at"], 300):
         raise GameUiError("relevé à renouveler")
     return plan
+
+
+def _align_training(bot: BotSession, inventory: dict) -> None:
+    """La fin réelle du jeu remplace la marge de sécurité d'un lot déjà lancé."""
+    for row in inventory["planets"]:
+        end = row.get("queue_ends", {}).get("unit")
+        if not end or end <= time.time():
+            continue
+        name = row["name"]
+        batch = bot.recruiter.batches.get(name)
+        if batch and batch[2] > time.time():
+            key, qty, _ = batch
+            jobs = row.get("jobs", {}).get("unit", [])
+            if jobs and jobs[0]["id"] != key:
+                continue
+            bot.recruiter._cooldown[name, key] = time.monotonic() + end - time.time()
+            bot.recruiter.batches[name] = (key, qty, end)
+
+
+def _remember_queue(bot: BotSession, domain: str, plan: dict) -> None:
+    """Repasser à la première fin connue, même pour les travaux commencés hors du bot."""
+    if domain == "researches":
+        ends = [plan["research"].get("until")]
+    else:
+        key = "building" if domain == "constructions" else "army"
+        ends = [row[key].get("until") for row in plan["planets"]]
+        if domain == "populations":
+            ends.extend(batch[2] for batch in bot.recruiter.batches.values())
+    now = time.time()
+    bot.optimisation.next_queue[domain] = min((t for t in ends if t and t > now), default=0.)
 
 
 def _reconcile_bookings(bot: BotSession, inventory: dict) -> None:
@@ -271,6 +311,7 @@ async def run(bot: BotSession, domain: str) -> str:
             fleet = bot.optimisation_fleet
             fleet.begin_pass(plan, revision)
             await _supply(bot, plan, revision, launched)
+        _remember_queue(bot, domain, plan)
     except (Interrupted, GameUiError, PlaywrightError) as exc:
         count = len(launched) + (fleet.departures if fleet else 0)
         reason = "lecture du navigateur impossible" if isinstance(exc, PlaywrightError) else str(exc)

@@ -1018,9 +1018,23 @@ function render() {
     const holder = b.parentElement; const input = holder.querySelector('input'); const prod = holder.querySelector('.prod');
     const r = await (await fetch('/api/affordable', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({section: prod.dataset.section, name: prod.dataset.name})})).json();
     input.value = r.count; if (prod.hasAttribute('disabled') || prod.dataset.section === 'specialized') prod.disabled = !Number(input.value);
+    if (prod.dataset.section === 'population') input.dispatchEvent(new Event('input'));
   });
   // Vrai jeu (Kael, 12/12) : « Lancer » des appareils spécialisés reste grisé tant que le champ de quantité est vide.
-  document.querySelectorAll('.ctl input').forEach((i) => i.oninput = () => { const prod = i.parentElement.querySelector('.prod'); if (prod && prod.dataset.section === 'specialized') prod.disabled = !Number(i.value); });
+  document.querySelectorAll('.ctl input').forEach((i) => i.oninput = () => {
+    const prod = i.parentElement.querySelector('.prod');
+    if (prod && prod.dataset.section === 'specialized') prod.disabled = !Number(i.value);
+    if (prod?.dataset.section !== 'population') return;
+    // Sur Kael, le prix devient celui du lot entier dès la saisie, avec ses propres arrondis.
+    const item = state.planets[state.active].prod.find(x => x.name === prod.dataset.name);
+    const costs = i.closest('.card').querySelector('h3').nextElementSibling.nextElementSibling;
+    const qty = Number(i.value) || 1;
+    costs.replaceChildren(...Object.entries(item.costs).map(([k, v]) => {
+      const span = document.createElement('span');
+      span.textContent = CK[k] + ': ' + int(Math.floor((item.rates?.[k] ?? v) * qty));
+      return span;
+    }));
+  });
   // Encart du vrai jeu (26/11) : titre « Production longue », texte, boutons ANNULER et CONFIRMER ; rien ne part sans CONFIRMER.
   const longWarning = () => new Promise((done) => {
     const box = document.createElement('div'); box.id = 'long-warning';
@@ -1411,7 +1425,9 @@ def create_mock_game() -> FastAPI:
         return planet, item
 
     def _afford(planet, item) -> int:
-        return int(min(planet["stocks"][k] // v for k, v in item["costs"].items() if v > 0))
+        rates = item.get("rates", item["costs"])
+        maximum = int(min(planet["stocks"][k] // v for k, v in rates.items() if v > 0))
+        return min(maximum, item.get("maximum", maximum))
 
     @app.post("/api/ship_mode")
     async def ship_mode(request: Request):
@@ -1434,8 +1450,8 @@ def create_mock_game() -> FastAPI:
         if body["section"] == "ship" and g["ship_mode"] != "construction":
             raise HTTPException(409, "mode Assemblages : composants requis")
         if not g["no_debit"]:
-            for k, v in item["costs"].items():
-                planet["stocks"][k] -= v * qty
+            for k, v in item.get("rates", item["costs"]).items():
+                planet["stocks"][k] -= int(v * qty)
         if g["no_debit"]:
             pass  # clic sans aucun effet visible : ni débit, ni file d'attente
         elif body["section"] == "population" or g.get("slow_build"):
@@ -1905,7 +1921,7 @@ def create_mock_game() -> FastAPI:
         body = await request.json()
         planet = app.state.game["planets"][int(body["index"])]
         item = next(i for i in planet["prod"] if i["name"] == body["name"])
-        item.update({k: body[k] for k in ("owned", "queue") if k in body})
+        item.update({k: body[k] for k in ("owned", "queue", "costs", "rates", "maximum") if k in body})
         return {"ok": True}
 
     # --- crochets de test -------------------------------------------------------

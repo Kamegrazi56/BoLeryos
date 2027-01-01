@@ -168,7 +168,7 @@ def test_forced_pass_refreshes_then_only_wakes_pilot_once(game_client, game):
     assert bot.scheduler._runtime[LAB].next_at == separate
     assert not bot.scheduler.pending(ARMY)
     data = client.get(URL).json()
-    assert next(r["army"]["status"] for r in data["planets"] if r["name"] == SOUTH) == "En formation"
+    assert next(r["army"]["status"] for r in data["planets"] if r["name"] == SOUTH) == "Formation en cours"
     assert client.portal.call(bot.scheduler.step)
     assert not client.portal.call(bot.scheduler.step)
     assert bot.scheduler._runtime[BUILD].last_ok and not bot.scheduler.pending(BUILD)

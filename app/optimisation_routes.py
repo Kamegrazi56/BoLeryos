@@ -43,6 +43,11 @@ def _check_revision(bot, revision: int) -> None:
 
 def _save(bot, changes: dict, wake: list[str]) -> dict:
     control = bot.optimisation
+    lab = changes.get("research_planet", control.policy.research_planet)
+    if lab and "research_planet" in changes and sum(p["name"] == lab for p in bot.supervisor.scanned_planets) != 1:
+        raise HTTPException(409, "Relisez le jeu pour vérifier la planète de recherche.")
+    if lab and any(o.domain == "researches" and o.planet != lab for o in changes.get("orders", control.policy.orders)):
+        raise HTTPException(409, "Un ordre de recherche vise une autre planète. Vérifiez la priorité et le laboratoire choisi.")
     previous = {fid for fid in CATALOG if control.active(fid)}
     try:
         if "domains" in changes:
@@ -146,7 +151,8 @@ def _install_actions(app: FastAPI, bot: BotSession, check_origin: Callable[[Requ
             if readings.error or not is_fresh(readings.at, 300):
                 await _refresh(bot)
             _check_pass(bot, body.revision)
-            domains = [fid for fid in bot.scheduler.store.order if bot.optimisation.active(fid)]
+            order = bot.optimisation.schedule(bot.scheduler.store.order)
+            domains = [fid for fid in order if bot.optimisation.active(fid)]
             for fid in domains:
                 bot.scheduler.wake(fid)
             return {"requested": domains}

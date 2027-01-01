@@ -34,7 +34,7 @@ MATRIX = "matrice-de-coalescence"
 INSTITUTE = "institut-de-formation"
 IRON = "mine-de-fer"
 CRYSTAL = "extracteur-de-cristal"
-HOURS = 30 * 24
+HOURS = 7 * 24
 
 # Fer, cristal, éther. Les prix de recherche doublent à chaque niveau.
 BUILD_COST = {
@@ -163,6 +163,11 @@ class Planet:
     stock_warning: str = ""
     priority: Order | None = None
     single_plant: bool = False
+    building_jobs: list[dict] = field(default_factory=list)
+    training_jobs: list[dict] = field(default_factory=list)
+    training_end: float | None = None
+    training_estimated: bool = False
+    building_estimated: bool = False
 
     def request_units(self, key: str, amount: int, reason: str, *, fixed: bool = False) -> None:
         """Conserver la priorité du premier besoin, même si son effectif reste à relever."""

@@ -101,13 +101,13 @@ def test_passes_transmit_the_three_priorities_once_and_keep_lists(game_client, g
     # L'activation des trois fonctions séparées n'est plus nécessaire.
     bot.scheduler._on = True
     assert all(not bot.scheduler.store.get(fid)["enabled"] for fid in DOMAINS)
-    for runner, kind, expected in [(bot.builder, "building", NORTH), (bot.researcher, "research", EAST),
-                                    (bot.recruiter, "production", SOUTH)]:
+    for runner, kind, expected in [(bot.builder, "building", [NORTH]), (bot.recruiter, "production", [NORTH, SOUTH]),
+                                    (bot.researcher, "research", [EAST])]:
         result = c.portal.call(runner.run_pass)
         actions = [a for a in game.actions() if a["kind"] == kind]
-        assert [a["planet"] for a in actions] == [expected], (result, c.get(URL).json()["warnings"], actions)
-    assert [a["name"] for a in game.actions()] == ["Centrale Énergétique", "Technologie Énergie", "Ingénieur"]
-    assert game.actions()[-1]["qty"] == 7
+        assert [a["planet"] for a in actions] == expected, (result, c.get(URL).json()["warnings"], actions)
+    assert [a["name"] for a in game.actions()] == ["Centrale Énergétique", "Ingénieur", "Ingénieur", "Technologie Énergie"]
+    assert game.actions()[2]["qty"] == 7
     assert [s.get() for s in stores] == before
     assert c.get(URL).json()["research"]["status"] == "En recherche"
 
@@ -217,8 +217,10 @@ def test_manual_construction_runs_only_the_saved_list_and_leaves_research_automa
     assert [(a["planet"], a["name"]) for a in game.actions()] == [(NORTH, "Centrale Énergétique")]
     assert bot.optimisation.policy.orders[0].planet == NORTH and NORTH not in bot.optimisation.priorities()
     assert c.portal.call(bot.scheduler.step)
+    assert [a["planet"] for a in game.actions() if a["kind"] == "production"] == [NORTH, SOUTH]
+    assert c.portal.call(bot.scheduler.step)
     assert [(a["planet"], a["name"]) for a in game.actions()] == [
-        (NORTH, "Centrale Énergétique"), (EAST, "Technologie Énergie")]
+        (NORTH, "Centrale Énergétique"), (NORTH, "Ingénieur"), (SOUTH, "Ingénieur"), (EAST, "Technologie Énergie")]
 
 
 def test_last_check_rejects_insufficient_funds_or_control_change(client, monkeypatch):

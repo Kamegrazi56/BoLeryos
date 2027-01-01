@@ -229,13 +229,17 @@ class Scheduler:
                 return remaining
         return max(0.0, rt.next_at - now)
 
+    def _order(self) -> list[str]:
+        control = getattr(self.bot, "optimisation", None)
+        return control.schedule(self.store.order) if control else self.store.order
+
     def _due(self) -> Feature | None:
         now = self._clock()
         # Une mission déjà partie conserve son rappel, même si les retours manuels sont désactivés.
         if self._save_due():
             return self._features["fleets"]
-        urgent = [fid for fid in self.store.order if self._features[fid].urgent]
-        for fid in urgent + [fid for fid in self.store.order if fid not in urgent]:  # les urgentes d'abord, puis l'ordre de la liste
+        order = self._order()
+        for fid in sorted(order, key=lambda fid: not self._features[fid].urgent):
             if self._enabled(fid) and self._timer_in(fid, now) == 0 and not self._paused(fid):
                 return self._features[fid]  # hors de ses horaires : reste due, et passe dès le début de sa plage
         return None
@@ -334,17 +338,25 @@ class Scheduler:
         if not self._enabled(feature.id):
             rt.next_at = None
             return
+        delay = self._next_delay(feature, ok)
+        rt.next_at = self._clock() + delay
+        if feature.id == "minings":
+            self.bot.log(f"Forages : prochain essai prévu le {when(time.time() + delay)} (Paris).",
+                         event=True, feature=feature.id)
+
+    def _next_delay(self, feature: Feature, ok: bool) -> float:
+        """Les fins de file observées par Optimisation peuvent avancer le prochain contrôle."""
         if feature.self_timed:
-            delay = self._self_timed_delay(feature)
-        elif feature.next_due is not None:
+            return self._self_timed_delay(feature)
+        if feature.next_due is not None:
             delay = self._hybrid_delay(feature)
         else:
             delay = self._draw_delay(feature.id)
-        rt.next_at = self._clock() + delay
-
-        if feature.id == "minings" and rt.next_at is not None:
-            self.bot.log(f"Forages : prochain essai prévu le {when(time.time() + delay)} (Paris).",
-                         event=True, feature=feature.id)
+        if ok and (control := self._pilot(feature.id)):
+            remaining = control.next_queue.get(feature.id, 0) - time.time()
+            if remaining > 0:
+                delay = min(delay, max(HYBRID_MIN_SECONDS, remaining) + self._rng.uniform(*HYBRID_JITTER_SECONDS))
+        return delay
 
     async def test_failure_alert(self) -> bool:
         """Même envoi dans le salon qu'un échec réel, sans exécuter la fonctionnalité."""
@@ -460,7 +472,7 @@ class Scheduler:
         ses horaires (une fonction bloquée jusqu'à demain ne masque pas celle qui passe dans une heure)."""
         now = self._clock()
         best: tuple[float, str, str | None] | None = None
-        for fid in self.store.order:  # à égalité, l'ordre de priorité départage
+        for fid in self._order():  # à égalité, l'ordre de priorité départage
             timer = self._timer_in(fid, now)
             if timer is None or not self._enabled(fid):
                 continue

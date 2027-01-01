@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import floor
 
+from .optimisation_points import duration, forecast, funding_hours, points
 from .optimisation_rules import (
     BUILD_COST,
     COMPUTER,
@@ -31,7 +32,6 @@ from .optimisation_rules import (
     price,
     shortages,
     subtract,
-    valid,
     value,
     wait,
 )
@@ -49,6 +49,7 @@ class Activity:
     research_goals: tuple[str, ...] = ()
     managed: frozenset[str] | None = None
     priority_lab: str = ""
+    research_planet: str = ""
 
 
 def _pressure(planets: list[Planet], tech: dict) -> dict[str, float]:
@@ -68,33 +69,36 @@ def _pressure(planets: list[Planet], tech: dict) -> dict[str, float]:
         for k in RESOURCES:
             need[k] += max(0, costs[k] - p.stock.get(k, 0))
             supply[k] += rates[k]
-    return {k: 1 + min(1., need[k] / max(1., supply[k] * 168)) for k in RESOURCES}
+    return {k: 1 + min(1., need[k] / max(1., supply[k] * HOURS)) for k in RESOURCES}
 
 
 def _mine_path(p: Planet, tech: dict, key: str, rates: dict, weights: dict) -> tuple[float, Advice]:
     """Compare aussi le chemin court jusqu'au prochain palier, en payant chaque niveau."""
     level, resource = p.buildings[key], PRODUCER_IDS[key].resource
     first = p.construction(key, "")
-    total = value(first.cost)
+    total = first.cost.copy()
     miners = p.units.get("mineur", 0)
-    duration = p.cards.get(key, {}).get("duration_s")
-    hours = duration / 3600 if first.measured and valid(duration) else 0
+    hours = duration(p, first)
     best = None
-    for goal in [level + 1, *(n for n in TIER_LEVELS if 1 < n - level <= 3)]:
-        for i in range(level + 1, goal):
-            total += value(price(key, i))
+    direct = work = 0.
+    for goal in range(level + 1, level + 4):
+        if goal > level + 1:
+            for k, amount in price(key, goal - 1).items():
+                total[k] += amount
+        direct += points(key, goal)
+        work += hours * 1.55 ** (goal - level - 1)
+        if goal > level + 1 and goal not in TIER_LEVELS:
+            continue
         future = output({**p.buildings, key: goal}, tech, miners)
-        delta = sum((future[k] - rates[k]) * FER_EQUIVALENT[k] * weights[k] for k in RESOURCES)
+        delta = sum(future[k] - rates[k] for k in RESOURCES)
         gain = future[resource] - rates[resource]
-        # L'attente locale pénalise un projet trop cher. Les convois futurs restent incertains.
-        delay = max((q / max(1., rates[k]) for k, q in shortages(p.stock, first.cost).items()), default=0.)
-        work = sum(hours * 1.55**i for i in range(goal - level))
-        score = delta * HOURS / (total * (1 + (delay + work) / HOURS))
+        end = funding_hours(p.stock, total, rates) + work
+        score = weights[resource] * (direct * 1000 + delta * (HOURS - end)) / sum(total.values()) if end <= HOURS else -end
         if best is None or score > best[0]:
             prefix = f"Vers le palier {goal}" if goal in TIER_LEVELS else f"Au niveau {goal}"
             why = f"{prefix}, gain estimé de {number(gain)} de {NAMES[resource]} par heure."
             if weights[resource] >= 1.5:
-                why += " Cette ressource manque pour les chantiers du compte."
+                why += " Cette ressource manque pour les chantiers de cette planète."
             best = score, Advice(key, level + 1, why, first.cost, first.measured)
     return best
 
@@ -224,7 +228,6 @@ STORAGE_KEYS = {key for key, _ in STORAGE.values()}
 def _science_priorities(planets: list[Planet], tech: dict, activity: Activity) -> dict[str, tuple[float, str]]:
     """Comparer des gains pour tout le compte, puis les limites effectivement rencontrées."""
     scores = {}
-    pressure = _pressure(planets, tech)
     for prod in PRODUCERS:
         if prod.research not in tech:
             continue
@@ -232,12 +235,7 @@ def _science_priorities(planets: list[Planet], tech: dict, activity: Activity) -
         gain = sum(output(p.buildings, future, 0)[prod.resource] - output(p.buildings, tech, 0)[prod.resource]
                    for p in planets if prod.resource not in p.stock or p.stock[prod.resource] < (p.capacity(prod.resource) or float("inf")))
         if gain > 0:
-            costs = [value(p.quote(prod.research, tech[prod.research])[0]) for p in planets
-                     if not missing(prod.research, tech | p.buildings)]
-            if not costs:
-                continue
-            ratio = gain * HOURS * FER_EQUIVALENT[prod.resource] / min(costs)
-            scores[prod.research] = (min(8., ratio * pressure[prod.resource]), f"Gain estimé de {number(gain)} de {NAMES[prod.resource]} par heure sur le compte.")
+            scores[prod.research] = (1., f"Gain estimé de {number(gain)} de {NAMES[prod.resource]} par heure sur le compte.")
     deficits = sum(made < used for made, used in (energy(p.buildings, tech) for p in planets))
     scores[ENERGY] = (9., f"Déficit d’énergie estimé sur {deficits} planète(s).") if deficits else (.05, "Renforcer les centrales du compte.")
     scores[COMPUTER] = (12., "Toutes les places de mission relevées sont occupées.") if activity.slots_full else (.08, "Gagner une place de mission.")
@@ -272,6 +270,8 @@ def science(planets: list[Planet], tech: dict, activity: Activity, budgets: dict
     if activity.science_end:
         return None, None
     if activity.priority_lab:
+        if activity.research_planet and activity.research_planet != activity.priority_lab:
+            return None, None
         site = next((p for p in planets if p.name == activity.priority_lab), None)
         order = site.priority if site else None
         if (not order or order.domain != "researches" or tech.get(order.item) != order.target - 1
@@ -284,52 +284,109 @@ def science(planets: list[Planet], tech: dict, activity: Activity, budgets: dict
         if key not in tech:
             continue
         for p in planets:
-            if p.priority or missing(key, tech | p.buildings):
+            if activity.research_planet and p.name != activity.research_planet:
+                continue
+            if _exclusive(p) or missing(key, tech | p.buildings):
                 continue
             cost, measured = p.quote(key, tech[key])
             funds = budgets[p.name]
             remaining = value(shortages(funds, cost)) / value(cost) if cost.keys() <= funds.keys() else 1.
-            score = priority / (1 + remaining) if p.too_small(cost) is None else 0
+            choice = Advice(key, tech[key] + 1, reason, cost, measured)
+            estimate = forecast(p, tech, funds, choice, empire=planets)
+            score = (priority + estimate.efficiency(cost)) / (1 + remaining)
             speed = (p.buildings[LAB], p.buildings.get(MATRIX, 0), p.units.get("scientifique", 0))
-            rank = (score, -remaining, p.name == activity.lab, speed)
-            choices.append((rank, p, Advice(key, tech[key] + 1, reason, cost, measured)))
+            rank = (p.too_small(cost) is None, estimate.hours <= HOURS, score, -remaining, p.name == activity.lab, speed)
+            choices.append((rank, p, choice))
     if not choices:
         return None, None
     _, site, choice = max(choices, key=lambda row: row[0])
     return site, choice
 
 
-def _administration(p: Planet, tech: dict, lab: bool, works: Advice | None) -> tuple[str, int | None, str] | None:
-    # Un lot maximum. Quand le laboratoire ou le chantier travaille longtemps,
-    # gagner du temps peut être préférable à un supplément de production.
-    options = []
-    if lab:
-        options.append(("scientifique", 500_000, "Accélérer les recherches lancées sur cette planète."))
-    duration = p.cards.get(works.key, {}).get("duration_s") if works else None
-    if works and (len(p.objectives) >= 3 or valid(duration) and duration >= 86_400):
-        options.append(("ingenieur", 500_000, "Raccourcir les prochains chantiers longs."))
-    options.append(("mineur", 1_000_000, "Augmenter la production locale des trois ressources."))
-    if works and not any(k == "ingenieur" for k, _, _ in options):
-        options.append(("ingenieur", 500_000, "Raccourcir les prochaines constructions."))
-    # Privilégier un lot calculable. Si rien ne l'est, indiquer quel effectif manque pour décider.
-    unknown = None
-    for key, cap, why in options:
-        if missing(key, tech | p.buildings):
-            continue
-        if key not in p.units:
-            unknown = unknown or (key, None, why)
-        elif p.units[key] < cap:
-            return key, min(5000, cap - p.units[key]), why
-    return unknown
-
-
 def _unknown_count(key: str) -> dict:
     return wait(f"Vérifier la ligne « {LABELS[key]} » dans l’inventaire.", "Effectif inconnu")
 
 
+def _batch(p: Planet, funds: dict, key: str, quantity: int, why: str) -> Advice | None:
+    unit, measured = p.quote(key)
+    if not unit.keys() <= funds.keys():
+        return None
+    affordable = min(floor(funds[k] / amount) for k, amount in unit.items())
+    qty = min(quantity, affordable) if affordable else quantity
+    if not affordable:
+        why = "Lot à prévoir après financement des priorités. " + why
+    elif qty < quantity:
+        why += " Lot limité par le solde disponible."
+    total = {resource: amount * qty for resource, amount in unit.items()}
+    return Advice(key, qty, why, total, measured)
+
+
+def _specialists(p: Planet, tech: dict, funds: dict, lab: bool, works: Advice | None) -> Advice | dict:
+    options = [("mineur", 1_000_000, "Augmenter la production locale des trois ressources.")]
+    if works:
+        options.append(("ingenieur", 500_000, "Raccourcir les prochaines constructions."))
+    if lab:
+        options.append(("scientifique", 500_000, "Accélérer les prochaines recherches sur cette planète."))
+    unknown, choices = None, []
+    for key, cap, why in options:
+        if missing(key, tech | p.buildings):
+            continue
+        if key not in p.units:
+            unknown = unknown or _unknown_count(key)
+            continue
+        qty = min(5000, cap - p.units[key])
+        if qty <= 0:
+            continue
+        choice = _batch(p, funds, key, qty, why)
+        if not choice:
+            unknown = wait("Relever les stocks avant de dimensionner la formation.", "Stock inconnu")
+            continue
+        estimate = forecast(p, tech, funds, choice, work=works)
+        # Sans chantier long connu, un ingénieur reste un repli si les mineurs sont indisponibles.
+        useful = key != "ingenieur" or duration(p, works) >= 24 or len(p.objectives) >= 3
+        rank = (not shortages(funds, choice.cost), estimate.hours <= HOURS, useful,
+                estimate.direct + estimate.potential, -estimate.hours)
+        choices.append((rank, choice))
+    if choices:
+        return max(choices, key=lambda pair: pair[0])[1]
+    return unknown or wait("Aucun besoin confirmé. Vérifier les effectifs et les prérequis de formation.", "En réserve")
+
+
+def _in_progress(jobs: list[dict], end: float | None, estimated: bool, status: str, following: dict) -> dict:
+    """Isoler la suite indicative du budget et des ordres exécutables."""
+    def describe(job: dict) -> dict:
+        return {"id": job["id"], "label": LABELS[job["id"]], "target": job.get("target")}
+
+    current = jobs[0] if jobs else {}
+    row = wait("La suite sera recalculée après relecture du jeu.", status, current.get("until", end))
+    row["current"] = describe(current) if current else None
+    row["estimated"] = estimated
+    row["next"] = describe(jobs[1]) if len(jobs) > 1 else describe(following) if following.get("id") else None
+    if not row["next"]:
+        row["reason"] = following.get("reason") or "Suite à déterminer au prochain relevé."
+    return row
+
+
+def _after_training(p: Planet) -> Planet:
+    future = replace(p, training=False, units=p.units.copy(), troops=p.troops.copy())
+    if not p.training_jobs:
+        return future
+    job = p.training_jobs[0]
+    key, quantity = job["id"], job.get("target")
+    if not quantity or key not in future.units:
+        return future
+    future.units[key] += quantity
+    if key in future.troops:
+        needed, why = future.troops.pop(key)
+        if needed > quantity:
+            future.troops = {key: (needed - quantity, why)} | future.troops
+    return future
+
+
 def army(p: Planet, tech: dict, funds: dict, lab: bool, works: Advice | None) -> dict:
     if p.training:
-        return wait("Une formation est déjà suivie. Recompter à sa fin.", "En formation")
+        following = army(_after_training(p), tech, funds, lab, works)
+        return _in_progress(p.training_jobs, p.training_end, p.training_estimated, "Formation en cours", following)
     if p.returning:
         return wait("Attendre les retours des expéditions avant de remplacer les effectifs absents.", "Retour attendu")
     if p.unknown_unit:
@@ -338,28 +395,24 @@ def army(p: Planet, tech: dict, funds: dict, lab: bool, works: Advice | None) ->
         return wait("Relire l’inventaire pour connaître les effectifs présents.", "Effectifs inconnus")
     if p.troops:
         key, (quantity, why) = next(iter(p.troops.items()))
-    else:
-        choice = _administration(p, tech, lab, works)
+        needed = missing(key, tech | p.buildings)
+        if needed:
+            requirements = ", ".join(f"{LABELS[k]} {n}" for k, n in needed.items())
+            return wait(f"{LABELS[key]} requiert {requirements}.", "Prérequis")
+        choice = _batch(p, funds, key, quantity, why)
         if not choice:
-            return wait("Aucun besoin confirmé. Vérifier les effectifs et les prérequis de formation.", "En réserve")
-        key, quantity, why = choice
-        if quantity is None:
-            return _unknown_count(key)
-    needed = missing(key, tech | p.buildings)
-    if needed:
-        requirements = ", ".join(f"{LABELS[k]} {n}" for k, n in needed.items())
-        return wait(f"{LABELS[key]} requiert {requirements}.", "Prérequis")
-    unit, measured = p.quote(key)
-    if not unit.keys() <= funds.keys():
-        return wait("Relever les stocks avant de dimensionner la formation.", "Stock inconnu")
-    affordable = min(floor(funds[k] / amount) for k, amount in unit.items())
-    qty = min(quantity, affordable) if affordable else quantity
-    if not affordable:
-        why = "Lot à prévoir après financement des priorités. " + why
-    elif qty < quantity:
-        why += " Lot limité par le solde disponible."
-    total = {resource: amount * qty for resource, amount in unit.items()}
-    return Advice(key, qty, why, total, measured).show(funds, status="" if affordable else "Épargner")
+            return wait("Relever les stocks avant de dimensionner la formation.", "Stock inconnu")
+    else:
+        choice = _specialists(p, tech, funds, lab, works)
+        if isinstance(choice, dict):
+            return choice
+    status = "Épargner" if shortages(funds, choice.cost) else ""
+    return choice.show(funds, status=status) | forecast(p, tech, funds, choice, work=works).display()
+
+
+def _exclusive(p: Planet) -> bool:
+    # Un ordre de construction reste prioritaire à la libération du chantier uniquement.
+    return bool(p.priority and not (p.priority.domain == "constructions" and (p.building_end or p.pending)))
 
 
 def _hold(p: Planet) -> dict:
@@ -368,53 +421,77 @@ def _hold(p: Planet) -> dict:
     return wait("Relever les niveaux des mines, des centrales et des bâtiments requis.")
 
 
-def _construction_plans(planets: list[Planet], tech: dict, reserve: bool) -> tuple[dict, dict, dict]:
+def _after_building(p: Planet) -> Planet:
+    future = replace(p, building_end=None, pending=False, buildings=p.buildings.copy())
+    if p.building_jobs:
+        job = p.building_jobs[0]
+        key = job["id"]
+        if key in p.buildings:
+            future.buildings[key] = job.get("target") or p.buildings[key] + 1
+            if p.reserved == key:
+                future.reserved = ""
+            if p.priority and p.priority.item == key and p.priority.target <= future.buildings[key]:
+                future.priority = None
+    return future
+
+
+def _construction_plans(planets: list[Planet], tech: dict, reserve: bool, site: str) -> tuple[dict, dict, dict]:
     best = max(planets, key=lambda p: p.buildings.get(LAB, -1), default=None)
-    weights = _pressure(planets, tech)
     projects, rows, budgets = {}, {}, {}
     for p in planets:
         budgets[p.name] = p.stock
-        if p.building_end or p.pending:
-            rows[p.name] = wait("Réévaluer à la fin du chantier suivi.", "Chantier en cours", p.building_end)
-            continue
-        develop_lab = p is best and p.buildings.get(LAB, 0) < 3 and bool(tech)
-        project = building(p, tech, develop_lab, weights)
-        if not project:
+        busy = bool(p.building_end or p.pending)
+        future = _after_building(p) if busy else p
+        develop_lab = (p.name == site if site else p is best) and future.buildings.get(LAB, 0) < 3 and bool(tech)
+        project = building(future, tech, develop_lab)
+        if project:
+            projects[p.name] = project
+        if busy:
+            following = project.show(p.stock) if project else _hold(p)
+            rows[p.name] = _in_progress(p.building_jobs, p.building_end, p.building_estimated,
+                                        "Construction en cours", following)
+        elif not project:
             rows[p.name] = _hold(p)
-            continue
-        projects[p.name] = project
-        rows[p.name] = project.show(p.stock)
-        if reserve:
-            budgets[p.name] = subtract(p.stock, project.cost)
+        else:
+            rows[p.name] = project.show(p.stock) | forecast(p, tech, p.stock, project).display()
+            if reserve:
+                budgets[p.name] = subtract(p.stock, project.cost)
     return projects, rows, budgets
+
+
+def _study(planets: list[Planet], tech: dict, activity: Activity, budgets: dict) -> dict:
+    if activity.science_end:
+        return wait("Attendre la fin de la recherche commune.", "En recherche", activity.science_end)
+    lab, research = science(planets, tech, activity, budgets)
+    if not research or not lab:
+        if activity.research_planet:
+            return wait(f"Vérifier {activity.research_planet}, son laboratoire et les prérequis civils.",
+                        "Laboratoire à vérifier")
+        reason = "Relever les technologies du compte." if not tech else "Vérifier le Centre de Recherche et les prérequis civils."
+        return wait(reason, "Inventaire incomplet" if not tech else "Prérequis")
+    stock = budgets[lab.name]
+    blocked = lab.too_small(research.cost)
+    study = research.show(stock, status="Stockage à vérifier" if blocked else "") | {"planet": lab.name}
+    if blocked:
+        study["reason"] += f" Vérifier la capacité du bâtiment {LABELS[STORAGE[blocked][0]]}."
+    return study | forecast(lab, tech, stock, research, empire=planets).display()
 
 
 def advise(planets: list[Planet], tech: dict, activity: Activity) -> dict:
     reserve = activity.managed is None or "constructions" in activity.managed
-    projects, buildings, budgets = _construction_plans(planets, tech, reserve)
-    lab, research = science(planets, tech, activity, budgets)
-    if activity.science_end:
-        study = wait("Attendre la fin de la recherche commune.", "En recherche", activity.science_end)
-    elif not research:
-        reason = "Relever les technologies du compte." if not tech else "Vérifier le Centre de Recherche et les prérequis civils."
-        study = wait(reason, "Inventaire incomplet" if not tech else "Prérequis")
-    else:
-        stock = budgets[lab.name]
-        blocked = lab.too_small(research.cost)
-        status = "Stockage à vérifier" if blocked else ""
-        study = research.show(stock, status=status) | {"planet": lab.name}
-        if blocked:
-            study["reason"] += f" Vérifier la capacité du bâtiment {LABELS[STORAGE[blocked][0]]}."
-        if activity.managed is None or "researches" in activity.managed:
-            budgets[lab.name] = subtract(stock, research.cost)
+    site = activity.research_planet or activity.priority_lab
+    projects, buildings, budgets = _construction_plans(planets, tech, reserve, site)
     rows = []
     for p in planets:
         project = projects.get(p.name)
-        if p.priority and (p.priority.domain != "populations" or not p.troops):
+        if not p.training and _exclusive(p) and (p.priority.domain != "populations" or not p.troops):
             recruitment = _hold(p)
-        elif not p.buildings or (not p.priority and reserve and not project and not (p.pending or p.building_end)):
+        elif not p.training and (not p.buildings or (not p.priority and reserve and not project and not (p.pending or p.building_end))):
             recruitment = wait("Relever l’inventaire avant d’engager les ressources de cette planète.")
         else:
-            recruitment = army(p, tech, budgets[p.name], p is lab, project)
+            lab = p.name == (site or activity.lab) and (activity.managed is None or "researches" in activity.managed)
+            recruitment = army(p, tech, budgets[p.name], lab, project)
+        if activity.managed is None or "populations" in activity.managed:
+            budgets[p.name] = subtract(budgets[p.name], recruitment.get("cost", {}))
         rows.append({"name": p.name, "stock": p.stock, "building": buildings[p.name], "army": recruitment})
-    return {"research": study, "planets": rows}
+    return {"research": _study(planets, tech, activity, budgets), "planets": rows}

@@ -42,20 +42,66 @@
     if (Object.keys(advice.lacks).length) {
       details.append(text("p", "Manque après réserves"), amounts(advice.lacks));
     }
+    if (Number.isFinite(advice.points_7d)) {
+      const points = n => n.toLocaleString("fr-FR", { maximumFractionDigits: 2 });
+      details.append(text("p", "Sur 7 jours · " + points(advice.points_7d) + " points estimés pour cette action."));
+      if (advice.extra_7d > 0) {
+        details.append(text("p", "Jusqu’à " + points(advice.extra_7d) + " points de plus en réinvestissant les gains."));
+      }
+    }
     return details;
+  }
+
+  function caption(job, type) {
+    if (!job.target) return job.label;
+    const target = format.format(job.target);
+    const troops = job.target > 1 ? plurals[job.id] || job.label + "s" : job.label;
+    return type === "army" ? target + " " + troops : job.label + " · niv. " + target;
+  }
+
+  function remaining(until) {
+    const seconds = Math.ceil(until - Date.now() / 1000);
+    if (seconds <= 0) return "Fin à vérifier";
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor(seconds / 3600) % 24;
+    const minutes = Math.floor(seconds / 60) % 60;
+    if (days) return days + " j " + hours + " h " + minutes + " min";
+    if (hours) return hours + " h " + minutes + " min";
+    return (minutes ? minutes + " min " : "") + seconds % 60 + " s";
+  }
+
+  function ongoing(node, advice, type) {
+    const head = el("div", { className: "op-title op-progress" }, text("span", advice.status));
+    if (advice.until) {
+      const end = new Date(advice.until * 1000);
+      const timer = text("time", remaining(advice.until));
+      timer.dateTime = end.toISOString();
+      timer.title = "Fin prévue le " + end.toLocaleString("fr-FR");
+      const duration = text("span", advice.estimated ? "Reste estimé " : "Reste ");
+      duration.append(timer);
+      head.append(duration);
+    } else {
+      head.append(text("span", "Durée inconnue"));
+    }
+    node.append(head);
+    if (advice.current) node.append(text("strong", caption(advice.current, type)));
+    if (advice.next) {
+      node.append(text("p", "Ensuite · " + caption(advice.next, type), "op-next"));
+    } else {
+      node.append(text("p", "Suite à déterminer. " + advice.reason));
+    }
+    return node;
   }
 
   function decision(advice, type, id) {
     const node = el("div", { className: "op-choice" });
+    if ("next" in advice) return ongoing(node, advice, type);
     if (type !== "research") {
-      node.append(text("span", type === "army" ? "Armée à produire" : "Construction", "op-kind"));
+      node.append(text("span", type === "army" ? "Population" : "Construction", "op-kind"));
     }
     const head = el("div", { className: "op-title" });
     if (advice.id) {
-      const target = format.format(advice.target);
-      const troops = advice.target > 1 ? plurals[advice.id] || advice.label + "s" : advice.label;
-      const name = type === "army" ? target + " " + troops : advice.label + " · niv. " + target;
-      head.append(text("strong", name));
+      head.append(text("strong", caption(advice, type)));
       if (advice.planet) head.append(text("span", "sur " + advice.planet, "op-site"));
     }
     const status = text("span", advice.status, advice.id ? "op-state" : "op-hold");
@@ -171,9 +217,10 @@
     pending = null;
   }
 
-  const labels = { constructions: "Constructions", researches: "Recherches", populations: "Population" };
+  const labels = { constructions: "Constructions", populations: "Population", researches: "Recherches" };
   function confirmRun(control) {
-    const domains = control.domains.filter(id => !control.suspended.includes(id)).map(id => labels[id]);
+    const domains = Object.keys(labels).filter(id => control.domains.includes(id) && !control.suspended.includes(id))
+      .map(id => labels[id]);
     return window.confirm("Forcer un passage pour " + domains.join(", ") + " ? Le bot pourra dépenser des ressources.");
   }
 
@@ -232,6 +279,13 @@
     update();
   });
   document.addEventListener("visibilitychange", onVisibility);
+  setInterval(() => {
+    if (!visible()) return;
+    for (const timer of panel.querySelectorAll(".op-progress time")) {
+      const value = remaining(Date.parse(timer.dateTime) / 1000);
+      if (value !== timer.textContent) timer.textContent = value;
+    }
+  }, 1000);
   setInterval(() => {
     if (visible() && follow.checked && !scan.disabled && Date.now() >= nextRead) readGame();
     else update();

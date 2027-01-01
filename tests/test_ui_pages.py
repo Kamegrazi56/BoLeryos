@@ -722,7 +722,7 @@ def test_optimisation_live_read_only_and_responsive(ui, game):
     assert page.locator("#op-planets article").count() == 1
     page.click("#op-planets .op-name summary")
     bot.builder._states[name] = {"end": time.time() + 1200, "wait": None, "loop": False}
-    page.wait_for_selector("#op-planets :text('Chantier en cours')", timeout=10000)
+    page.wait_for_selector("#op-planets :text('Construction en cours')", timeout=10000)
     assert page.locator("#op-filter").input_value() == name
     assert page.locator("#op-planets .op-name details[open]").count() == 1
     for width in (1320, 960, 375, 320):

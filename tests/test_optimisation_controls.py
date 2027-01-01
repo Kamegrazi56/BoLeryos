@@ -4,8 +4,50 @@ import time
 from unittest.mock import AsyncMock
 
 from app.planets import GameUiError
+from tests.test_optimisation import TECH, colony, record
 from tests.test_optimisation_pilot import BUILD, EAST, NORTH, SOUTH
 from tests.test_ui_pages import ui  # noqa: F401
+
+
+def test_two_live_timers_next_actions_and_persistent_lab(ui, game) -> None:
+    page, errors, app = ui
+    bot, p = app.state.bot, colony(NORTH)
+    record(bot, p, colony(EAST))
+    rows = bot.inventory.get()["planets"]
+    mine = next(row for row in rows if row["name"] == NORTH)
+    mine["queue_ends"] = {"building": time.time() + 97_200, "unit": time.time() + 3540}
+    mine["jobs"] = {
+        "building": [{"id": "mine-de-fer", "until": mine["queue_ends"]["building"]}],
+        "unit": [{"id": "mineur", "target": 3000, "until": mine["queue_ends"]["unit"]}],
+    }
+    bot.inventory.set(rows, "manuel", TECH)
+    page.goto(page.base + "/reglages#optimisation")
+    page.wait_for_selector("#op-planets .op-progress time")
+    page.select_option("#op-filter", NORTH)
+    article = page.locator("#op-planets article")
+    assert "Construction en cours" in article.inner_text() and "Formation en cours" in article.inner_text()
+    assert "Mine de Fer · niv. 30" in article.inner_text()
+    assert "1 j" in article.locator("time").first.inner_text()
+    assert "3 000 Mineurs" in article.inner_text().replace(" ", " ")
+    assert article.locator(".op-next").count() == 2
+    old = article.locator("time").last.inner_text()
+    page.wait_for_function("old => document.querySelectorAll('#op-planets time')[1].textContent !== old", arg=old)
+    page.select_option("#op-lab-planet", EAST)
+    page.wait_for_selector("#op-feedback:text('enregistrée')")
+    page.wait_for_selector("#op-research .op-site:text('Egide')")
+    assert bot.optimisation.policy.research_planet == EAST
+    assert not bot.optimisation.policy.enabled
+    page.reload()
+    page.wait_for_function("name => document.querySelector('#op-lab-planet')?.value === name", arg=EAST)
+    page.check("#op-enabled-researches")
+    page.wait_for_selector("#op-researches.op-live")
+    page.click("#op-priority summary")
+    assert page.is_disabled("#op-world") and page.input_value("#op-world") == EAST
+    page.click("#op-priority summary")
+    for width in (1320, 375, 320):
+        page.set_viewport_size({"width": width, "height": 940})
+        assert page.locator("#panel-optimisation").evaluate("p => p.scrollWidth <= p.clientWidth + 1")
+    assert not game.actions() and not errors
 
 
 def test_force_next_to_refresh_confirms_only_active_domains_and_prevents_double_click(ui, game):

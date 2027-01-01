@@ -77,7 +77,8 @@ def test_a_local_payment_can_prevent_a_storage_upgrade():
     p.stock = {"fer": 0, "cristal": 0, "ether": 239_998}
     assert building(p, TECH, False).key == "cuve-d-ether"
     p.stock["ether"] = 50_000
-    assert building(p, TECH, False).key == IRON
+    # Le palier de fer demanderait plus de sept jours de production locale.
+    assert building(p, TECH, False).key == CRYSTAL
 
 
 def test_funding_pressure_changes_the_choice_without_changing_levels():
@@ -121,10 +122,11 @@ def test_no_double_spending_and_only_affordable_troops():
     p.stock["cristal"] += 1000
     result = advise([p], TECH, Activity(minings=3))
     row = result["planets"][0]
-    assert row["building"]["status"] == "Chantier en cours"
+    assert row["building"]["status"] == "Construction en cours"
     assert result["research"]["id"] == "forage-orbital"
-    assert (row["army"]["id"], row["army"]["target"]) == ("scientifique", 3)
-    p.stock["fer"] -= 600
+    assert (row["army"]["id"], row["army"]["target"]) == ("mineur", 3927)
+    assert result["research"]["lacks"] == {"fer": 1_177_500, "cristal": 391_700}
+    p.stock["fer"] = 299
     assert advise([p], TECH, Activity(minings=3))["planets"][0]["army"]["status"] == "Épargner"
 
 
@@ -136,6 +138,8 @@ def test_administration_depends_on_lab_workload_and_caps():
     p.cards[work.key] = {"duration_s": 86_400}
     assert army(p, TECH, p.stock, False, work)["id"] == "ingenieur"
     p.units["ingenieur"] = 499_999
+    assert army(p, TECH, p.stock, False, work)["id"] == "mineur"
+    p.units["mineur"] = 1_000_000
     assert army(p, TECH, p.stock, False, work)["target"] == 1
     p.training = True
     assert army(p, TECH, p.stock, False, work)["id"] is None
@@ -179,7 +183,7 @@ def test_expedition_shortfall_and_returns(client):
     assert recommendation()["status"] == "Retour attendu"
     bot.explorer._returns = []
     bot.recruiter._cooldown[(p.name, "rempart-de-fer")] = time.monotonic() + 30
-    assert recommendation()["status"] == "En formation"
+    assert recommendation()["status"] == "Formation en cours"
 
 
 def test_pending_work_and_existing_supply_booking(client):
@@ -188,7 +192,7 @@ def test_pending_work_and_existing_supply_booking(client):
     record(bot, p)
     bot.roi.set({p.name: {IRON: {"level": 29, "pending": 1, "costs": {"fer": 900, "cristal": 200}}}})
     url = "/api/optimisation"
-    assert client.get(url).json()["planets"][0]["building"]["status"] == "Chantier en cours"
+    assert client.get(url).json()["planets"][0]["building"]["status"] == "Construction en cours"
     bot.roi.set({})
     bot.transporter.bookings[p.name] = ("caserne", 13)
     row = client.get(url).json()["planets"][0]
@@ -385,8 +389,9 @@ def test_fallback_costs_and_science_use_inventory_without_mixing_readings(client
     assert any("divergent" in message for message in checked["warnings"])
     assert checked["planets"][0]["building"]["status"] == "À confirmer"
     assert checked["research"]["id"] == "forage-orbital" and checked["research"]["status"] == "À financer"
-    assert checked["research"]["lacks"] == {"fer": 1_177_600 + 900 - 304_653}
-    assert checked["planets"][0]["army"]["status"] == "Épargner"
+    assert checked["research"]["lacks"] == {"fer": 1_177_600 + 900 + 1012 * 300 - 304_653}
+    assert checked["planets"][0]["army"]["target"] == 1012
+    assert checked["planets"][0]["army"]["status"] == "À confirmer"
     # Un inventaire plus ancien ne doit pas recouvrir un nouveau scan direct.
     bot.supervisor.scan_at = time.time()
     bot.supervisor.scanned_planets[0]["stock_source"] = "api"

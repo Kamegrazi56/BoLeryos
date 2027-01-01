@@ -17,6 +17,7 @@ from .populations import MAX_AMOUNT
 
 Domain = Literal["constructions", "researches", "populations"]
 CATALOG = {"constructions": BUILD_COST, "researches": SCIENCE_COST, "populations": UNIT_COST}
+PRIORITIES = ("constructions", "populations", "researches")
 
 
 class Revision(BaseModel):
@@ -25,6 +26,7 @@ class Revision(BaseModel):
 
 
 class Options(Revision):
+    research_planet: str = Field(default="", max_length=60)
     interval_minutes: int = Field(default=10, ge=1, le=1440)
     fleet: bool = True
     max_trips: int = Field(default=2, ge=1, le=100)
@@ -76,6 +78,9 @@ class Policy(Selection):
             raise ValueError("Un seul ordre prioritaire par planète.")
         if sum(o.domain == "researches" for o in self.orders) > 1:
             raise ValueError("Une seule recherche pour le compte.")
+        if self.research_planet and any(o.domain == "researches" and o.planet != self.research_planet
+                                        for o in self.orders):
+            raise ValueError("La recherche prioritaire doit utiliser la planète choisie.")
         return self
 
 
@@ -86,6 +91,7 @@ class OptimisationControl:
         self.error = False
         self.readings = Readings()
         self.deliveries: dict[str, dict] = {}
+        self.next_queue: dict[str, float] = {}
         self._old_hours = False
         if self.path and self.path.exists():
             try:
@@ -138,6 +144,12 @@ class OptimisationControl:
 
     def active(self, domain: str) -> bool:
         return self.manages(domain) and not self.error and domain not in self.policy.suspended
+
+    def schedule(self, order: list[str]) -> list[str]:
+        """Trier les seuls créneaux pilotés sans déplacer les autres fonctionnalités."""
+        active = [fid for fid in PRIORITIES if fid in order and self.active(fid)]
+        ordered = iter(active)
+        return [next(ordered) if fid in active else fid for fid in order]
 
     def suspend(self, domain: Domain) -> None:
         """Garder la liste séparée en sommeil même lors d'un arrêt de sécurité."""

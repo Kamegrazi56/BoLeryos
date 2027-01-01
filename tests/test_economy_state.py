@@ -301,9 +301,9 @@ def test_optimisation_uses_one_snapshot_for_all_three_queues(game_client, game, 
     plan = game_client.portal.call(_fresh_plan, bot, "populations")
     read.assert_awaited_once_with(fresh=True)
     assert plan["research"]["status"] == "En recherche"
-    assert plan["planets"][0]["building"]["status"] == "Chantier en cours"
-    assert plan["planets"][0]["army"]["status"] == "En formation"
-    assert plan["planets"][1]["army"]["status"] != "En formation"
+    assert plan["planets"][0]["building"]["status"] == "Construction en cours"
+    assert plan["planets"][0]["army"]["status"] == "Formation en cours"
+    assert plan["planets"][1]["army"]["status"] != "Formation en cours"
     assert not game.actions()
 
 

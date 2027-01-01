@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .economy_state import (
-    QUEUE_FIELDS, Production, checked_planets, integer, model_names, production, queue_ends, research_levels,
+    QUEUE_FIELDS, Production, checked_planets, integer, model_names, production, queue_ends, queue_lines, research_levels,
 )
 from .planets import GameUiError, PlanetInfo
 
@@ -122,6 +122,28 @@ def _unit_counts(raw: object) -> dict[str, int]:
             if k in UNIT_IDS and integer(v)}
 
 
+def _jobs(planet: dict) -> dict[str, list[dict]]:
+    """Ne publier que les travaux reconnus, sans compter deux fois une même ligne active."""
+    jobs: dict[str, list[dict]] = {}
+    now = time.time() * 1000
+    for line in queue_lines(planet):
+        kind, raw, end = line["type"], line.get("id"), line.get("finishTime")
+        aliases = {"building": BUILDING_IDS, "unit": UNIT_IDS}.get(kind, {})
+        if not isinstance(raw, str) or raw not in aliases or not integer(end) or end <= now:
+            continue
+        job = {"id": aliases[raw], "until": end / 1000}
+        amount = line.get("quantity") if kind == "unit" else line.get("level")
+        if integer(amount) and amount > 0:
+            job["target"] = int(amount)
+        rows = jobs.setdefault(kind, [])
+        same = next((r for r in rows if r["id"] == job["id"] and r["until"] == job["until"]), None)
+        if same:
+            same.update(job)
+        else:
+            rows.append(job)
+    return {k: sorted(rows, key=lambda r: r["until"]) for k, rows in jobs.items()}
+
+
 def inventory_planets(state: dict) -> list[dict]:
     """Même forme que le relevé de la page Inventaire : nom, coordonnées, niveaux de bâtiments, effectifs de population."""
     out = []
@@ -143,6 +165,7 @@ def inventory_planets(state: dict) -> list[dict]:
         # Les travaux actifs peuvent être fournis séparément de la file générale.
         if ends := queue_ends(planet):
             row["queue_ends"] = ends
+            row["jobs"] = _jobs(planet)
         out.append(row)
     return [p for p in out if p["name"]]
 

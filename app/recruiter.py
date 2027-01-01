@@ -97,7 +97,8 @@ _READ_CARDS_JS = (
     const max = buttons.find((b) => /^(max|quantité maximale)/i.test(buttonLabel(b)));
     const reason = !go ? 'bouton de lancement absent' : !max ? 'bouton MAX absent' :
       max.disabled ? 'bouton MAX grisé' : 'bouton de lancement grisé';
-    return { name: text(h), owned, costs, duration, reason, can: !!go && !!max && __GO_OK__ && !max.disabled };
+    const quantity = card.querySelector('input[type=number]').value;
+    return { name: text(h), owned, costs, duration, reason, quantity, can: !!go && !!max && __GO_OK__ && !max.disabled };
   });
   return { cards, queue };
 }"""
@@ -160,12 +161,14 @@ class PopCard:
     name: str
     owned: int | None
     queued: int
-    costs: dict[str, float]  # coût d'UNE unité
+    costs: dict[str, float]  # par unité à vide, total du lot après saisie
     unit_seconds: float | None  # durée d'UNE unité
     can: bool  # boutons MAX et « Recruter » présents et actifs
     unreadable: list[str] = field(default_factory=list)
     reason: str = "commande inactive"
     mode: str = ""
+    quantity: int | None = None
+    queue_busy: bool = False
 
 
 def parse_card(raw: dict, queued: int) -> PopCard:
@@ -180,7 +183,7 @@ def parse_card(raw: dict, queued: int) -> PopCard:
         except ValueError:
             unreadable.append(f"{key}: {value}")
     return PopCard(raw["name"], owned, queued, costs, parse_duration(raw.get("duration") or ""), bool(raw.get("can")),
-                   unreadable, raw.get("reason", "commande inactive"), raw.get("mode", ""))
+                   unreadable, raw.get("reason", "commande inactive"), raw.get("mode", ""), parse_count(raw.get("quantity")))
 
 
 @dataclass
@@ -197,12 +200,16 @@ class PopulationPass(ConstructionPass):
         super().__init__(bot)
         self._pops = {p.id: p for p in POPULATIONS}
         self._last_qty = 0  # quantité du dernier recrutement lancé
+        self.batches: dict[str, tuple[str, int, float]] = {}
 
     # ------------------------------------------------------------------ lecture
     async def _read_pop_cards(self) -> dict[str, PopCard]:
         raw = await self._eval(READ_POP_JS)
         queue = {norm(name): count for name, count in raw["queue"].items()}
-        return {norm(c["name"]): parse_card(c, queue.get(norm(c["name"]), 0)) for c in raw["cards"]}
+        cards = {norm(c["name"]): parse_card(c, queue.get(norm(c["name"]), 0)) for c in raw["cards"]}
+        for card in cards.values():
+            card.queue_busy = any(queue.values())
+        return cards
 
     async def _cards_signature(self) -> tuple:
         """Effectifs et files affichés (comparés d'une lecture à l'autre pour savoir si la page est à jour)."""
@@ -414,7 +421,7 @@ class PopulationPass(ConstructionPass):
                 await clear_quantity(quantity)
                 return None
             try:
-                await self._verify_recruitment(pilot, planet, qty)
+                await self._verify_recruitment(pilot, planet, qty, card.costs)
             except (optimisation_pass.Deferred, Interrupted):
                 await clear_quantity(quantity)
                 raise
@@ -425,20 +432,22 @@ class PopulationPass(ConstructionPass):
         self._cooldown[(planet, pop.id)] = time.monotonic() + wait
         self._last_qty = qty
         sentence = f"{qty} × {pop.label} sur {planet}"
-        await self._confirm(pop, card, qty, before, sentence)
+        self.batches[planet] = (pop.id, qty, time.time() + wait)
+        await self._confirm(pop, card, qty, before, sentence, pilot.total if pilot else None)
         return sentence
 
-    async def _verify_recruitment(self, pilot: optimisation_pass.Payment | None, planet: str, qty: int) -> None:
+    async def _verify_recruitment(self, pilot: optimisation_pass.Payment | None, planet: str, qty: int, unit: dict) -> None:
         await self._guard()
         if pilot:
-            await pilot.verify(self, qty)
+            await pilot.verify(self, qty, unit)
         elif optimisation_pass.list_paused(self.bot, "populations", planet):
             raise Interrupted("priorités modifiées")
 
-    async def _confirm(self, pop, card: PopCard, qty: int, before: dict, sentence: str) -> None:
+    async def _confirm(self, pop, card: PopCard, qty: int, before: dict, sentence: str,
+                       total: dict | None = None) -> None:
         """Débit visible des ressources, ou effectif + file d'attente en hausse ; sinon le recrutement est « non confirmé »."""
         key = max(card.costs, key=lambda k: card.costs[k])
-        expected = card.costs[key] * qty
+        expected = total[key] if total else card.costs[key] * qty
         was = before.get(key)
         visible = was is not None and expected >= 2 * _display_step(was)
         end = time.monotonic() + (builder.CONFIRM_SECONDS if visible else UNVERIFIABLE_WAIT_SECONDS)

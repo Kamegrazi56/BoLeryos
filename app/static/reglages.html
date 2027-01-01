@@ -113,7 +113,7 @@
         <div>
           <p class="eyebrow">Économie</p>
           <h2>Optimisation</h2>
-          <p class="lede">Une recherche pour le compte, un chantier et un recrutement par planète.</p>
+          <p class="lede">Sur chaque planète, le bot privilégie la construction, puis la population. La recherche du compte vient ensuite.</p>
         </div>
         <div class="op-actions">
           <div class="op-buttons">
@@ -141,19 +141,24 @@
             </label>
           </div>
           <div>
-            <a href="#researches">Recherches</a>
-            <label class="toggle">
-              <input id="op-enabled-researches" type="checkbox" autocomplete="off" aria-label="Activer les recherches dans Optimisation" aria-describedby="op-researches">
-              <span id="op-researches"></span>
-            </label>
-          </div>
-          <div>
             <a href="#populations">Population</a>
             <label class="toggle">
               <input id="op-enabled-populations" type="checkbox" autocomplete="off" aria-label="Activer la population dans Optimisation" aria-describedby="op-populations">
               <span id="op-populations"></span>
             </label>
           </div>
+          <div>
+            <a href="#researches">Recherches</a>
+            <label class="toggle">
+              <input id="op-enabled-researches" type="checkbox" autocomplete="off" aria-label="Activer les recherches dans Optimisation" aria-describedby="op-researches">
+              <span id="op-researches"></span>
+            </label>
+          </div>
+        </div>
+        <div class="op-site-choice">
+          <label for="op-lab-planet">Planète de recherche</label>
+          <select id="op-lab-planet" autocomplete="off" aria-describedby="op-lab-help"></select>
+          <p id="op-lab-help">Ce choix s’applique uniquement si les recherches sont activées.</p>
         </div>
         <p id="op-pass-error" class="op-warning" role="status" hidden></p>
         <details id="op-options">
@@ -171,7 +176,7 @@
         <div id="op-orders"></div>
         <details id="op-priority" hidden>
           <summary>Donner un ordre ponctuel</summary>
-          <p>Un ordre réserve la planète pour ce projet jusqu’au prochain niveau ou à l’effectif visé. Les autres planètes continuent. Une seule recherche est possible pour le compte.</p>
+          <p>Un ordre passe en priorité sur sa planète. Si le chantier est occupé, un ordre pour le prochain bâtiment laisse les ressources disponibles pour les autres actions.</p>
           <form id="op-order" autocomplete="off">
             <label>Planète<select id="op-world" required></select></label>
             <label>Domaine<select id="op-domain" required></select></label>
@@ -190,7 +195,8 @@
           <p>« Forcer un passage » avance le prochain passage des fonctions pilotées. Le bot respecte le planning général, les suspensions et les priorités. Il peut engager des ressources. Le journal indique les ordres effectivement lancés.</p>
           <p>La page recalcule les conseils toutes les 5 secondes. Un prix absent, incomplet, vieux de plus de 24 h ou relevé à un autre niveau est remplacé par un coût estimé.</p>
           <p>Si un conseil indique « À confirmer », vérifiez les ressources en stock dans Empire › Inventaire. Un effectif à zéro permet de proposer un premier recrutement. Un effectif inconnu demande une nouvelle lecture.</p>
-          <p>Le calcul compare les gains de production, les paliers proches, l’énergie, le stockage et les travaux prévus. En pilotage automatique, les ressources vont au chantier, puis à la recherche civile, puis au recrutement des domaines pilotés. Un ordre ponctuel passe avant ces choix.</p>
+          <p>Sur sept jours, le bot estime les points des actions réalisables et le gain potentiel si la production supplémentaire et le temps gagné sont réinvestis. Les coûts, les durées connues, les paliers proches, l’énergie et le stockage orientent le choix.</p>
+          <p>La construction passe avant la population, puis vient la recherche. Pendant un chantier, le bot peut utiliser tout le stock de la planète. La suite affichée est indicative et sera recalculée avant chaque lancement.</p>
           <p>Le bot relit le jeu à chaque passage. En cas de doute sur le solde, le niveau, la quantité ou la file, il attend. Pour reprendre une liste et son minuteur, activez la fonction sur sa page. Elle seule quitte Optimisation. Couper son pilotage ici ne relance jamais sa liste.</p>
           <p>Les expéditions récentes et les ordres ponctuels guident le recrutement. Les spécialistes sont proposés par lots de 5 000 au plus.</p>
           <p>Estimations à vitesse de base, hors primes de faction, cases libres, réglages individuels des mines, butin futur et convois à venir. Vérifiez les files non suivies avant de lancer une action.</p>
@@ -208,7 +214,7 @@
           <select id="op-filter" aria-label="Afficher une planète"></select>
         </div>
         <div class="op-grid op-headings" aria-hidden="true">
-          <span>Planète</span><span>Construction</span><span>Armée à produire</span>
+          <span>Planète</span><span>Construction</span><span>Population</span>
         </div>
         <div id="op-planets" aria-labelledby="op-planets-title"></div>
       </div>

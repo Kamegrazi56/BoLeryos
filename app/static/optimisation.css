@@ -30,6 +30,14 @@
 #op-domains a:hover { text-decoration: underline; }
 #op-domains .toggle { min-height: 36px; gap: var(--sp-2); }
 #op-domains span.op-live { color: var(--state-ok); }
+.op-site-choice {
+  display: grid; align-items: center; grid-template-columns: auto minmax(10em, 17em) 1fr;
+  gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-3);
+}
+.op-site-choice label { font-weight: 600; }
+@container optimisation (max-width: 700px) {
+  .op-site-choice { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+}
 #op-pilot label:not(.switch, .toggle, [hidden]), #cons-priority label { display: grid; gap: var(--sp-1); min-width: 0; margin: 0; }
 #op-pilot :where(select, input[type="number"]), #cons-priority select {
   width: 100%; min-width: 0; max-width: 100%; margin: 0;
@@ -99,6 +107,12 @@
 .op-headings { padding-block: var(--sp-2); }
 .op-kind { display: none; }
 .op-title { justify-content: flex-start; line-height: 1.35; gap: var(--sp-1) var(--sp-2); }
+.op-progress {
+  margin-bottom: var(--sp-1); font-size: var(--fs-label); color: var(--text-secondary);
+}
+.op-progress span:first-child { font-weight: 600; color: var(--accent); margin-right: var(--sp-1); }
+.op-progress time { font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.op-choice .op-next { padding-top: var(--sp-2); }
 .op-site { font-weight: 500; color: var(--text-secondary); }
 .op-state, .op-hold { font-weight: 600; font-size: var(--fs-label); color: var(--state-warn); }
 .op-state.op-ok { color: var(--state-ok); }

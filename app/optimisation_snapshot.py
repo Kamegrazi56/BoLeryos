@@ -40,14 +40,14 @@ def _activity(bot: BotSession, tech: dict, now: float, inventory: dict) -> Activ
     priority_lab = next((o.planet for o in control.priorities().values() if o.domain == "researches"), "")
     end = control.readings.science_end
     science_end = end if end and end > now else bot.researcher.next_due()
-    if not inventory["error"] and is_fresh(inventory["read_at"], 300, now):
-        science_end = max((pending_until(r, "tech", now) or 0 for r in inventory["planets"]), default=0) or science_end
+    science_end = max((pending_until(r, "tech", now) or 0 for r in inventory["planets"]), default=0) or science_end
     return Activity(
         minings=sum(1 for m in bot.minings.tracked() if m.get("phase") in ("aller", "extraction", "retour")
                     and (not m.get("end") or valid(m["end"]) and m["end"] > now)),
         mining_limit=tech.get("forage-orbital", 0) // 2, quota_full=bot.explorer.quota_blocked(),
         slots_full=full, lab=research["planet"], science_end=science_end, research_goals=goals,
         managed=active if control.policy.enabled else None, priority_lab=priority_lab,
+        research_planet=control.policy.research_planet,
     )
 
 
@@ -81,8 +81,16 @@ def _missions(bot: BotSession, p: Planet, plan: dict, now: float) -> None:
         p.request_units(key, target, f"Compléter les {number(target)} unités prévues pour la prochaine vague.")
 
 
-def _troops(bot: BotSession, p: Planet, lines: list[dict]) -> None:
-    p.training = any(name == p.name and end > time.monotonic() for (name, _), end in bot.recruiter._cooldown.items())
+def _troops(bot: BotSession, p: Planet, lines: list[dict], now: float) -> None:
+    deadline = max((end for (name, _), end in bot.recruiter._cooldown.items() if name == p.name), default=0)
+    remaining = deadline - time.monotonic()
+    if remaining > 0:
+        p.training, p.training_estimated = True, True
+        p.training_end = round(now + remaining)
+        batch = bot.recruiter.batches.get(p.name)
+        if batch and batch[2] > now:
+            p.training_jobs = [{"id": batch[0], "target": batch[1]}]
+            p.training_end = batch[2]
     for line in bot.recruiter._lines_for(p.name, lines):
         key = line["population"]
         if bot.optimisation.manages("populations") and line["mode"] != "target":
@@ -103,9 +111,13 @@ def _projects(bot: BotSession, p: Planet, settings: dict, now: float) -> None:
     booking = bot.transporter.bookings.get(p.name)
     if booking and booking[0] in BUILD_COST and booking[1] > p.buildings.get(booking[0], 0):
         p.reserved = booking[0]
-    end = bot.builder._states.get(p.name, {}).get("end")
+    state = bot.builder._states.get(p.name, {})
+    end = state.get("end")
     if end and end > now:
         p.building_end = end
+        p.building_estimated = state.get("estimated", False)
+        if state.get("item") in BUILD_COST:
+            p.building_jobs = [{"id": state["item"], "target": state["target"]}]
 
 
 def _stocks(p: Planet, scanned: dict, table: dict, scanned_at: float | None, read_at: float | None) -> None:
@@ -133,23 +145,71 @@ def _planet(row: dict, cards: dict, roi_newer: bool) -> Planet:
               and ("coords" not in v or v["coords"] == row.get("coords", ""))
               and v.get("level") == buildings.get(k) and isinstance(v.get("costs"), dict)}
     pending = roi_newer and any(c.get("pending") for c in prices.values())
-    return Planet(row["name"], buildings, units, {}, prices, pending=pending)
+    jobs = [{"id": k, "target": buildings[k] + 1} for k, card in prices.items()
+            if pending and card.get("pending") and k in buildings]
+    return Planet(row["name"], buildings, units, {}, prices, pending=pending, building_jobs=jobs)
 
 
 def _apply_readings(bot: BotSession, p: Planet, coords: str, now: float) -> None:
     readings = bot.optimisation.readings
-    observed = readings.for_planet(p.name, coords, now)
-    if not observed:
+    observed = readings.planets.get(p.name)
+    if not observed or observed.coords != coords:
         return
     # Les trois mines peuvent avoir été relues séparément depuis le relevé complet.
-    p.cards.update({k: v for k, v in observed.cards.items() if k not in PRODUCER_IDS
-                    and (k not in BUILD_COST or v.get("level") == p.buildings.get(k))})
+    if readings.for_planet(p.name, coords, now):
+        p.cards.update({k: v for k, v in observed.cards.items() if k not in PRODUCER_IDS
+                        and (k not in BUILD_COST or v.get("level") == p.buildings.get(k))})
     if observed.building_end and observed.building_end > now:
-        p.building_end = max(p.building_end or 0, observed.building_end)
+        p.building_end, p.building_estimated = observed.building_end, False
+        if observed.building_job:
+            p.building_jobs = [observed.building_job]
+    if observed.training_end and observed.training_end > now:
+        p.training_end, p.training_estimated = observed.training_end, False
+        p.training, p.training_jobs = True, observed.training_jobs
     # Une file sans heure de fin connue ne doit pas geler les conseils toute la journée.
     if is_fresh(readings.at, 300, now):
         p.pending |= observed.busy and not observed.building_end
-        p.training |= observed.training
+        if observed.training and not observed.training_end:
+            p.training = True
+            p.training_jobs = observed.training_jobs or p.training_jobs
+
+
+def _jobs(row: dict, kind: str, now: float) -> list[dict]:
+    jobs = row.get("jobs")
+    entries = jobs.get(kind) if isinstance(jobs, dict) else None
+    if not isinstance(entries, list):
+        return []
+    catalog = BUILD_COST if kind == "building" else UNIT_COST
+    results = []
+    for job in entries:
+        if (not isinstance(job, dict) or not valid(job.get("until"), 10**11) or job["until"] <= now
+                or not isinstance(job.get("id"), str) or job["id"] not in catalog):
+            continue
+        current = {"id": job["id"], "until": job["until"]}
+        if type(job.get("target")) is int and 0 < job["target"] <= (500 if kind == "building" else 10**9):
+            current["target"] = job["target"]
+        results.append(current)
+    return results
+
+
+def _queues(p: Planet, row: dict, now: float) -> None:
+    """Les heures fournies par le jeu restent valables pendant toute la durée du chantier."""
+    if end := pending_until(row, "building", now):
+        p.building_end, p.building_estimated = end, False
+        current = _jobs(row, "building", now)
+        levels = p.buildings.copy()
+        for job in current:
+            key = job["id"]
+            if key in levels:
+                levels[key] = job.setdefault("target", levels[key] + 1)
+        p.building_jobs = current or p.building_jobs
+    if end := pending_until(row, "unit", now):
+        p.training, p.training_end, p.training_estimated = True, end, False
+        current = _jobs(row, "unit", now)
+        if current and p.training_jobs and p.training_jobs[0]["id"] == current[0]["id"]:
+            if quantity := p.training_jobs[0].get("target"):
+                current[0].setdefault("target", quantity)
+        p.training_jobs = current or p.training_jobs
 
 
 def _planets(bot: BotSession, scan: dict, inventory: dict, roi: dict, now: float) -> list[Planet]:
@@ -185,12 +245,10 @@ def _planets(bot: BotSession, scan: dict, inventory: dict, roi: dict, now: float
             _stocks(p, item, row.get("stocks", {}), scan["scanned_at"], inventory["read_at"])
         _projects(bot, p, settings, now)
         _missions(bot, p, missions.get(name, {}), now)
-        _troops(bot, p, troops)
+        _troops(bot, p, troops, now)
         if matched:
             _apply_readings(bot, p, row.get("coords", ""), now)
-            if not inventory["error"] and is_fresh(inventory["read_at"], 300, now):
-                p.building_end = pending_until(row, "building", now) or p.building_end
-                p.training |= bool(pending_until(row, "unit", now))
+            _queues(p, row, now)
         p.priority = priorities.get(name)
         p.single_plant = bot.optimisation.manages("constructions") and not p.buildings.get("centrale-a-impulsion")
         if p.priority and p.priority.domain == "populations":
@@ -234,8 +292,9 @@ def snapshot(bot: BotSession) -> dict:
     stocks_at = min((p.stock_at for p in planets if p.stock_at), default=None)
     if not is_fresh(stocks_at, 3600, now) or not is_fresh(inventory["read_at"], 3600, now):
         warnings.append("Stocks ou inventaire absents ou vieux de plus d’une heure. Relire le jeu avant de dépenser.")
-    if any(not p.buildings or len(p.stock) < 3 for p in planets):
-        warnings.append("Certaines planètes ont des données incomplètes ou ne correspondent plus au scan.")
+    for p in planets:
+        if not p.buildings or len(p.stock) < 3:
+            p.stock_warning = p.stock_warning or "Stocks ou niveaux incomplets. Vérifier la planète et relire le jeu."
     if planets and not tech:
         warnings.append("Niveaux de recherche indisponibles. Les bonus inconnus sont exclus des estimations.")
     complete = not warnings
@@ -261,7 +320,7 @@ def _delivery(bot: BotSession, row: dict, now: float) -> None:
     name = row["name"]
     arrival = bot.transporter.arrival(name)
     report = bot.optimisation.deliveries.get(name)
-    if arrival:
+    if arrival and "next" not in choice:
         status = "Transport en cours" if report and report["shipments"] else "Livraison à vérifier"
         choice.update(status=status, until=arrival, reason="Relire les stocks à l’arrivée avant de construire.")
     if not report or (report["id"], report["target"]) != (choice.get("id"), choice.get("target")):

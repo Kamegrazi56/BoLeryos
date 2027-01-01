@@ -10,7 +10,7 @@ from .numbers import norm
 from .optimisation_rules import BUILD_COST, LABELS, SCIENCE_COST, UNIT_COST, valid
 from .planets import GameUiError, Interrupted
 from .populations import POPULATIONS
-from .queue_clock import read_queue_end
+from .queue_clock import READ_QUEUE_JS, read_queue_end
 from .roi import PRODUCER_IDS
 from .scan_cache import is_fresh
 
@@ -30,6 +30,9 @@ class PlanetPrices:
     building_end: float | None = None
     busy: bool = False
     training: bool = False
+    training_end: float | None = None
+    building_job: dict = field(default_factory=dict)
+    training_jobs: list[dict] = field(default_factory=list)
 
     def collect(self, cards: dict, catalogue: dict) -> None:
         for key in catalogue:
@@ -41,6 +44,10 @@ class PlanetPrices:
             if any(amount and resource not in card.costs for resource, amount in zip(_RESOURCES, catalogue[key])):
                 continue
             entry = {"costs": {_RESOURCES[k]: v for k, v in card.costs.items()}}
+            if key in UNIT_COST:
+                if card.quantity:
+                    continue  # Le champ rempli ferait passer le total pour un prix unitaire.
+                entry["duration_s"] = card.unit_seconds
             if key not in UNIT_COST:
                 if type(card.level) is not int:
                     continue
@@ -76,6 +83,12 @@ async def _buildings(bot: BotSession, name: str, prices: PlanetPrices) -> None:
     prices.collect(cards, BUILD_COST)
     prices.building_end = end
     prices.busy = any(card.busy or card.pending for card in cards.values())
+    if end:
+        job = (await builder.page.evaluate(READ_QUEUE_JS)).get("building", {})
+        for key in BUILD_COST:
+            if norm(job.get("name", "")) == norm(LABELS[key]):
+                prices.building_job = {"id": key, "target": job["level"]}
+                break
     await builder._remember(name)
 
 
@@ -105,6 +118,12 @@ async def _population(bot: BotSession, name: str, prices: PlanetPrices) -> None:
             raise GameUiError("fiches de population indisponibles")
         prices.collect(cards, UNIT_COST)
         prices.training |= any(card.queued > 0 for card in cards.values())
+        for key in UNIT_COST:
+            card = cards.get(norm(LABELS[key]))
+            if card and card.queued and LABELS[key] in labels:
+                prices.training_jobs.append({"id": key, "target": card.queued})
+    if prices.training:
+        prices.training_end = await read_queue_end(reader.page)
     await reader._remember(name, reader._cards_signature)
 
 

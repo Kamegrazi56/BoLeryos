@@ -1,9 +1,6 @@
 """Construction de bâtiments : lit les pages Industrie / Infrastructures du jeu et clique sur « Améliorer ».
 
-Un passage (`run_pass`) :
-  pour chaque planète visée, dans l'ordre : ouvre la planète, lit les cartes des bâtiments de la liste, puis prend la
-  PREMIÈRE ligne (ordre de priorité) dont le niveau actuel est sous le niveau cible et dont le bouton « Améliorer » est
-  actif, clique UNE fois, et vérifie que les ressources ont été débitées. Au plus une construction par planète et par passage.
+Un lancement par planète et par passage, dans l'ordre de la liste ou selon Optimisation, après vérification de la carte.
 
 Le minuteur tient compte des files du jeu et des transports attendus.
 Le contrôle manuel interrompt le passage. Deux débits incertains consécutifs désactivent la fonction.
@@ -549,7 +546,7 @@ class ConstructionPass:
             while (end := await read_queue_end(self.page)) is None and time.monotonic() < limit:
                 await asyncio.sleep(0.4)
             if end is not None:
-                self._note(planet, end=end)
+                self._states[planet].update(end=end, estimated=False)
         finally:
             label = "fin à" if end is not None else "fin estimée à"
             hour = datetime.fromtimestamp(end or estimate, TIMEZONE)
@@ -788,6 +785,7 @@ class ConstructionPass:
             if pilot:
                 pilot.record_debit(self.bot, sentence)
             self.bot.transporter.release(planet)
+            self._states[planet].update(item=line["building"], target=(card.level or 0) + 1, estimated=True)
             await self._learn_end(planet, sentence, estimate)
         else:
             self._unconfirmed += 1
