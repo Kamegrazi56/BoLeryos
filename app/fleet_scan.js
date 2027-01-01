@@ -12,7 +12,8 @@ async (mode = "calculator") => {
   const exports = (await Promise.all(assets.map(url => import(url)))).flatMap(Object.values);
   const state = exports.find(item => typeof item?.getState === "function" && item.getState()?.playerState)
     ?.getState().playerState;
-  const planet = state?.planets.find(p => p.id === state.activePlanetId) ?? state?.planets[0];
+  if (!Array.isArray(state?.planets)) return null;
+  const planet = state.planets.find(p => p.id === state.activePlanetId) ?? state.planets[0];
   if (mode === "queue") {
     if (!planet?.id || planet.id !== state.activePlanetId) return null;
     if (!("activeShipyard" in planet || "constructionQueue" in planet)) return null;
@@ -34,9 +35,17 @@ async (mode = "calculator") => {
   const globalPct = reduction(state, "shipyard");
   const localReduction = p => 100 - Math.round(discount({fer: 10000}, p, "shipyard", now).fer / 100);
   const prices = cost => [cost.fer ?? 0, cost.cristal ?? 0, cost.ether ?? 0];
+  // Comme dans le calculateur d’équipage, un métier à zéro peut être omis d’une copie.
+  const crew = req => {
+    if (req == null) return null;
+    if (typeof req !== "object" || Array.isArray(req)) return req;
+    return Object.fromEntries(Object.entries(req).filter(([, count]) => count !== 0));
+  };
   // Le jeu répète les modèles sur plusieurs planètes. L’ordre des métiers ou des pièces peut varier.
   const sameCounts = (a, b) => a === b || (a != null && b != null &&
-    Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(key => a[key] === b[key]));
+    typeof a === "object" && typeof b === "object" && Array.isArray(a) === Array.isArray(b) &&
+    Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every(key => Object.hasOwn(b, key) && a[key] === b[key]));
   const models = new Map(), components = new Map();
   for (const p of state.planets) {
     for (const model of p.shipModels ?? []) {
@@ -58,11 +67,11 @@ async (mode = "calculator") => {
       if (workshop) {
         const design = {
           id: model.id, name: model.name, cost: prices(cost), parts: Object.fromEntries(counts),
-          crew: model.stats.crewReq ?? null, hull: parts.infra, role: model.role ?? "",
+          crew: crew(model.stats.crewReq), hull: parts.infra, role: model.role ?? "",
         };
         if (previous && (previous.name !== design.name || previous.hull !== design.hull ||
             !sameCounts(previous.parts, design.parts) || !sameCounts(previous.crew, design.crew) ||
-            !sameCounts(previous.cost, design.cost))) return null;
+            !sameCounts(previous.cost, design.cost))) return {error: "conflicting_model"};
         models.set(model.id, design);
         continue;
       }

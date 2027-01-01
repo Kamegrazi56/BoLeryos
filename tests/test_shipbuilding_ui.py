@@ -3,6 +3,7 @@
 from playwright.sync_api import expect
 
 from app.shipbuilding import Change
+from tests.test_fleet_calculator import MODULE
 from tests.test_shipbuilding import CONCORDE, EGIDE, REPORT, fake_report
 from tests.test_ui_pages import ui  # noqa: F401
 
@@ -24,12 +25,59 @@ def open_panel(ui, monkeypatch, report=REPORT):
     return page
 
 
+def test_scan_button_reads_eight_planets_from_the_game(ui, game, monkeypatch):
+    page, errors, app = ui
+    bot = app.state.bot
+    scan = bot.workshop._read_report
+
+    async def read_game():
+        # Installer le module du faux jeu dans la boucle du navigateur du bot.
+        await bot._page.route("**/assets/useGameStore-yard.js",
+                              lambda route: route.fulfill(content_type="text/javascript", body=MODULE))
+        await bot._page.evaluate("""async () => {
+          const {catalogue} = await import("/assets/useGameStore-yard.js");
+          const models = Array.from({length:8}, (_, i) => {
+            const weapon = "weapon_" + i, shield = "shield_" + i;
+            catalogue.push({id:weapon,name:"Laser " + i,cost:{fer:100}},
+              {id:shield,name:"Bouclier " + i,cost:{cristal:100}});
+            return {id:"m" + i, name:"Modèle " + i, active:i<6, components:{infra:"infra_chasseur",
+              weapon:{id:weapon,count:2},shield:{id:shield,count:1}},
+              stats:{crewReq:{pilote:1,soldat:2},cost:{fer:1000,cristal:200,ether:100}}};
+          });
+          const planets = models.map((_, i) => ({id:"p" + i,name:"Monde " + i,
+            spatialLocation:{address:"A01 01 0" + (i+1)},percent:0,shipModels:structuredClone(models),
+            groundUnits:{pilote:20,soldat:10.7},ships:{m0:i,m7:1}}));
+          planets[7].shipModels[0].stats.crewReq.technicien = 0;
+          window.fleetState = {activePlanetId:"p0", planets, reductions:{shipyard:{costReductionPct:7.03}}};
+        }""")
+        return await scan()
+
+    monkeypatch.setattr(bot.workshop, "_read_report", read_game)
+    page.goto(page.base + "/reglages#ships")
+    with page.expect_response("**/shipbuilding/scan") as result:
+        page.click("#shp-scan")
+    assert result.value.status == 200 and len(result.value.json()["report"]["components"]) == 17
+    expect(page.locator("#shp-model option")).to_have_count(8)
+    expect(page.locator("#shp-mobileWorld option")).to_have_count(8)
+    page.get_by_role("button", name="Monde 3").click()
+    page.fill("#shp-qty", "2")
+    assert numbers(page, "#shp-resourceRows td") == [929, 1859, 185, 371, 92, 185]
+    assert numbers(page, "#shp-staffRows tr:last-child td:not(:last-child)") == [10, 8, 2, 2, 4]
+    assert page.inner_text("#shp-verdict") == "Il manque 2 soldats"
+    page.click("label:has(#shp-parts)")
+    assert numbers(page, "#shp-partRows td:nth-child(2)") == [2, 4, 2]
+    assert not errors and not game.actions()
+
+
 def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
-    page = open_panel(ui, monkeypatch)
+    first, *others = REPORT["planets"]
+    planet = {**first, "staff": {**first["staff"], "soldat": 10.875}}
+    page = open_panel(ui, monkeypatch, {**REPORT, "planets": [planet, *others]})
     page.fill("#shp-qty", "2")
     assert numbers(page, "#shp-resourceRows td") == [410152, 820304, 100311, 200622, 95959, 191918]
     assert numbers(page, "#shp-resourceFoot td") == [606422, 1212844]
     assert numbers(page, "#shp-staffRows tr:first-child td:not(:last-child)") == [14, 10, 4, 3, 6]
+    assert numbers(page, "#shp-staffRows tr:last-child td:not(:last-child)") == [10, 4, 6, 2, 4]
     assert page.inner_text("#shp-verdict") == "Il manque 2 pilotes"
     assert page.is_enabled("#shp-add")
     page.click("#shp-dock summary")

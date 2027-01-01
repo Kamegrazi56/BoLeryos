@@ -1,6 +1,8 @@
 """Le nouveau chantier sur le faux jeu, du relevé à la confirmation des lots."""
 
 import pytest
+from playwright.async_api import Error as BrowserError
+from pydantic import ValidationError
 
 from app import builder, quantity_pass
 from app.features import FEATURES
@@ -31,13 +33,16 @@ def fake_report(bot, monkeypatch, report=REPORT):
 
     async def evaluate(script, *args, **kwargs):
         if script == SCAN and args == ("workshop",):
+            if isinstance(report, Exception):
+                raise report
             return report
         return await original(script, *args, **kwargs)
 
     monkeypatch.setattr(bot._page, "evaluate", evaluate)
 
 
-def test_scan_reads_game_formulas_and_dock_for_every_planet(game_client, game):
+@pytest.fixture
+def yard_page(game_client):
     bot = game_client.app.state.bot
     page = bot._page
 
@@ -56,6 +61,11 @@ def test_scan_reads_game_formulas_and_dock_for_every_planet(game_client, game):
         }""", REPORT)
 
     game_client.portal.call(prepare)
+    return page
+
+
+def test_scan_reads_game_formulas_and_dock_for_every_planet(game_client, game, yard_page):
+    page = yard_page
     data = game_client.post(API + "/scan").json()
     report = data["report"]
     assert report["globalPct"] == 10 and report["planets"][1]["localPct"] == 5
@@ -68,12 +78,43 @@ def test_scan_reads_game_formulas_and_dock_for_every_planet(game_client, game):
     # Deux copies du même modèle ne doivent pas donner deux lots différents.
     weapon = "window.fleetState.planets[1].shipModels[0].components.weapon"
     game_client.portal.call(page.evaluate, weapon + ".count=3")
-    assert game_client.post(API + "/scan").status_code == 502
+    conflict = game_client.post(API + "/scan")
+    assert conflict.status_code == 502
+    assert "contradictoires" in conflict.json()["detail"]
     assert game_client.get(API).json() == data
     game_client.portal.call(page.evaluate, weapon + ".count=2")
     game_client.portal.call(page.evaluate, "window.fleetState.planets[1].name='8-50-Concorde'")
     assert game_client.post(API + "/scan").status_code == 502
     assert game_client.get(API).json() == data
+
+
+def test_scan_counts_only_whole_personnel_and_keeps_unknowns(game_client, game, yard_page):
+    game_client.portal.call(yard_page.evaluate, """() => {
+      const [first, second, third] = window.fleetState.planets;
+      first.groundUnits.soldat = 10.875;
+      second.groundUnits.soldat = 0.99;
+      delete third.groundUnits.soldat;
+    }""")
+    response = game_client.post(API + "/scan")
+    assert response.status_code == 200, response.text
+    planets = response.json()["report"]["planets"]
+    assert [p["staff"]["soldat"] for p in planets] == [10, 0, None]
+    assert [p["dock"]["anode"] for p in planets] == [1, 2, 3]
+    assert not game.actions()
+
+
+def test_scan_distinguishes_zero_from_conflicting_crew(game_client, game, yard_page):
+    crew = "window.fleetState.planets[1].shipModels[0].stats.crewReq"
+    game_client.portal.call(yard_page.evaluate, crew + ".technicien=0")
+    response = game_client.post(API + "/scan")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["report"]["models"][0]["crew"] == {"pilote": 3, "soldat": 2}
+    game_client.portal.call(yard_page.evaluate, crew + ".technicien=1")
+    conflict = game_client.post(API + "/scan")
+    assert conflict.status_code == 502 and "contradictoires" in conflict.json()["detail"]
+    assert game_client.get(API).json() == data
+    assert not game.actions()
 
 
 @pytest.fixture
@@ -93,6 +134,56 @@ def add(client, **extra):
 def run(client):
     feature = next(f for f in FEATURES if f.id == "ships")
     return client.portal.call(feature.run, client.app.state.bot)
+
+
+def test_failed_scan_identifies_the_step_without_leaking_data(yard, game, monkeypatch):
+    add(yard)
+    before = yard.get(API).json()
+    first, *others = REPORT["planets"]
+    invalid = {**first, "staff": {"confidentiel": "valeur-privée"}}
+    for raw, reason in [
+        (None, "Aucun relevé"),
+        (TimeoutError("confidentiel"), "Délai"),
+        (BrowserError("confidentiel"), "navigateur"),
+        ({**REPORT, "planets": [invalid, *others]}, "planets[0].staff, int_type"),
+        ({**REPORT, "models": [{**MODEL, "crew": {"confidentiel": 1.5}}]}, "models[0].crew, int_type"),
+        ({**REPORT, "models": [{**MODEL, "cost": [10, 0.1, 0]}]}, "models[0].cost[1], int_type"),
+    ]:
+        with monkeypatch.context() as patch:
+            fake_report(yard.app.state.bot, patch, raw)
+            response = yard.post(API + "/scan")
+            assert response.status_code == 502 and reason in response.json()["detail"]
+            assert "confidentiel" not in response.text and "valeur-privée" not in response.text
+            assert yard.get(API).json() == before
+    assert not game.actions()
+
+
+def test_fractional_dock_stops_the_pass_without_changing_the_queue(yard, game, monkeypatch):
+    add(yard)
+    before = yard.get(API).json()
+    first, *others = REPORT["planets"]
+    invalid = {**first, "dock": {"confidentiel": 1.2}}
+    fake_report(yard.app.state.bot, monkeypatch, {**REPORT, "planets": [invalid, *others]})
+    result = run(yard)
+    assert "planets[0].dock, int_type" in result and "confidentiel" not in result
+    assert yard.get(API).json() == before
+    assert not game.actions()
+
+
+def test_only_live_personnel_can_be_fractional():
+    first, *others = REPORT["planets"]
+    snapshot = {**first, "dock": {"anode": 2.0}, "staff": {"soldat": 4.99}}
+    raw = {**REPORT, "planets": [snapshot, *others]}
+    report = YardReport.model_validate(raw, context={"scan": True})
+    assert report.planets[0].dock == {"anode": 2}
+    assert report.planets[0].staff == {"soldat": 4}
+    assert YardReport.model_validate_json(report.model_dump_json()) == report
+    with pytest.raises(ValidationError):
+        YardReport.model_validate(raw)
+    for invalid in [True, -0.5, "12", float("inf"), float("nan"), 2**53]:
+        snapshot["staff"]["soldat"] = invalid
+        with pytest.raises(ValidationError):
+            YardReport.model_validate(raw, context={"scan": True})
 
 
 def test_only_selected_mode_and_planet_are_used(yard, game):

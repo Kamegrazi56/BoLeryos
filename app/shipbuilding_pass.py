@@ -6,6 +6,7 @@ import asyncio
 import time
 
 from playwright.async_api import Error as BrowserError
+from playwright.async_api import TimeoutError as BrowserTimeout
 from pydantic import ValidationError
 
 from .api_engine import _kind
@@ -16,6 +17,20 @@ from .planets import GameUiError, Interrupted
 from .quantity_pass import LaunchCheck
 from .shipbuilding import Change, Order, Orders, WorkshopStore, YardReport
 from .shipyard import ComponentPass, ShipPass
+
+
+def _format_error(exc: ValidationError) -> str:
+    """Les clés des effectifs et des recettes sont des données du compte."""
+    error = exc.errors(include_input=False, include_context=False, include_url=False)[0]
+    path = ""
+    for field in error["loc"]:
+        if isinstance(field, int):
+            path += f"[{field}]"
+        else:
+            path += ("." if path else "") + field
+            if field in {"staff", "dock", "crew", "parts"}:
+                break
+    return f"Format du chantier invalide ({path or 'catalogue'}, {error['type']})."
 
 
 class Workshop:
@@ -46,14 +61,26 @@ class Workshop:
         data.change(change)
         self.store.save(scope, data)
 
+    async def _read_report(self) -> YardReport:
+        try:
+            raw = await asyncio.wait_for(self.bot._page.evaluate(SCAN, "workshop"), timeout=15)
+        except (TimeoutError, BrowserTimeout):
+            raise GameUiError("Délai de lecture du chantier dépassé. Relancez le scan.") from None
+        except BrowserError:
+            raise GameUiError("Erreur du navigateur pendant la lecture du chantier. Rouvrez le chantier.") from None
+        if raw is None:
+            raise GameUiError("Aucun relevé reçu du jeu. Rouvrez le chantier et relancez le scan.")
+        if isinstance(raw, dict) and raw.get("error") == "conflicting_model":
+            raise GameUiError("Deux planètes présentent des fiches contradictoires pour un même modèle.")
+        try:
+            return YardReport.model_validate(raw, context={"scan": True})
+        except ValidationError as exc:
+            raise GameUiError(_format_error(exc)) from None
+
     async def scan(self, scope: str, source: str) -> Orders:
         supervisor = self.bot.supervisor
         await self.ships._guard()
-        try:
-            raw = await asyncio.wait_for(self.bot._page.evaluate(SCAN, "workshop"), timeout=15)
-            report = YardReport.model_validate(raw)
-        except (BrowserError, TimeoutError, ValidationError) as exc:
-            raise GameUiError("relevé du chantier incomplet. Rouvrez le chantier et relancez le scan") from exc
+        report = await self._read_report()
         await self.ships._guard()
         if scope != self.scope():
             raise Interrupted("changement de compte ou d’univers")

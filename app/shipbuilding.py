@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
+from pydantic import (
+    BaseModel, ConfigDict, Field, StrictBool, ValidationError, ValidationInfo, field_validator, model_validator,
+)
 
 from .fleet_calculator import Amount, Component, Label, Percent
 from .numbers import norm
@@ -31,6 +33,22 @@ class YardPlanet(BaseModel):
     localPct: Percent
     dock: dict[Label, Amount]
     staff: dict[Label, Amount | None]
+
+    @field_validator("staff", "dock", mode="before")
+    @classmethod
+    def whole_units(cls, values: object, info: ValidationInfo) -> object:
+        # Seul le relevé du jeu peut contenir des fractions. Les fichiers restent stricts.
+        if not (info.context or {}).get("scan") or not isinstance(values, dict):
+            return values
+        # Le personnel en cours de formation ne peut pas embarquer. Un vaisseau doit
+        # être entier, sinon on sous-estimerait l'équipage déjà mobilisé à quai.
+        counts = values.copy()
+        for key, value in values.items():
+            if not isinstance(value, float) or not 0 <= value <= 2**53 - 1:
+                continue
+            if info.field_name == "staff" or value.is_integer():
+                counts[key] = int(value)
+        return counts
 
 
 class YardReport(BaseModel):
