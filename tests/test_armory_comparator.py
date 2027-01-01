@@ -121,3 +121,183 @@ def test_armory_local_import(ui, game) -> None:
     expect(page.locator("#armor-trial option[value='plan0']")).to_have_count(0)
     assert not [a for a in game.actions() if a["kind"] != "view"]
     assert not errors
+
+
+def _save_trial(page: Page, name: str) -> None:
+    page.get_by_label("Nom de la tenue").fill(name)
+    page.get_by_role("button", name="Enregistrer l’essai").click()
+    expect(page.locator("#armor-save-message")).to_contain_text("enregistrée")
+
+
+def test_saved_outfits_side_by_side(ui, game) -> None:
+    page, errors, _ = ui
+    page.goto(page.base + "/outils#armurerie")
+    trial = page.locator("#armor-trial")
+    trial.select_option("set1-3")
+    _save_trial(page, "Piliers")
+    page.get_by_label("Rareté pour Balise").select_option("5")
+    _save_trial(page, "Pillage")
+    trial.select_option("set4-5")
+    _save_trial(page, "Exploration")
+    page.locator("#armor-reset").click()
+    page.reload()
+    page.get_by_role("button", name="Comparer mes tenues").click()
+    expect(page.locator("#armor-saved-title")).to_be_focused()
+    table = page.locator("#armor-comparison")
+    expect(table.locator("thead th")).to_have_text(["Bonus", "Piliers", "Pillage", "Exploration"])
+    expect(table.locator("tbody tr")).to_have_count(16)
+    cost = table.locator("tr").filter(has_text="Consommation totale de RT")
+    expect(cost.locator("td")).to_have_text(["−15 %", "−17,5 %Meilleur", "—"])
+    loot = table.locator("tr").filter(has_text="Taux de pillage terrestre")
+    expect(loot.locator("td")).to_have_text(["+3 %", "+5 %Meilleur", "—"])
+    expect(table.locator("tr").filter(has_text="Quota quotidien").locator("td")).to_have_text(["—", "—", "+10/jMeilleur"])
+    page.get_by_role("checkbox", name="Comparer Exploration").uncheck()
+    expect(table.locator("tbody tr")).to_have_count(8)
+    page.get_by_label("Masquer les bonus identiques").check()
+    expect(table.locator("tbody tr")).to_have_count(3)
+    page.get_by_role("checkbox", name="Comparer Piliers").uncheck()
+    expect(table).to_be_hidden()
+    expect(page.locator("#armor-comparison-info")).to_contain_text("au moins deux")
+    page.get_by_role("button", name="Tout cocher").click()
+    expect(table.locator("thead th")).to_have_count(4)
+    page.get_by_role("button", name="Tout décocher").click()
+    expect(table).to_be_hidden()
+    page.get_by_role("button", name="Charger Pillage").click()
+    expect(page.get_by_label("Rareté pour Balise")).to_have_value("5")
+    page.locator("#armor-reference").select_option(label="Piliers")
+    expect(page.locator("#armor-result")).to_contain_text("3 effets modifiés")
+    assert not [a for a in game.actions() if a["kind"] != "view"]
+    assert not errors
+
+
+def test_saved_outfit_edits_and_deletion(ui) -> None:
+    page, errors, _ = ui
+    page.goto(page.base + "/outils#armurerie")
+    page.locator("#armor-clear").click()
+    page.locator("#armor-name").fill("Test")
+    page.locator("#armor-save").click()
+    expect(page.locator("#armor-save-message")).to_contain_text("au moins une pièce")
+    page.get_by_label("Collection pour Visière").select_option("3")
+    page.locator("#armor-name").fill("    ")
+    page.locator("#armor-save").click()
+    expect(page.locator("#armor-save-message")).to_contain_text("un nom")
+    _save_trial(page, "  Fouilles  ")
+    page.locator("#armor-pin").click()
+    page.get_by_label("Rareté pour Visière").select_option("5")
+    page.accept_dialogs = False
+    page.locator("#armor-name").fill("FOUILLES")
+    page.locator("#armor-save").click()
+    assert "Remplacer" in page.dialogs[-1]
+    page.get_by_role("button", name="Charger Fouilles").click()
+    expect(page.get_by_label("Rareté pour Visière")).to_have_value("3")
+    page.accept_dialogs = True
+    page.get_by_label("Rareté pour Visière").select_option("4")
+    _save_trial(page, "Fouilles")
+    expect(page.locator("#armor-saved li")).to_have_count(1)
+    expect(page.locator("#armor-reference")).to_have_value("pinned")
+    expect(page.locator("#armor-delta tbody td")).to_have_text(["+2 places", "+3 placesRenforcé"])
+    page.reload()
+    page.locator("#armor-trial").select_option(label="Fouilles")
+    expect(page.get_by_label("Rareté pour Visière")).to_have_value("4")
+    expect(page.locator("#armor-count")).to_have_text("1 / 6 pièces")
+    page.locator("#armor-reference").select_option(label="Fouilles")
+    delete = page.get_by_role("button", name="Supprimer Fouilles")
+    page.accept_dialogs = False
+    delete.click()
+    expect(delete).to_be_visible()
+    page.accept_dialogs = True
+    delete.click()
+    expect(page.locator("#armor-count")).to_have_text("1 / 6 pièces")
+    expect(page.locator("#armor-trial")).to_have_value("custom")
+    expect(page.locator("#armor-reference")).to_have_value("none")
+    page.reload()
+    expect(page.locator("#armor-saved-count")).to_have_text("0")
+    expect(page.locator("#armor-trial option").filter(has_text="Fouilles")).to_have_count(0)
+    assert not errors
+
+
+def test_saved_outfits_import_and_mobile(ui, game) -> None:
+    page, errors, _ = ui
+    page.goto(page.base + "/outils#armurerie")
+    name = "<b>Essai</b>" + "x" * 48
+    _save_trial(page, name)
+    html = "const donnees = " + json.dumps(_snapshot(page)) + ";"
+    page.locator("#armor-file").set_input_files({
+        "name": "exemple.html", "mimeType": "text/html", "buffer": html.encode(),
+    })
+    expect(page.locator("#armor-trial")).to_have_value("plan1")
+    page.locator("#armor-adapt").click()
+    _save_trial(page, "Réserve")
+    _save_trial(page, "Variante")
+    page.reload()
+    expect(page.locator("#armor-adapt")).to_be_hidden()
+    page.locator("#armor-trial").select_option(label="Réserve")
+    expect(page.locator("#armor-count")).to_have_text("2 / 6 pièces")
+    expect(page.get_by_label("Rareté pour Visière")).to_have_value("4")
+    table = page.locator("#armor-comparison")
+    expect(table.locator("thead th").nth(1)).to_have_text(name)
+    expect(table.locator("b")).to_have_count(0)
+    for width in (1400, 1024, 768, 390, 320):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.locator("#panel-armurerie").evaluate("el => el.scrollWidth <= el.clientWidth")
+        if width <= 390:
+            assert page.locator("#armor-comparison-wrap").evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.locator("#armor-saved input").first.uncheck()
+    page.locator("#armor-differences").check()
+    expect(page.locator("#armor-comparison-info")).to_contain_text("mêmes bonus")
+    expect(table).to_be_hidden()
+    assert not [a for a in game.actions() if a["kind"] != "view"]
+    assert not errors
+
+
+def test_saved_outfits_storage_errors(ui) -> None:
+    page, errors, _ = ui
+    page.goto(page.base + "/outils#armurerie")
+    _save_trial(page, "Originale")
+    key = page.evaluate("() => Object.keys(localStorage).find(k => k.startsWith('boleryos.armurerie.'))")
+    assert key.endswith("." + page.evaluate("Instance.current()"))
+    page.evaluate("""() => {
+        Storage.prototype.setItem = () => { throw new DOMException('Plein', 'QuotaExceededError'); };
+    }""")
+    page.locator("#armor-name").fill("Nouvelle")
+    page.locator("#armor-save").click()
+    expect(page.locator("#armor-save-message")).to_contain_text("Modification impossible")
+    page.get_by_role("button", name="Supprimer Originale").click()
+    expect(page.locator("#armor-manage-message")).to_contain_text("Modification impossible")
+    expect(page.locator("#armor-saved li")).to_have_count(1)
+    page.reload()
+    expect(page.locator("#armor-saved li")).to_contain_text("Originale")
+    page.evaluate("key => localStorage.setItem(key, '[]')", key)
+    page.locator("#armor-name").fill("Autre")
+    page.locator("#armor-save").click()
+    expect(page.locator("#armor-save-message")).to_contain_text("autre onglet")
+    assert page.evaluate("key => localStorage.getItem(key)", key) == "[]"
+    invalid = json.dumps([{"name": "Invalide", "parts": [[9, 0]] * 6}])
+    page.evaluate("([key,value]) => localStorage.setItem(key,value)", [key, invalid])
+    page.reload()
+    expect(page.locator("#armor-save")).to_be_disabled()
+    page.locator("#armor-trial").select_option("set1-5")
+    expect(page.locator("#armor-save-message")).to_contain_text("illisibles")
+    expect(page.locator(".armor-threshold b")).to_have_text(["−20 %", "−25 %"])
+    assert page.evaluate("key => localStorage.getItem(key)", key) == invalid
+    assert not errors
+
+
+def test_saved_outfits_per_instance(ui) -> None:
+    page, errors, _ = ui
+    page.goto(page.base + "/outils#armurerie")
+    _save_trial(page, "Principale")
+    # La seconde instance est simulée dans ce navigateur du faux jeu.
+    page.route("**/api/instances", lambda route: route.fulfill(json={
+        "default": "seconde", "instances": [{"id": "seconde", "name": "Seconde", "running": False}],
+    }))
+    page.reload()
+    expect(page.locator("#armor-save")).to_be_enabled()
+    expect(page.locator("#armor-saved li")).to_have_count(0)
+    _save_trial(page, "Autre tenue")
+    page.reload()
+    expect(page.locator("#armor-saved strong")).to_have_text(["Autre tenue"])
+    page.unroute("**/api/instances")
+    page.reload()
+    expect(page.locator("#armor-saved strong")).to_have_text(["Principale"])
+    assert not errors

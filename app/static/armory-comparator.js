@@ -1,5 +1,6 @@
-// Simulations en mémoire. Seul un import volontaire ajoute les données personnelles du relevé.
-import { collections, empty, format, ranks, readSnapshot, simulate, slots, thresholds } from "./armory.js";
+// L’essai, la référence et la réserve importée restent en mémoire.
+import { bonusRows, collections, empty, format, origin, ranks, readSnapshot, simulate, slots, thresholds } from "./armory.js";
+import { initLibrary } from "./armory-saved.js";
 
 const { el } = window.ui;
 const node = (name) => document.getElementById("armor-" + name);
@@ -9,6 +10,8 @@ const series = node("series");
 const models = new Map();
 let snapshot = null;
 let parts = empty();
+let saved = [];
+let pinned = null;
 
 function addModels(label, entries) {
   if (!entries.length) return;
@@ -21,12 +24,13 @@ function addModels(label, entries) {
   reference.append(group.cloneNode(true));
 }
 
-function reset() {
+function buildModels() {
   models.clear();
   const custom = new Option("Essai personnalisé", "custom");
   custom.disabled = true;
   trial.replaceChildren(custom);
   reference.replaceChildren();
+  addModels("Mes tenues enregistrées", saved);
   if (snapshot) {
     const plans = snapshot.plans.map((p, i) => ["plan" + i, p.name, p.parts]);
     addModels("En réserve", plans.filter(([, , outfit]) => !missing(outfit)));
@@ -41,6 +45,12 @@ function reset() {
     addModels("Collection complète · " + ranks[rank - 1], collections.map((set, i) =>
       ["set" + i + "-" + rank, set.name + " · " + ranks[rank - 1], slots.map(() => [i, rank])]));
   }
+  if (pinned) addPinned();
+}
+
+function reset() {
+  pinned = null;
+  buildModels();
   trial.value = snapshot ? "plan" + Math.max(0, snapshot.plans.findIndex((p) => missing(p.parts))) : "mixed";
   reference.value = snapshot ? "plan0" : "set2-3";
   node("same").checked = false;
@@ -53,6 +63,18 @@ function reset() {
 
 function loadTrial() {
   parts = models.get(trial.value);
+  node("name").value = trial.value.startsWith("saved:") ? trial.selectedOptions[0].textContent : "";
+  render();
+}
+
+function updateSaved(entries, savedId) {
+  const active = trial.value;
+  const base = reference.value;
+  saved = entries;
+  buildModels();
+  // Une suppression ne doit ni effacer les retouches ni déplacer la sélection vers une autre tenue.
+  trial.value = savedId || (models.has(active) ? active : "custom");
+  reference.value = models.has(base) ? base : "none";
   render();
 }
 
@@ -63,9 +85,14 @@ function customize(outfit) {
   render();
 }
 
-function pinTrial() {
+function addPinned() {
   if (!models.has("pinned")) reference.add(new Option("Essai mémorisé", "pinned"), 0);
-  models.set("pinned", parts);
+  models.set("pinned", pinned);
+}
+
+function pinTrial() {
+  pinned = parts;
+  addPinned();
   reference.value = "pinned";
   showChanges();
 }
@@ -161,6 +188,7 @@ function showGroup({ set, levels }, values) {
 
 function render() {
   const { values, groups } = simulate(parts);
+  if (!node("save").disabled) node("save-message").textContent = "";
   node("advice").textContent = trial.value.startsWith("plan") ? snapshot.plans[Number(trial.value.slice(4))].hint : "";
   const count = parts.filter(([id]) => id >= 0).length;
   updateSlots.forEach((update) => update(values));
@@ -179,11 +207,7 @@ function render() {
   showChanges(values);
 }
 
-function origin(i) {
-  return i < 2 ? thresholds[i] + " pièces" : slots[i - 2];
-}
-
-function changeRow({ set, effect, i, before, after }) {
+function changeRow({ set, effect, i, amounts: [before, after] }) {
   const name = el("th", { scope: "row" }, effect.label, el("small", {}, set.short + " · " + origin(i)));
   const result = el("td", {}, format(effect.key, after));
   if (before !== after) {
@@ -201,15 +225,13 @@ function showChanges(values = simulate(parts).values) {
   const old = simulate(base).values;
   node("baseline").replaceChildren(...base.map(([id, rank], i) => el("li", {},
     slots[i] + " · " + (id < 0 ? "Libre" : collections[id].name + " · " + ranks[rank - 1]))));
-  const rows = collections.flatMap((set) => set.effects.map((effect, i) => ({
-    set, effect, i, before: old[effect.key] || 0, after: values[effect.key] || 0,
-  }))).filter(({ before, after }) => before || after);
-  const changed = rows.filter((row) => row.before !== row.after).length;
+  const rows = bonusRows([old, values]);
+  const changed = rows.filter((row) => !row.same).length;
   node("result").textContent = changed
     ? changed + (changed === 1 ? " effet modifié." : " effets modifiés.") + " Un tiret indique un effet absent."
     : "Les deux tenues donnent les mêmes bonus.";
-  const priority = (row) => (row.before === row.after ? 2 : 0) + (row.i < 2 ? 0 : 1);
-  const visible = rows.filter((row) => node("same").checked || row.before !== row.after);
+  const priority = (row) => (row.same ? 2 : 0) + (row.i < 2 ? 0 : 1);
+  const visible = rows.filter((row) => node("same").checked || !row.same);
   visible.sort((a, b) => priority(a) - priority(b));
   const table = node("delta");
   table.tBodies[0].replaceChildren(...visible.map(changeRow));
@@ -256,7 +278,10 @@ trial.addEventListener("change", loadTrial);
 reference.addEventListener("change", () => showChanges());
 node("same").addEventListener("change", () => showChanges());
 node("pin").addEventListener("click", pinTrial);
-node("clear").addEventListener("click", () => customize(empty()));
+node("clear").addEventListener("click", () => {
+  node("name").value = "";
+  customize(empty());
+});
 node("adapt").addEventListener("click", adapt);
 node("reset").addEventListener("click", reset);
 node("import").addEventListener("click", () => node("file").click());
@@ -270,3 +295,13 @@ for (const button of document.querySelectorAll(".armor-jump")) {
   });
 }
 reset();
+initLibrary({
+  getTrial: () => parts,
+  updateSaved,
+  load(id) {
+    trial.value = id;
+    loadTrial();
+    trial.focus({ preventScroll: true });
+    node("title").scrollIntoView({ block: "start" });
+  },
+});

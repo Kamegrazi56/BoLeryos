@@ -70,7 +70,7 @@
         <header class="panel-head">
           <div>
             <h2 id="armor-title" tabindex="-1">Comparateur d’armurerie</h2>
-            <p class="hint">Comparez deux tenues sans changer votre équipement en jeu.</p>
+            <p class="hint">Composez et comparez vos tenues sans changer votre équipement en jeu.</p>
           </div>
           <button type="button" id="armor-import" class="secondary" aria-describedby="armor-import-help">Importer ma réserve</button>
           <input type="file" id="armor-file" hidden accept=".html">
@@ -79,7 +79,7 @@
           <details class="help-box">
             <summary>Règles et import</summary>
             <p>Chaque pièce ajoute son effet. Le premier bonus dépend des deux meilleurs rangs de la collection. Le second s’y ajoute avec les quatre meilleurs. Les pièces suivantes peuvent améliorer les moyennes.</p>
-            <p id="armor-import-help">Sélectionnez le fichier Kael-Comparateur.html pour retrouver la réserve et les tenues du relevé. Ces données restent dans cette page jusqu’au rechargement. Aucun scan du jeu.</p>
+            <p id="armor-import-help">Sélectionnez le fichier Kael-Comparateur.html pour retrouver la réserve et les tenues du relevé jusqu’au rechargement. Seules les tenues que vous enregistrez restent dans ce navigateur pour cette instance.</p>
           </details>
           <div class="armor-actions">
             <button type="button" class="armor-jump" data-target="armor-changes">Voir les écarts</button>
@@ -100,6 +100,15 @@
           </div>
         </div>
         <p id="armor-advice" class="hint"></p>
+        <form id="armor-save-form">
+          <label for="armor-name">Nom de la tenue</label>
+          <input type="text" id="armor-name" maxlength="60" placeholder="Ex. Raids par les Piliers" autocomplete="off" required>
+          <button type="submit" id="armor-save" disabled>Enregistrer l’essai</button>
+          <button type="button" class="armor-jump" data-target="armor-saved-title">
+            <span>Comparer mes tenues (<span id="armor-saved-count">0</span>)</span>
+          </button>
+        </form>
+        <p id="armor-save-message" role="status"></p>
         <div class="armor-grid">
           <div>
             <div class="armor-line">
@@ -133,6 +142,23 @@
             <details class="armor-details"><summary>Pièces de référence</summary><ul id="armor-baseline"></ul></details>
           </div>
         </div>
+        <section aria-labelledby="armor-saved-title" class="armor-library">
+          <div class="armor-line">
+            <h3 id="armor-saved-title" tabindex="-1">Mes tenues enregistrées</h3>
+            <button type="button" class="armor-jump ic ic-arrow-up" data-target="armor-title">Revenir à la composition</button>
+          </div>
+          <p class="status-line">Cochez les tenues à comparer. Elles restent dans ce navigateur pour cette instance.</p>
+          <ul id="armor-saved"></ul>
+          <p id="armor-manage-message" role="status"></p>
+          <div class="armor-line" id="armor-compare-options" hidden>
+            <button type="button" id="armor-toggle-all" class="secondary small">Tout cocher</button>
+            <label class="switch"><input type="checkbox" id="armor-differences"> Masquer les bonus identiques</label>
+          </div>
+          <p id="armor-comparison-info" class="status-line" role="status"></p>
+          <div id="armor-comparison-wrap" tabindex="0" role="region" aria-label="Bonus des tenues sélectionnées" hidden>
+            <table id="armor-comparison" aria-label="Comparaison des tenues enregistrées"></table>
+          </div>
+        </section>
         <div class="armor-line armor-catalog-line">
           <h3 id="armor-catalog" tabindex="-1">Catalogue des bonus</h3>
           <select id="armor-series" aria-label="Collection à consulter"></select>

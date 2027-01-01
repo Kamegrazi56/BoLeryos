@@ -114,6 +114,18 @@ export function format(key, value) {
   return (value < 0 ? "−" : "+") + number.format(n) + unit;
 }
 
+export function origin(i) {
+  return i < 2 ? thresholds[i] + " pièces" : slots[i - 2];
+}
+
+// Un bonus absent vaut zéro, même quand les tenues n’ont aucune collection en commun.
+export function bonusRows(columns) {
+  return collections.flatMap((set) => set.effects.map((effect, i) => {
+    const amounts = columns.map((values) => values[effect.key] || 0);
+    return { set, effect, i, amounts, same: amounts.every((v) => v === amounts[0]) };
+  })).filter(({ amounts }) => amounts.some(Boolean));
+}
+
 const matches = (items, model, check) => Array.isArray(items) && items.length === model.length && items.every(check);
 const isRank = (rank) => Number.isInteger(rank) && rank >= 1 && rank <= ranks.length;
 
@@ -122,6 +134,8 @@ function validPart(part) {
   const [id, rank] = part;
   return id === -1 ? rank === 0 : Number.isInteger(id) && id >= 0 && id < collections.length && isRank(rank);
 }
+
+export const validOutfit = (parts) => matches(parts, slots, validPart);
 
 // Le comparateur autonome embarque ses données sur une ligne. Ne jamais ouvrir son HTML
 // ou exécuter son script. Les calculs utilisent exclusivement le barème de BoLeryos.
@@ -136,7 +150,7 @@ export function readSnapshot(text) {
       || !matches(stock, collections, (set) => matches(set, slots, (levels) =>
         Array.isArray(levels) && levels.every(isRank)))
       || !Array.isArray(plans) || !plans.length || !plans.every((p) =>
-        typeof p?.name === "string" && p.name.trim() && matches(p.parts, slots, validPart))) {
+        typeof p?.name === "string" && p.name.trim() && validOutfit(p.parts))) {
     throw new Error("Relevé incompatible");
   }
   return { stock, plans: plans.map(({ name, parts, hint }) =>

@@ -30,12 +30,13 @@ button.armor-jump:focus-visible { outline: 2px solid var(--focus); outline-offse
 .armor-models select { grid-column: 1 / -1; }
 #armor-advice { overflow-wrap: anywhere; max-width: 65ch; }
 #armor-advice:empty { display: none; }
-#armor-message:empty, #armor-stock:empty { display: none; }
-#armor-message {
+#armor-stock:empty, #panel-armurerie p[role="status"]:empty { display: none; }
+#panel-armurerie p.ic {
   display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-label);
   border-radius: var(--r-field); background: var(--ok-subtle); color: var(--state-ok);
+  overflow-wrap: anywhere;
 }
-#armor-message.ic-alert { background: var(--err-subtle); color: var(--state-err); }
+#panel-armurerie p.ic-alert { background: var(--err-subtle); color: var(--state-err); }
 #panel-armurerie .armor-gain { color: var(--state-ok); }
 #panel-armurerie .armor-loss { color: var(--state-err); }
 #panel-armurerie .armor-missing { color: var(--state-warn); }
@@ -88,12 +89,55 @@ button.armor-jump:focus-visible { outline: 2px solid var(--focus); outline-offse
 #panel-armurerie .armor-tier th { font-weight: 700; }
 #armor-ranks tbody tr:nth-last-child(2) { border-top: 1px solid var(--border-strong); }
 #armor-legend { display: none; }
-.armor-catalog-line { border-top: 1px solid var(--border-strong); margin-top: var(--sp-6); padding-top: var(--sp-6); }
+.armor-catalog-line, .armor-library {
+  border-top: 1px solid var(--border-strong); margin-top: var(--sp-6); padding-top: var(--sp-6);
+}
+
+/* La sauvegarde reste à côté de l’essai. La comparaison occupe toute la largeur du panneau. */
+#armor-save-form {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center; gap: var(--sp-3); margin-top: var(--sp-4);
+}
+#armor-save-form label { margin: 0; color: var(--text-primary); }
+#armor-saved-count { font: 600 var(--fs-label) var(--font-mono); }
+#armor-name { min-width: 0; }
+.armor-library > .armor-line:first-child { margin-top: 0; }
+#armor-saved { margin: var(--sp-3) 0; list-style: none; padding: 0; }
+#armor-saved li {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--sp-3); align-items: center; padding: var(--sp-2) 0; border-bottom: 1px solid var(--border);
+  color: var(--text-secondary); font-size: var(--fs-label); overflow-wrap: anywhere;
+}
+#armor-saved input { flex: none; margin: 0; }
+#armor-saved .armor-actions { gap: var(--sp-2); }
+button.armor-delete { color: var(--state-err); --fill: var(--fill-err); --line: var(--err-edge); }
+#armor-comparison-wrap {
+  overflow: auto; max-height: 65vh; margin-top: var(--sp-3); scrollbar-color: var(--accent) var(--bg-base);
+}
+#armor-comparison-wrap:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#panel-armurerie #armor-comparison { margin: 0; border-collapse: separate; border-spacing: 0; }
+#armor-comparison th { overflow-wrap: anywhere; }
+#armor-comparison thead th {
+  position: sticky; top: 0; z-index: 2; background: var(--bg-elevated);
+  min-width: 120px; max-width: 200px; color: var(--text-primary); font-size: var(--fs-label);
+}
+#armor-comparison tr th:first-child {
+  position: sticky; left: 0; min-width: 220px; width: 36%; border-right: 1px solid var(--border-strong);
+}
+#armor-comparison thead tr th:first-child { z-index: 3; }
+#panel-armurerie #armor-comparison tbody th { background: var(--bg-surface); }
+#panel-armurerie #armor-comparison tbody tr:nth-child(even) th { background: var(--fill-neutral); }
+#armor-comparison td.armor-gain { background: var(--ok-subtle); }
 
 @container armor (max-width: 800px) {
   .armor-grid { grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
 }
 @container armor (max-width: 680px) {
+  #armor-save-form { grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); }
+  #armor-save-form label, #armor-save-form .armor-jump { grid-column: 1 / -1; justify-self: start; }
+  #armor-saved li { grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-2); }
+  #armor-saved li > span { grid-column: 1; padding-left: var(--sp-6); font-size: var(--fs-small); }
+  #armor-saved .armor-actions { grid-area: 1 / 2 / 3; }
   #armor-ranks thead { position: absolute; clip-path: inset(100%); }
   #armor-ranks tr { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   #armor-ranks tr th { grid-column: 1 / -1; }
@@ -103,7 +147,27 @@ button.armor-jump:focus-visible { outline: 2px solid var(--focus); outline-offse
   }
   #panel-armurerie #armor-ranks td { white-space: normal; text-align: center; padding-inline: var(--sp-1); }
 }
+@container armor (max-width: 540px) {
+  /* Sur téléphone, les noms suivent chaque bonus pour éviter le défilement dans les deux sens. */
+  #armor-comparison-wrap { max-height: none; }
+  #armor-comparison thead {
+    display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(100%);
+  }
+  #armor-comparison tbody tr { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #panel-armurerie #armor-comparison tbody tr th {
+    position: static; width: auto; min-width: 0; border-right: 0; background: var(--bg-elevated);
+  }
+  #armor-comparison td { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--sp-2); }
+  #armor-comparison td::before {
+    content: attr(data-name); color: var(--text-primary); font: 400 var(--fs-label) var(--font-ui);
+    overflow-wrap: anywhere; white-space: normal; text-align: left; grid-row: 1 / 3; align-self: center;
+  }
+  #armor-comparison td small { grid-column: 2; }
+}
 @container armor (max-width: 470px) {
+  #armor-saved li { grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+  #armor-saved .armor-actions { grid-area: auto; padding-left: var(--sp-6); }
+  #armor-save-form { grid-template-columns: minmax(0, 1fr); }
   #panel-armurerie .panel-head h2 { font-size: var(--fs-h2); }
   #armor-legend { display: block; font-size: var(--fs-small); }
   #armor-ranks tr td::before { content: attr(data-level); }
