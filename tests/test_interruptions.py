@@ -1,10 +1,14 @@
-"""Fenêtre « Journal de développement » du jeu : fermée avant chaque action du bot, sans toucher aux autres fenêtres."""
+"""Fermeture des annonces du jeu sans modifier les choix du joueur ni toucher aux autres fenêtres."""
 
 import asyncio
 
-from playwright.async_api import async_playwright
+from fastapi.testclient import TestClient
+from playwright.async_api import Page, async_playwright
+from pytest import MonkeyPatch
 
 from app import human, interruptions
+from app.config import Settings
+from tests.conftest import GameHandle
 
 DEVLOG_NAME = "Journal de développement"
 
@@ -137,6 +141,117 @@ def test_human_click_closes_the_expired_packs_announcement_without_renewing(sett
     (hits, renewed), closed = _run(settings, scenario, PACKS_PAGE)
     assert hits == 1 and not renewed  # fermée par la croix : le bouton d'achat n'est jamais touché
     assert closed == [PACKS_NAME]
+
+
+PUSH_PROMPT = """
+<aside class="push-notification-prompt" aria-label="Invitation à activer les notifications" aria-busy="false"
+       style="position:fixed;right:20px;bottom:60px">
+  <p>Gardez le contact avec Kael</p>
+  <button onclick="window.activated = true">Activer les notifications</button>
+  <button id="later" style="text-transform:uppercase" onclick="this.closest('aside').remove()">
+    <span>Plus tard</span>
+  </button>
+  <button onclick="window.settingsOpened = true">Choisir mes alertes</button>
+</aside>
+"""
+
+
+def test_notification_prompt_only_defers_the_invitation(settings: Settings) -> None:
+    other = """
+    <div aria-label="Nouvelle vague détectée">
+      <button onclick="window.wave = true">Plus tard</button>
+    </div>
+    """
+
+    async def scenario(page: Page, closed: list[str]) -> None:
+        await asyncio.gather(interruptions.dismiss(page), interruptions.dismiss(page))
+        assert await page.locator("aside").count() == 0
+        assert closed == ["Invitation à activer les notifications"]
+        assert not await page.evaluate("!!(window.activated || window.settingsOpened || window.wave)")
+
+    _run(settings, scenario, other + PUSH_PROMPT)
+
+
+def test_notification_prompt_never_guesses_or_blocks_an_action(settings: Settings) -> None:
+    target = '<button id="target" onclick="window.hit = true">Cible</button>'
+
+    async def scenario(page: Page, closed: list[str]) -> None:
+        await page.evaluate("document.getElementById('later').disabled = true")
+        await page.locator("#target").click(timeout=3000)
+        assert await page.evaluate("window.hit")
+        await page.evaluate("""() => {
+          const button = document.getElementById('later');
+          button.disabled = false;
+          button.textContent = 'Plus tard pour toutes les alertes';
+        }""")
+        assert await interruptions.dismiss(page) == []
+        await page.evaluate("document.getElementById('later').remove()")
+        assert await interruptions.dismiss(page) == []
+        assert not await page.evaluate("!!(window.activated || window.settingsOpened)")
+        assert not closed
+
+    _run(settings, scenario, target + PUSH_PROMPT)
+
+
+def test_notification_prompt_waits_until_reachable(settings: Settings) -> None:
+    cover = '<div id="cover" style="position:fixed;inset:0;z-index:5" onclick="window.hit = true"></div>'
+
+    async def scenario(page: Page, closed: list[str]) -> None:
+        assert await interruptions.dismiss(page) == []
+        assert not await page.evaluate("window.hit")
+        await page.evaluate("""() => {
+          document.querySelector('aside').setAttribute('aria-busy', 'true');
+          document.getElementById('cover').remove();
+        }""")
+        assert await interruptions.dismiss(page) == []
+        assert not closed
+        await page.evaluate("document.querySelector('aside').setAttribute('aria-busy', 'false')")
+        assert await interruptions.dismiss(page) == ["Invitation à activer les notifications"]
+
+    _run(settings, scenario, PUSH_PROMPT + cover)
+
+
+def test_notification_prompt_returns_while_bot_is_idle(game_client: TestClient, monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr(interruptions, "WATCH_INTERVAL_S", 0.05)
+    bot = game_client.app.state.bot
+
+    async def scenario() -> None:
+        for expected in (1, 2):
+            await bot._page.evaluate("html => document.body.insertAdjacentHTML('beforeend', html)", PUSH_PROMPT)
+            async with asyncio.timeout(4):
+                while sum("Invitation à activer les notifications" in entry["msg"] for entry in bot.logs()) < expected:
+                    await asyncio.sleep(0.05)
+            assert await bot._page.locator(".push-notification-prompt").count() == 0
+        assert not await bot._page.evaluate("!!(window.activated || window.settingsOpened)")
+
+    game_client.portal.call(scenario)
+    assert sum("Invitation à activer les notifications" in entry["msg"] for entry in bot.logs()) == 2
+
+
+def test_notification_prompt_is_closed_before_scrolling_the_map(
+    game_client: TestClient, game: GameHandle, monkeypatch: MonkeyPatch,
+) -> None:
+    game_client.post("/api/planets/scan").raise_for_status()
+    game.set_exp(map_page_size=1)
+    excavator = game_client.app.state.bot.excavator
+    more = excavator._more_objects
+
+    async def read_with_prompt(projection: dict, portions: list) -> list:
+        await excavator.page.evaluate("""html => {
+          document.body.insertAdjacentHTML('beforeend', html);
+          const list = document.querySelector('.continuous-inspector__list');
+          list.addEventListener('scroll', () => {
+            window.listWasClear = !document.querySelector('.push-notification-prompt');
+          }, {once: true});
+        }""", PUSH_PROMPT)
+        objects = await more(projection, portions)
+        assert await excavator.page.evaluate("window.listWasClear")
+        return objects
+
+    monkeypatch.setattr(excavator, "_more_objects", read_with_prompt)
+    sites = game_client.portal.call(excavator._find_sites, "6-79-Egide")
+    assert [s["address"] for s in sites] == ["M58 80 21", "M68 75 95"]
+    assert excavator.map_view["pages"] > 1 and not excavator.map_view["truncated"]
 
 
 CATCHUP_NAME = "Rattrapage galactique"
