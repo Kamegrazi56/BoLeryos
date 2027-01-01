@@ -8,6 +8,13 @@ from playwright.sync_api import Page, expect
 from tests.test_ui_pages import ui  # noqa: F401 — application et navigateur
 
 
+def _compose(page: Page, parts: list[tuple[int, int]]) -> None:
+    slots = ["Visière", "Plastron", "Gantelet", "Balise", "Console", "Sceau"]
+    for slot, (collection, rank) in zip(slots, parts, strict=True):
+        page.get_by_label(f"Collection pour {slot}").select_option(str(collection))
+        page.get_by_label(f"Rareté pour {slot}").select_option(str(rank))
+
+
 def test_armory_outfits(ui, game) -> None:
     page, errors, _ = ui
     page.get_by_role("link", name="Outils").click()
@@ -16,6 +23,7 @@ def test_armory_outfits(ui, game) -> None:
     expect(page).to_have_url(page.base + "/outils#armurerie")
     panel = page.get_by_role("tabpanel", name="Comparateur d’armurerie")
     expect(panel).to_be_visible()
+    _compose(page, [(2, 5), (3, 3), (2, 2), (2, 3), (3, 3), (2, 2)])
     active = panel.locator(".armor-threshold b")
     expect(active).to_have_text(["+24 %", "−12 %", "−12 %"])
     expect(panel.locator(".armor-effect b")).to_have_count(6)
@@ -28,7 +36,7 @@ def test_armory_outfits(ui, game) -> None:
     expect(active).to_have_text(["+30 %", "−15 %", "−12 %"])
     bonus = page.locator("#armor-delta tr").filter(has_text="Temps de construction")
     expect(bonus.locator("td")).to_have_text(["−12 %", "−15 %Renforcé"])
-    page.locator("#armor-trial").select_option("pairs")
+    _compose(page, [(3, 3), (3, 3), (2, 3), (4, 3), (4, 3), (2, 3)])
     expect(active).to_have_text(["+18 %", "−12 %", "−12 %"])
     page.locator("#armor-clear").click()
     expect(active).to_have_count(0)
@@ -45,7 +53,8 @@ def test_armory_outfits(ui, game) -> None:
     page.locator("#tab-armurerie").click()
     expect(active).to_have_text(["−20 %"])
     page.locator("#armor-reset").click()
-    expect(page.locator("#armor-trial")).to_have_value("mixed")
+    expect(page.locator("#armor-trial")).to_have_value("set2-5")
+    expect(page.locator("#armor-reference")).to_have_value("set2-3")
     assert not [a for a in game.actions() if a["kind"] != "view"]
     assert not errors
 
@@ -127,6 +136,34 @@ def _save_trial(page: Page, name: str) -> None:
     page.get_by_label("Nom de la tenue").fill(name)
     page.get_by_role("button", name="Enregistrer l’essai").click()
     expect(page.locator("#armor-save-message")).to_contain_text("enregistrée")
+
+
+def test_armory_menus_without_preset_mixes(ui) -> None:
+    page, errors, _ = ui
+    page.goto(page.base + "/outils#armurerie")
+    trial = page.locator("#armor-trial")
+    reference = page.locator("#armor-reference")
+    expect(trial).to_have_value("set2-5")
+    for menu in (trial, reference):
+        expect(menu.locator("optgroup")).to_have_count(2)
+        expect(menu.locator("optgroup[label='Combinaisons']")).to_have_count(0)
+        expect(menu.locator("option[value^='set']")).to_have_count(10)
+        expect(menu.locator("option[value='mixed'], option[value='pairs']")).to_have_count(0)
+        menu.select_option(label="Aucune pièce")
+    expect(page.locator("#armor-count")).to_have_text("0 / 6 pièces")
+    expect(page.locator("#armor-result")).to_contain_text("mêmes bonus")
+
+    # Un nom choisi par le joueur peut coïncider avec celui d’un ancien modèle.
+    page.get_by_label("Collection pour Visière").select_option("2")
+    _save_trial(page, "4 Fournaise + 2 Prisme")
+    page.reload()
+    for menu in (trial, reference):
+        expect(menu.locator("optgroup[label='Combinaisons']")).to_have_count(0)
+        expect(menu.get_by_role("option", name="4 Fournaise + 2 Prisme")).to_have_count(1)
+        menu.select_option(label="4 Fournaise + 2 Prisme")
+    expect(page.locator("#armor-count")).to_have_text("1 / 6 pièces")
+    expect(page.locator("#armor-result")).to_contain_text("mêmes bonus")
+    assert not errors
 
 
 def test_saved_outfits_side_by_side(ui, game) -> None:

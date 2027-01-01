@@ -28,19 +28,16 @@ function buildModels() {
   models.clear();
   const custom = new Option("Essai personnalisé", "custom");
   custom.disabled = true;
-  trial.replaceChildren(custom);
-  reference.replaceChildren();
+  const none = new Option("Aucune pièce", "none");
+  models.set("none", empty());
+  trial.replaceChildren(custom, none);
+  reference.replaceChildren(none.cloneNode(true));
   addModels("Mes tenues enregistrées", saved);
   if (snapshot) {
     const plans = snapshot.plans.map((p, i) => ["plan" + i, p.name, p.parts]);
     addModels("En réserve", plans.filter(([, , outfit]) => !missing(outfit)));
     addModels("Pièces à viser", plans.filter(([, , outfit]) => missing(outfit)));
   }
-  addModels("Combinaisons", [
-    ["mixed", "4 Fournaise + 2 Prisme", [[2, 5], [3, 3], [2, 2], [2, 3], [3, 3], [2, 2]]],
-    ["pairs", "2 Prisme + 2 Fournaise + 2 Veilleurs", [[3, 3], [3, 3], [2, 3], [4, 3], [4, 3], [2, 3]]],
-    ["none", "Aucune pièce", empty()],
-  ]);
   for (const rank of [3, 5]) {
     addModels("Collection complète · " + ranks[rank - 1], collections.map((set, i) =>
       ["set" + i + "-" + rank, set.name + " · " + ranks[rank - 1], slots.map(() => [i, rank])]));
@@ -51,7 +48,7 @@ function buildModels() {
 function reset() {
   pinned = null;
   buildModels();
-  trial.value = snapshot ? "plan" + Math.max(0, snapshot.plans.findIndex((p) => missing(p.parts))) : "mixed";
+  trial.value = snapshot ? "plan" + Math.max(0, snapshot.plans.findIndex((p) => missing(p.parts))) : "set2-5";
   reference.value = snapshot ? "plan0" : "set2-3";
   node("same").checked = false;
   node("adapt").hidden = !snapshot;

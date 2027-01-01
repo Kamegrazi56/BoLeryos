@@ -25,7 +25,9 @@ La barre du haut reste sur une ligne. Sur les écrans étroits, la navigation se
 
 ### Comparateur d’armurerie (Outils)
 
-Dans **Outils → Comparateur d’armurerie** (`/outils#armurerie`), choisissez deux tenues ou composez un essai pièce par pièce. **Utiliser l’essai** en fait la référence pour comparer les changements suivants. **Vider l’essai** permet de repartir de zéro. Le catalogue détaille les cinq raretés de chaque collection selon le [barème de Kael](docs/armurerie-kael.md) du 31 décembre 2026.
+Dans **Outils → Comparateur d’armurerie** (`/outils#armurerie`), le comparateur affiche au départ la collection **Maîtres de la Fournaise** en version légendaire pour l’essai et rare pour la référence. Les deux menus proposent les collections complètes, vos tenues enregistrées ou importées et **Aucune pièce**. Vous pouvez mélanger les collections pièce par pièce.
+
+**Utiliser l’essai** en fait la référence pour comparer les changements suivants. **Vider l’essai** permet de repartir de zéro. Le catalogue détaille les cinq raretés de chaque collection selon le [barème de Kael](docs/armurerie-kael.md) du 31 décembre 2026.
 
 **Scanner ma tenue** lit les pièces portées dans le jeu sur l’instance sélectionnée. Le scan crée ou remplace automatiquement **Actuel** dans ce navigateur et la choisit comme référence. Votre essai reste en place. S’il affichait déjà **Actuel**, il suit la mise à jour. Les emplacements libres restent vides. Si aucune pièce n’est équipée ou si la lecture échoue, la sauvegarde précédente est conservée. L’instance doit être connectée, disponible et hors contrôle manuel.
 
