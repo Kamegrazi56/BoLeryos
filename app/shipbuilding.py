@@ -19,11 +19,13 @@ from .quantities import MAX_AMOUNT, MAX_LINES
 from .quest_seen import write_json
 
 Positive = Annotated[int, Field(strict=True, gt=0, le=MAX_AMOUNT)]
-SHIP_IMAGE = re.compile(
+IMAGE_FILE = r"[\w.-]+\.(?:webp|png|jpe?g|avif|gif)"
+ALERYOS_IMAGE = re.compile(
     r"(?:(?:https://(?:www\.)?aleryos\.com)?/|\./)?"
-    r"(ships/(?:[\w-]+/)*[\w.-]+\.(?:webp|png|jpe?g|avif|gif))",
+    rf"(ships/(?:[\w-]+/)*{IMAGE_FILE})",
     re.ASCII | re.IGNORECASE,
 )
+IMGBB_IMAGE = re.compile(rf"https://i\.ibb\.co/([\w-]+/{IMAGE_FILE})", re.ASCII | re.IGNORECASE)
 
 
 class YardModel(Component):
@@ -36,12 +38,15 @@ class YardModel(Component):
     @field_validator("imageUrl", mode="before")
     @classmethod
     def public_image(cls, value: object) -> str | None:
-        """Seul le catalogue public du jeu peut fournir une image, y compris après relecture du disque."""
+        """Accepte le catalogue Aleryos et les liens directs ImgBB, même à la relecture du disque."""
         if not isinstance(value, str) or len(value) > 2048:
             return None
         path = value.strip().partition("?")[0].partition("#")[0]
-        match = SHIP_IMAGE.fullmatch(path)
-        return "https://aleryos.com/" + match[1] if match else None
+        if match := ALERYOS_IMAGE.fullmatch(path):
+            return "https://aleryos.com/" + match[1]
+        if match := IMGBB_IMAGE.fullmatch(path):
+            return "https://i.ibb.co/" + match[1]
+        return None
 
 
 class YardPlanet(BaseModel):

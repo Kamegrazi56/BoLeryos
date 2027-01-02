@@ -28,7 +28,7 @@ def open_panel(ui, monkeypatch, report=REPORT):
     return page
 
 
-def scan_eight_planets(ui, monkeypatch):
+def scan_eight_planets(ui, monkeypatch, images=None):
     page, _, app = ui
     bot = app.state.bot
     scan = bot.workshop._read_report
@@ -42,14 +42,14 @@ def scan_eight_planets(ui, monkeypatch):
         # Installer le module du faux jeu dans la boucle du navigateur du bot.
         await bot._page.route("**/assets/useGameStore-yard.js",
                               lambda route: route.fulfill(content_type="text/javascript", body=MODULE))
-        await bot._page.evaluate("""async () => {
+        await bot._page.evaluate("""async images => {
           const {catalogue} = await import("/assets/useGameStore-yard.js");
           const models = Array.from({length:8}, (_, i) => {
             const weapon = "weapon_" + i, shield = "shield_" + i;
             const crewReq = i === 6 ? {pilote:1} : {pilote:400,technicien:150,informaticien:60,soldat:2};
             catalogue.push({id:weapon,name:"Laser " + i,cost:{fer:100}},
               {id:shield,name:"Bouclier " + i,cost:{cristal:100}});
-            return {id:"m" + i, name:"Modèle " + i, active:i<6, components:{infra:"infra_chasseur",
+            return {id:"m" + i, name:"Modèle " + i, active:i<6, imageUrl:images?.[i], components:{infra:"infra_chasseur",
               weapon:{id:weapon,count:2},shield:{id:shield,count:1}},
               stats:{crewReq,cost:{fer:1000,cristal:200,ether:100}}};
           });
@@ -60,7 +60,7 @@ def scan_eight_planets(ui, monkeypatch):
           planets[7].groundUnits = {soldat:10};
           planets[7].shipModels[6].stats.crewReq.technicien = 0;
           window.fleetState = {activePlanetId:"p0", planets, reductions:{shipyard:{costReductionPct:7.03}}};
-        }""")
+        }""", images)
         return await scan()
 
     monkeypatch.setattr(bot.workshop, "_read_report", read_game)
@@ -83,6 +83,34 @@ def test_scan_button_reads_eight_planets_from_the_game(ui, game, monkeypatch):
     page.click("label:has(#shp-parts)")
     assert numbers(page, "#shp-partRows td:nth-child(2)") == [2, 4, 2]
     assert not ui[1] and not game.actions()
+
+
+def test_scan_displays_seven_imgbb_images_and_one_catalogue_image(ui, game, monkeypatch):
+    page, errors, _ = ui
+    custom = [f"https://i.ibb.co/Exemple{i}/Modele-{i}.png" for i in range(7)]
+    catalogue = "/ships/default/ship-1.webp"
+    expected = [*custom, "https://aleryos.com" + catalogue]
+    requests = []
+
+    def serve(route):
+        requests.append((route.request.url, route.request.headers.get("referer")))
+        route.fulfill(content_type="image/svg+xml",
+                      body='<svg xmlns="http://www.w3.org/2000/svg" width="72" height="48"/>')
+
+    page.route("https://i.ibb.co/**", serve)
+    page.route("https://aleryos.com/**", serve)
+    scan_eight_planets(ui, monkeypatch, [*custom, catalogue])
+    image = page.locator("#shp-visual img")
+    for i, url in enumerate(expected):
+        page.select_option("#shp-model", f"m{i}")
+        expect(image).to_have_attribute("src", url, timeout=2500)
+        expect(image).to_be_visible()
+        expect(page.locator("#shp-visual svg")).to_be_hidden()
+    assert set(requests) == {(url, None) for url in expected}
+    page.reload()
+    expect(image).to_have_attribute("src", custom[0])
+    expect(image).to_be_visible()
+    assert not errors and not game.actions()
 
 
 def test_ship_images_follow_the_selected_model_and_planet(ui, monkeypatch):
@@ -125,8 +153,8 @@ def test_ship_images_follow_the_selected_model_and_planet(ui, monkeypatch):
 def test_ship_image_falls_back_and_recovers_on_a_new_scan(ui, monkeypatch):
     page, errors, _ = ui
     raw = deepcopy(REPORT)
-    raw["models"][0]["imageUrl"] = "/ships/test/absente.png"
-    url = "https://aleryos.com/ships/test/absente.png"
+    url = "https://i.ibb.co/Exemple1/absente.png"
+    raw["models"][0]["imageUrl"] = url
     page.route(url, lambda route: route.fulfill(status=404))
     with page.expect_response(url, timeout=4000):
         open_panel(ui, monkeypatch, raw)

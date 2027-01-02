@@ -107,22 +107,28 @@ def test_scan_keeps_the_model_image_without_changing_the_order(game_client, game
     order = add(game_client)
     chosen = "https://aleryos.com/ships/escadre/anode.webp"
     assert scan_with([chosen, "/ships/default/ship-1.webp", None]) == chosen
+    custom = "https://i.ibb.co/Exemple1/Anode-II.png"
+    assert scan_with([custom + "?test=prive#image", chosen, None]) == custom
     data = game_client.get(API).json()
-    assert data["report"]["models"][0]["imageUrl"] == chosen
+    assert data["report"]["models"][0]["imageUrl"] == custom
     assert data["queue"] == [order] and not order["stale"]
     assert scan_with([{}, None, ""]) is None
     assert not game.actions()
 
 
-def test_workshop_images_are_optional_and_persist_without_private_parameters(tmp_path):
+@pytest.mark.parametrize(("source", "expected"), [
+    ("ships/default/ship-2.webp", "https://aleryos.com/ships/default/ship-2.webp"),
+    ("https://i.ibb.co/Exemple2/Anode-III.PNG", "https://i.ibb.co/Exemple2/Anode-III.PNG"),
+])
+def test_workshop_images_are_optional_and_persist_without_private_parameters(tmp_path, source, expected):
     store = WorkshopStore(str(tmp_path))
     data = store.read("univers-a")
     raw = deepcopy(REPORT)
-    raw["models"][0]["imageUrl"] = "ships/default/ship-2.webp?test=confidentiel#essai"
+    raw["models"][0]["imageUrl"] = source + "?test=confidentiel#essai"
     data.report = YardReport.model_validate(raw)
     store.save("univers-a", data)
     saved = WorkshopStore(str(tmp_path)).read("univers-a")
-    assert saved.report.models[0].imageUrl == "https://aleryos.com/ships/default/ship-2.webp"
+    assert saved.report.models[0].imageUrl == expected
     assert saved.report.models[1].imageUrl is None
     assert "confidentiel" not in next(tmp_path.glob("shipbuilding-*.json")).read_text()
 
@@ -131,6 +137,10 @@ def test_workshop_images_are_optional_and_persist_without_private_parameters(tmp
     None, 12, "javascript:alert(1)", "//ailleurs.invalid/ships/a.webp", "http://localhost/ships/a.webp",
     "https://aleryos.com.ailleurs.invalid/ships/a.png", "https://utilisateur@aleryos.com/ships/a.jpg",
     "/ships/../api/a.png", "/ships/%2e%2e/a.webp", "data:image/svg+xml,test", "/ships/a.html",
+    "http://i.ibb.co/test/a.png", "//i.ibb.co/test/a.png", "https://ibb.co/test/a.png",
+    "https://i.ibb.co.ailleurs.invalid/test/a.png", "https://i.ibb.co@ailleurs.invalid/test/a.png",
+    "https://nom@i.ibb.co/test/a.png", "https://i.ibb.co:8080/test/a.png", "https://i.ibb.co/test/a.svg",
+    "https://i.ibb.co/../a.png", "https://i.ibb.co/%2e%2e/a.png", "https://i.ibb.co/test/a.png.html",
 ])
 def test_unusable_workshop_images_do_not_break_the_scan(value):
     raw = deepcopy(REPORT)
