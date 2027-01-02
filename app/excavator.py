@@ -349,13 +349,27 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
     def _planets_of(self, settings: dict) -> list[str]:
         return list(dict.fromkeys(w["planet"] for w in slots(settings, self._all_planets())))
 
+    async def _site_candidates(self, planet: str) -> list[dict]:
+        """Le relevé quotidien et le départ utilisent les mêmes règles de récupération."""
+        try:
+            sites = await self._find_sites(planet)
+        except IncompleteSiteList:
+            known = self.store.candidate_sites(planet, [], incomplete=True)
+            if not known:
+                raise
+            return known
+        await self._remember(planet)
+        return self.store.candidate_sites(planet, sites, bool(self.map_view.get("incomplete")))
+
     async def _sites_of(self, planets: list[str]) -> tuple[dict, list[str]]:
         sites: dict = {}
         problems: list[str] = []
         for planet in planets:
             try:
-                sites[planet] = await self._find_sites(planet)
-                await self._remember(planet)
+                sites[planet] = await self._site_candidates(planet)
+                if any(s.get("source") == "mémoire" for s in sites[planet]):
+                    problems.append(f"{planet} · carte incomplète, derniers sites connus conservés")
+                    self.bot.log(f"Fouilles · {problems[-1]}.", event=True)
             except GameUiError as exc:
                 problems.append(f"{planet} : {exc}")
                 self.bot.log(f"Fouilles : pas de site libre relevé pour {planet} ({exc}).", "warn", event=True, kind="failure")
@@ -401,6 +415,8 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
             raise IncompleteSiteList(f"le jeu annonce {announced} planète(s) libre(s) mais aucune n'a pu être lue ({view})")
         if self.map_view.get("incomplete"):
             raise IncompleteSiteList(f"lecture de la galaxie incomplète, aucun emplacement repéré ({view})")
+        if self.store.daily()["sites"].get(planet):
+            self.store.add_sites({planet: []}, [planet])
         raise GameUiError(f"aucun emplacement libre trouvé autour de la planète ({view})")
 
     # ------------------------------------------------------------------ page Fouille
@@ -622,24 +638,29 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         return {**slot, "duration": hours}
 
     async def _free_site(self, slot: dict, busy: set[str], keep: int = 0) -> str | None:
-        """Relève les emplacements libres de la planète juste avant le lancement (le relevé du jour peut être périmé : un site
-        a pu être pris entre-temps) et renvoie le plus proche sans Fouille en cours, après les `keep` plus proches gardés pour Mira.
-        None : rien à lancer, la raison est au journal."""
+        """Écarte toutes les Fouilles en cours, puis réserve les `keep` premiers sites à Mira."""
         planet = slot["planet"]
         try:
-            sites = await self._find_sites(planet)
-            await self._remember(planet)
+            sites = await self._site_candidates(planet)
         except GameUiError as exc:
             self._skip(planet, f"relevé des emplacements libres impossible : {exc}", failed=True)
             if isinstance(exc, IncompleteSiteList):
                 self.store.retry_map(slot)
             return None
-        self.store.add_sites({planet: sites}, [planet])  # le relevé du jour garde le dernier état connu
-        free = [x["address"] for x in sites if x["address"] not in busy]
-        site = free[keep] if len(free) > keep else None
-        if site is None:
+        if any(s.get("source") != "mémoire" for s in sites):
+            self.store.add_sites({planet: sites}, [planet])
+        free = [s for s in sites if s["address"] not in busy]
+        if len(free) <= keep:
             kept = f" (dont {keep} gardé(s) pour Mira Venn)" if keep and free else ""
-            self._skip(planet, "aucun emplacement libre sans Fouille en cours" + kept)
+            if any(s.get("source") == "mémoire" for s in sites):
+                self.store.retry_map(slot)
+                self._skip(planet, "carte incomplète, aucun site connu disponible" + kept)
+            else:
+                self._skip(planet, "aucun emplacement libre sans Fouille en cours" + kept)
+            return None
+        site = free[keep]["address"]
+        if free[keep].get("source") == "mémoire":
+            self.bot.log(f"Fouilles : {planet}, carte incomplète, vérification du site mémorisé {site}.", event=True)
         return site
 
     @staticmethod
@@ -684,9 +705,17 @@ class ExcavationPass(ExcavationEventMixin, ExplorationPass):
         if not await wait_enabled(go):  # le jeu valide l'équipe et les coûts un instant après la saisie
             self._skip(planet, f"« Lancer la fouille » indisponible — {await launch_reason(page, LAUNCH_STATE_JS)}")
             return None
-        before = await self._counters()
         await self._guard()
         await human.think(self.settings)
+        # Une Fouille manuelle peut avoir commencé depuis la lecture de la carte.
+        before = await self._counters()
+        missions = await page.evaluate(MISSIONS_JS, "Fouille")
+        if len(missions) != before["excavations"][0] or any(not m["site"] for m in missions):
+            self._skip(planet, "impossible de vérifier toutes les adresses des fouilles en cours", failed=True)
+            return None
+        if any(m["site"] == site for m in missions):
+            self._skip(planet, f"fouille déjà en cours sur {site}")
+            return None
         if self.store.night_wait(line):  # la préparation peut avoir commencé juste avant minuit
             self._skip(planet, "repos nocturne des Fouilles de l’évènement")
             return None

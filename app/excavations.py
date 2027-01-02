@@ -59,6 +59,7 @@ from pathlib import Path
 
 from . import planning
 from .excavation_event import HHMM, after_event_night, arrival_at
+from .exploration_map import ADDRESS_RE
 from .planning import local_date
 
 FILE_NAME = "excavations.json"
@@ -367,6 +368,19 @@ class ExcavationStore:
 
     def daily_due(self) -> bool:
         return self._daily["day"] != today()
+
+    def candidate_sites(self, planet: str, current: list[dict], incomplete: bool) -> list[dict]:
+        """Les adresses relues ont priorité. Un doublon ne doit pas consommer la place de Mira."""
+        previous = self._daily["sites"].get(planet) if incomplete else None
+        candidates: dict[str, dict] = {}
+        for rows, remembered in ((current, False), (previous, True)):
+            if not isinstance(rows, list):
+                continue
+            for site in rows:
+                address = site.get("address") if isinstance(site, dict) else None
+                if isinstance(address, str) and ADDRESS_RE.fullmatch(address) and address not in candidates:
+                    candidates[address] = {**site, "source": "mémoire"} if remembered else site
+        return list(candidates.values())[:SITES_KEPT]
 
     def set_daily(self, sites: dict, max_active, source: str, error: str = "", tried: list[str] | None = None) -> dict:
         self._daily = {"day": today(), "scanned_at": time.time(), "source": source, "error": error,
