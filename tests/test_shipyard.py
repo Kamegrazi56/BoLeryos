@@ -180,21 +180,20 @@ def test_a_once_line_builds_one_time_per_planet_then_leaves_the_list(game_client
     assert [ln["item"] for ln in _queue(game_client, "ships")] == ["Plasmatique"]  # « une seule fois » faite partout : retirée
 
 
-def test_the_feature_turns_itself_off_when_its_last_line_is_done(game_client, game):
+def test_last_legacy_line_can_finish_without_an_active_timer(game_client, game):
     _scan(game_client)
-    assert game_client.put("/api/features/ships", json={"enabled": True, "min_minutes": 1, "max_minutes": 2}).status_code == 200
     _set(game_client, "ships", [_line("Anode", "fixed", 2, repeat=False)])
-    assert "fonctionnalité désactivée" in _ships(game_client)
+    _ships(game_client)
     assert _queue(game_client, "ships") == []
-    assert _bot(game_client).scheduler.store.get("ships")["enabled"] is False
+    assert "ships" not in _bot(game_client).scheduler.store.order
 
 
-def test_the_feature_stays_on_while_other_lines_remain(game_client, game):
+def test_remaining_legacy_lines_do_not_start_a_timer(game_client, game):
     _scan(game_client)
-    assert game_client.put("/api/features/ships", json={"enabled": True, "min_minutes": 1, "max_minutes": 2}).status_code == 200
     _set(game_client, "ships", [_line("Anode", "fixed", 2, repeat=False), _line("Plasmatique", "fixed", 1, [EGIDE], repeat=True)])
     _ships(game_client)
-    assert _bot(game_client).scheduler.store.get("ships")["enabled"] is True
+    assert len(_queue(game_client, "ships")) == 1
+    assert "ships" not in _bot(game_client).scheduler.store.order
 
 
 def test_a_loop_line_builds_again_at_the_next_pass(game_client, game):
@@ -233,16 +232,14 @@ def test_ships_stop_without_any_click_in_manual_control(game_client, game):
     assert game.actions() == []
 
 
-def test_two_unconfirmed_launches_in_a_row_disable_the_ships_feature(game_client, game, monkeypatch):
+def test_two_unconfirmed_legacy_launches_interrupt_even_without_a_timer(game_client, game, monkeypatch):
     monkeypatch.setattr(builder, "CONFIRM_SECONDS", 0.6)
     game.reset(no_debit=True)  # le clic passe mais rien n'est débité : le bot ne peut pas confirmer
     _scan(game_client)
     _set(game_client, "ships", [_line("Anode", "fixed", 100, [CONCORDE])])
-    game_client.put("/api/features/ships", json={"enabled": True, "min_minutes": 1, "max_minutes": 2})
     _ships(game_client)
     _bot(game_client).shipper._cooldown.clear()
-    assert "désactivé" in _ships(game_client)
-    assert _bot(game_client).scheduler.store.get("ships")["enabled"] is False
+    assert "deux lancements non confirmés" in _ships(game_client)
 
 
 # ------------------------------------------------------------------------------ Composants

@@ -43,7 +43,7 @@ class LaunchCheck:
 class QuantityPass(ConstructionPass):
     """Même accès à la page que les constructions (planète active, stocks, garde-fous), page « Chantier spatial »."""
 
-    feature_id = ""  # « ships » ou « components » : fonctionnalité à désactiver en cas de doute
+    feature_id = ""  # Identifiant de lecture des stocks, même pour le chantier sans minuteur.
     title = ""  # « Assemblages » ou « Composants » : début des lignes du journal
     tab = ""  # onglet du Chantier spatial qui affiche les cartes ; vide si la page n'en a pas
     page_path = "shipyard"  # dernier segment de l'adresse de la page (les appareils spécialisés ont la leur : « specialized »)
@@ -192,7 +192,7 @@ class QuantityPass(ConstructionPass):
         for line in dropped:  # faites partout : la ligne disparaît de la liste
             where = ", ".join(line["planets"]) or "toutes les planètes"
             self.bot.log(f"{self.title} : ligne « {self.label(line)} » terminée sur {where}, retirée de la liste.", event=True, kind="launch")
-        if dropped and not self.store.get()["queue"]:  # plus rien à faire : la fonctionnalité s'arrête d'elle-même
+        if dropped and not self.store.get()["queue"] and self.feature_id in self.bot.scheduler.store.order:
             self.bot.scheduler.update(self.feature_id, {"enabled": False})
             self.bot.log(f"{self.title} : toutes les lignes sont terminées, fonctionnalité désactivée.", event=True, kind="launch")
             return self._report(report, "liste terminée, fonctionnalité désactivée")
@@ -340,9 +340,13 @@ class QuantityPass(ConstructionPass):
         if not visible:
             self.bot.log(f"Lancement à vérifier ({sentence}). Débit trop petit et production non confirmée.", "warn", event=True)
             return
-        self._unconfirmed += 1
         self.bot.log(f"Clic fait ({sentence}) mais le débit des ressources n'a pas été constaté ({self._stock_note(key, was, expected)}).", "warn", event=True, kind="attention")
+        if check:
+            return  # Le chantier conserve ce clic en attente et interrompt aussitôt la file.
+        self._unconfirmed += 1
         if self._unconfirmed >= UNCONFIRMED_LIMIT:
+            if self.feature_id not in self.bot.scheduler.store.order:
+                raise Interrupted("deux lancements non confirmés, vérifiez le chantier")
             self.bot.scheduler.update(self.feature_id, {"enabled": False})
             self.bot.log(f"{self.title} désactivé : deux lancements de suite non confirmés. Vérifiez à l'écran avant de le réactiver.", "error", event=True, kind="attention")
             raise Interrupted("désactivé après deux lancements non confirmés")

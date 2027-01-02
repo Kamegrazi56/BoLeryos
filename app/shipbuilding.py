@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from pydantic import (
-    BaseModel, ConfigDict, Field, StrictBool, ValidationError, ValidationInfo, field_validator, model_validator,
+    BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator,
 )
 
 from .fleet_calculator import Amount, Component, Label, Percent
@@ -19,6 +19,7 @@ from .quantities import MAX_AMOUNT, MAX_LINES
 from .quest_seen import write_json
 
 Positive = Annotated[int, Field(strict=True, gt=0, le=MAX_AMOUNT)]
+Mode = Literal["ship", "parts"]
 IMAGE_FILE = r"[\w.-]+\.(?:webp|png|jpe?g|avif|gif)"
 ALERYOS_IMAGE = re.compile(
     r"(?:(?:https://(?:www\.)?aleryos\.com)?/|\./)?"
@@ -108,30 +109,71 @@ class RequestLine(BaseModel):
     model_config = ConfigDict(extra="forbid")
     planet: Label
     model: Label
-    mode: Literal["ship", "parts"]
+    mode: Mode
     qty: Positive
-    repeat: StrictBool = False
 
 
-class Change(BaseModel):
+class Revision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: Amount
+
+
+class Launch(Revision):
+    ids: list[Label] = Field(min_length=1, max_length=MAX_LINES)
+
+
+class AssemblyChange(Revision):
+    id: Label
+    qty: Positive | None  # Suppression uniquement sur demande explicite (null).
+
+
+class Change(Revision):
     id: Label | None = None
     line: RequestLine | None = None  # absence de ligne = retrait de l'identifiant indiqué
 
 
-class Order(RequestLine):
+class ShipLot(BaseModel):
+    """Conserver le modèle commandé même si sa fiche ou sa planète change dans le jeu."""
+    model_config = ConfigDict(extra="forbid")
     id: Label = Field(default_factory=lambda: uuid4().hex)
+    planet: Label
     coords: Label
+    model: Label
     name: Label
     recipe: dict[Label, Positive]
+    qty: Positive
+
+    def matches(self, report: YardReport) -> bool:
+        planet, model = report.planet(self.planet), report.design(self.model)
+        return bool(planet and planet.coords == self.coords and model and model.name == self.name
+                    and model.parts == self.recipe)
+
+    def same_design(self, other: ShipLot) -> bool:
+        return (self.planet == other.planet and self.coords == other.coords and self.model == other.model
+                and self.name == other.name and self.recipe == other.recipe)
+
+
+class Order(ShipLot):
+    mode: Mode
     remaining: dict[Label, Positive] = Field(default_factory=dict)
     pending: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def once_only(cls, raw: object) -> object:
+        # Les anciens fichiers contiennent une fréquence. On conserve le solde, jamais la répétition.
+        if isinstance(raw, dict) and isinstance(raw.get("repeat"), bool):
+            return {k: v for k, v in raw.items() if k != "repeat"}
+        return raw
 
     def needs(self) -> dict[str, int]:
         if self.mode == "ship":
             return {self.model: self.qty}
         return {key: count * self.qty for key, count in self.recipe.items()}
+
+    def complete_sets(self, balance: dict[str, int]) -> int:
+        """Nombre de vaisseaux dont toutes les pièces ont un lancement confirmé."""
+        return min((count * self.qty - balance.get(key, 0)) // count for key, count in self.recipe.items())
 
     @model_validator(mode="after")
     def valid_balance(self) -> Order:
@@ -141,11 +183,6 @@ class Order(RequestLine):
         if any(qty > needs.get(key, 0) for key, qty in self.remaining.items()):
             raise ValueError("Solde étranger au lot ou supérieur à la demande.")
         return self
-
-    def matches(self, report: YardReport) -> bool:
-        planet, model = report.planet(self.planet), report.design(self.model)
-        return bool(planet and planet.coords == self.coords and model and model.name == self.name
-                    and model.parts == self.recipe)
 
     @classmethod
     def create(cls, line: RequestLine, report: YardReport, uid: str | None) -> Order:
@@ -162,10 +199,59 @@ class Orders(BaseModel):
     revision: Amount = 0
     report: YardReport | None = None
     queue: list[Order] = Field(default_factory=list, max_length=MAX_LINES)
+    assemblies: list[ShipLot] = Field(default_factory=list)
 
-    def change(self, change: Change) -> None:
-        if self.revision != change.revision:
-            raise ValueError("La file ou le relevé a changé. Vérifiez la liste avant de réessayer.")
+    @model_validator(mode="after")
+    def recover_partial_orders(self) -> Orders:
+        # Un ancien solde permet de retrouver les jeux de pièces déjà lancés. Une liste
+        # vide enregistrée depuis peut résulter d'un retrait volontaire de l'utilisateur.
+        if "assemblies" not in self.model_fields_set:
+            for order in self.queue:
+                if order.mode == "parts" and order.remaining:
+                    self._credit(order, order.complete_sets(order.remaining))
+        return self
+
+    def _credit(self, order: Order, qty: int) -> None:
+        if not qty:
+            return
+        for row in self.assemblies:
+            if row.same_design(order) and row.qty + qty <= MAX_AMOUNT:
+                row.qty += qty
+                return
+        self.assemblies.append(ShipLot(planet=order.planet, coords=order.coords, model=order.model,
+                                      name=order.name, recipe=order.recipe, qty=qty))
+
+    def confirm(self, order: Order, key: str, qty: int) -> None:
+        """Enregistrer ensemble le solde et les nouveaux vaisseaux, même après une correction manuelle."""
+        before = order.remaining or order.needs()
+        if not 0 < qty <= before.get(key, 0):
+            raise ValueError("Quantité lancée incohérente. Vérifiez le chantier.")
+        after = before.copy()
+        after[key] -= qty
+        if not after[key]:
+            del after[key]
+        if order.mode == "parts":
+            self._credit(order, order.complete_sets(after) - order.complete_sets(before))
+        order.pending = ""
+        order.remaining = after
+        if not after:
+            self.queue.remove(order)
+
+    def check_revision(self, revision: int) -> None:
+        if self.revision != revision:
+            raise ValueError("Le chantier a changé. Vérifiez les quantités avant de réessayer.")
+
+    def change(self, change: Change | AssemblyChange) -> None:
+        self.check_revision(change.revision)
+        if isinstance(change, AssemblyChange):
+            row = next((row for row in self.assemblies if row.id == change.id), None)
+            if not row:
+                raise ValueError("Ce modèle ne figure plus dans le suivi.")
+            if change.qty is None:
+                self.assemblies.remove(row)
+            else:
+                row.qty = change.qty
+            return
         index = next((i for i, row in enumerate(self.queue) if row.id == change.id), None)
         if change.id is not None and index is None:
             raise ValueError("Cette demande n’existe plus.")

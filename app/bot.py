@@ -304,9 +304,7 @@ class BotSession:
     def reset_failures(self, feature_id: str) -> None:
         """Remet à zéro les lancements non confirmés d'une fonctionnalité (appelé quand l'utilisateur la réactive)."""
         passes = {"constructions": self.builder, "researches": self.researcher, "populations": self.recruiter,
-                  "ships": self.shipper, "devices": self.device_producer, "explorations": self.explorer, "excavations": self.excavator, "hackings": self.hacker, "minings": self.miner, "ruins": self.ruiner}
-        if feature_id == "ships":
-            self.workshop.parts._unconfirmed = 0
+                  "devices": self.device_producer, "explorations": self.explorer, "excavations": self.excavator, "hackings": self.hacker, "minings": self.miner, "ruins": self.ruiner}
         if feature_id in passes:
             passes[feature_id]._unconfirmed = 0
 

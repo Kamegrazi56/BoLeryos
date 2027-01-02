@@ -42,7 +42,7 @@
         <button role="tab" id="tab-constructions" data-tab="constructions" aria-controls="panel-constructions">Constructions<span class="dot" data-dot="constructions" aria-hidden="true"></span></button>
         <button role="tab" id="tab-researches" data-tab="researches" aria-controls="panel-researches">Recherches<span class="dot" data-dot="researches" aria-hidden="true"></span></button>
         <button role="tab" id="tab-populations" data-tab="populations" aria-controls="panel-populations">Population<span class="dot" data-dot="populations" aria-hidden="true"></span></button>
-        <button role="tab" id="tab-ships" data-tab="ships" aria-controls="panel-ships">Construction vaisseaux<span class="dot" data-dot="ships" aria-hidden="true"></span></button>
+        <button role="tab" id="tab-ships" data-tab="ships" aria-controls="panel-ships">Construction vaisseaux</button>
         <button role="tab" id="tab-devices" data-tab="devices" aria-controls="panel-devices">Appareils spé<span class="dot" data-dot="devices" aria-hidden="true"></span></button>
         <p class="side-group" aria-hidden="true">Opérations</p>
         <button role="tab" id="tab-slots" data-tab="slots" aria-controls="panel-slots">Places de mission</button>
@@ -299,9 +299,8 @@
       <header class="panel-head">
         <div>
           <p class="eyebrow">Économie</p>
-          <h2 id="shp-title">Construction vaisseaux <span data-help-wide data-help-text="Scannez les modèles pour relever les prix, les vaisseaux à quai et les équipages. Choisissez une planète et un lot. Le bot dépense les ressources de cette planète quand la fonction et le bot sont actifs.&#10;La construction directe utilise les ressources du chantier. Les composants seuls restent en stock, sans assemblage ni déduction du stock existant.&#10;Les prix sont arrondis par lot après chaque remise. Les équipages à quai sont déduits métier par métier. Le manque de personnel est indicatif. La file compte chaque demande une fois et indique le coût restant des lots entamés."></span></h2>
+          <h2 id="shp-title">Construction vaisseaux <span data-help-wide data-help-text="Scannez les modèles et ajoutez vos lots par planète. Seul le bouton de lancement dépense les ressources des files affichées, même si le bot est sur OFF. Chaque clic traite les demandes une fois. Le solde attend un nouveau clic.&#10;En mode Composants seuls, le bot commande toutes les pièces sans déduire le stock. Le suivi indique combien de vaisseaux vous pourrez assembler après fabrication. Corrigez la quantité après un assemblage partiel ou supprimez la ligne.&#10;Les prix sont arrondis par lot après chaque remise. Les équipages à quai sont déduits métier par métier. Le manque de personnel est indicatif."></span></h2>
         </div>
-        <div class="fhead-slot" data-feature-head="ships"></div>
       </header>
       <div id="shp-root">
         <svg class="defs" aria-hidden="true" width="0" height="0"><defs>
@@ -316,6 +315,7 @@
           <symbol id="shp-i-frame" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7ZM3 7l9 5 9-5M12 12v10"/></symbol>
           <symbol id="shp-i-pencil" viewBox="0 0 24 24"><path d="m16 4 1.2-1.2a2.8 2.8 0 0 1 4 4L7.8 20.2 2 22l1.8-5.8L16 4Zm-1.5 1.5 4 4"/></symbol>
           <symbol id="shp-i-trash" viewBox="0 0 24 24"><path d="M3 6h18M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14M9 6V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3m-5 4v8m4-8v8"/></symbol>
+          <symbol id="shp-i-cancel" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
           <symbol id="shp-i-check" viewBox="0 0 24 24"> <path d="M20 6 9 17l-5-5" /> </symbol>
           <symbol id="shp-i-chevron-down" viewBox="0 0 24 24"> <path d="m6 9 6 6 6-6" /> </symbol>
           <symbol id="shp-i-chevron-right" viewBox="0 0 24 24"> <path d="m9 18 6-6-6-6" /> </symbol>
@@ -360,20 +360,12 @@
                 <span><b>Composants seuls</b><small>Produire les pièces sans assembler le vaisseau.</small></span>
               </label>
             </fieldset>
-            <div class="settings">
-              <div class="field">
-                <label for="shp-qty" id="shp-qtyLabel">Nb de vaisseaux</label>
-                <div class="stepper">
-                  <button type="button" class="plain" id="shp-minus" aria-label="Retirer une unité"><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-minus"/></svg></button>
-                  <input id="shp-qty" type="number" step="1" min="1" value="1" max="1000000000" required inputmode="numeric" aria-describedby="shp-error">
-                  <button type="button" class="plain" id="shp-plus" aria-label="Ajouter une unité"><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-plus"/></svg></button>
-                </div>
-              </div>
-              <div class="field">
-                <label for="shp-cycle">Fréquence</label>
-                <div class="picker"><select id="shp-cycle">
-                  <option value="once">Une seule fois</option><option value="repeat">À chaque passage</option>
-                </select><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-chevron-down"/></svg></div>
+            <div class="field">
+              <label for="shp-qty" id="shp-qtyLabel">Nombre de vaisseaux</label>
+              <div class="stepper">
+                <button type="button" class="plain" id="shp-minus" aria-label="Retirer une unité"><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-minus"/></svg></button>
+                <input id="shp-qty" type="number" step="1" min="1" value="1" max="1000000000" required inputmode="numeric" aria-describedby="shp-error">
+                <button type="button" class="plain" id="shp-plus" aria-label="Ajouter une unité"><svg class="yard-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#shp-i-plus"/></svg></button>
               </div>
             </div>
             <p id="shp-error" role="alert" hidden>Indiquez un nombre entier positif.</p>
@@ -397,7 +389,7 @@
             <section class="expenses" aria-labelledby="shp-priceTitle">
               <div class="sectionLine">
                 <h3 id="shp-priceTitle">Coût de construction</h3>
-                <small id="shp-source"></small>
+                <small id="shp-source">Prix au scan</small>
               </div>
               <table class="numbers" id="shp-priceList">
                 <thead><tr><th scope="col">Ressource</th><th scope="col" id="shp-unitPrice">Par vaisseau</th><th scope="col" id="shp-lotPrice">Lot</th></tr></thead>
@@ -445,7 +437,7 @@
           <div class="actions">
             <span id="shp-actionHint"></span>
             <button type="button" class="plain" id="shp-cancel" hidden>Annuler</button>
-            <button type="submit" class="mainButton" id="shp-add"><span>Ajouter à la file</span></button>
+            <button type="submit" class="mainButton secondary" id="shp-add"><span>Ajouter à la file</span></button>
           </div>
         </form>
 
@@ -456,6 +448,20 @@
             <label class="toggle"><input id="shp-all" type="checkbox" role="switch">Toutes les planètes</label>
           </div>
           <div id="shp-queue"></div>
+          <div class="launch">
+            <span id="shp-runHint"></span>
+            <button type="button" id="shp-run" class="mainButton" aria-describedby="shp-runHint" disabled>Lancer la file</button>
+          </div>
+          <p id="shp-runMsg" role="status"></p>
+        </section>
+        <section class="queue" id="shp-assembly" hidden aria-labelledby="shp-assemblyTitle">
+          <div class="sectionLine">
+            <h3 id="shp-assemblyTitle">Vaisseaux à assembler</h3>
+            <strong id="shp-assemblyCount"></strong>
+          </div>
+          <p class="assemblyHint">Chaque vaisseau compte dès que toutes ses pièces sont lancées. Après fabrication, assemblez-le dans le jeu puis ajustez la quantité restante.</p>
+          <div id="shp-assemblies"></div>
+          <p id="shp-assemblyMsg" role="status"></p>
         </section>
       </div>
     </section>

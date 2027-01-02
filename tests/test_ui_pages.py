@@ -255,6 +255,7 @@ def test_follow_up_journal_can_be_filtered_by_feature(ui):
     page, errors, app = ui
     app.state.bot.log("Fouilles : ligne d'essai fouilles.", event=True, feature="excavations")
     app.state.bot.log("Piratage : ligne d'essai piratage.", event=True, feature="hackings")
+    app.state.bot.log("Chantier manuel", event=True, feature="ships")
     app.state.bot.log("Ligne d'essai générale.", event=True)
     page.goto(page.base + "/suivi")
     page.wait_for_function("document.querySelector('#log').textContent.includes('ligne d\\'essai piratage')", timeout=10000)
@@ -263,6 +264,8 @@ def test_follow_up_journal_can_be_filtered_by_feature(ui):
     page.select_option("#log-feature", "excavations")
     text = page.inner_text("#log")
     assert "ligne d'essai fouilles" in text and "piratage" not in text and "générale" not in text
+    page.select_option("#log-feature", "ships")
+    assert "Chantier manuel" in page.inner_text("#log") and "Construction vaisseaux" in page.inner_text("#journal-scope")
     page.select_option("#log-feature", "")
     assert "générale" in page.inner_text("#log")
     assert errors == []
@@ -1714,10 +1717,11 @@ def _open_quests(page):
 def test_the_quests_tab_separates_automated_themes_from_never_automated_types(ui):
     page, errors, app = ui
     _open_quests(page)
-    assert "36 types de quêtes dans le jeu ; le bot sait en remplir 19." in page.locator("#quests-status").inner_text()
-    assert page.locator(".quest-table").first.locator("tbody tr").count() == 19  # les 19 types que le bot sait remplir (gains d'exploration compris)
+    assert "36 types de quêtes dans le jeu ; le bot sait en remplir 17." in page.locator("#quests-status").inner_text()
+    assert page.locator(".quest-table").first.locator("tbody tr").count() == 17
     never = page.locator("details.quest-never")
-    assert never.locator("tbody tr").count() == 17 and "Jamais en automatique (17 types)" in never.locator("summary").inner_text()
+    assert never.locator("tbody tr").count() == 19 and "Jamais en automatique (19 types)" in never.locator("summary").inner_text()
+    assert never.text_content().count("lancement manuel du chantier") == 2
     assert "Mener des attaques PvP" in never.text_content() and "Obtenir des gains" not in never.text_content()  # liste repliée : text_content
     gains = page.locator(".quest-table").first.locator("tr[data-key=gain_exploration_value_pillars] .quest-info")
     assert "75 % du quota quotidien" in gains.get_attribute("title")  # détail dans l'infobulle : une ligne par thème
@@ -1825,7 +1829,7 @@ def test_the_themes_table_is_compact_one_line_per_theme(ui):
     _open_quests(page)
     heights = page.locator(".quest-table").first.locator("tbody tr").evaluate_all("rows => rows.map((r) => r.getBoundingClientRect().height)")
     box = page.locator(".quest-table").first.bounding_box()
-    assert len(heights) == 19 and max(heights) <= 40, heights  # aucune ligne sur deux ou trois lignes de texte
+    assert len(heights) == 17 and max(heights) <= 40, heights  # aucune ligne sur deux ou trois lignes de texte
     assert box["height"] <= 800, box  # le tableau tient dans un écran
     wide = page.evaluate("() => { const t = document.querySelector('.quest-table'); return [t.scrollWidth, t.parentElement.clientWidth]; }")
     cols = page.evaluate("() => [...document.querySelector('.quest-table thead tr').children].map((c) => Math.round(c.getBoundingClientRect().width))")

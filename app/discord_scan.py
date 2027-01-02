@@ -26,7 +26,6 @@ class Reading:
 
 READINGS: tuple[Reading, ...] = (
     Reading("Planètes", lambda b: b.supervisor.scan_planets(SOURCE)),
-    Reading("Modèles de vaisseaux", lambda b: b.supervisor.scan_models(SOURCE), ("ships",)),
     Reading("Inventaire (bâtiments, recherches, population)", lambda b: b.inventory_reader.refresh(SOURCE),
             ("constructions", "researches", "populations")),
     Reading("Effectifs d'appareils spécialisés", lambda b: b.device_producer.survey(SOURCE), ("devices",)),

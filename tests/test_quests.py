@@ -44,7 +44,15 @@ def test_a_quest_needs_an_enabled_feature_and_the_right_exploration_method():
     assert doable("Terminer des explorations de flotte : 2", {"explorations"}, "FLEET")
     assert not doable("Terminer des explorations de flotte : 2", {"explorations"}, "PILLARS")
     assert doable("Terminer des explorations de tout type : 2", {"explorations"}, "PILLARS")
-    assert doable("Produire des vaisseaux / des composants : 3", {"ships"}, "PILLARS")
+
+
+def test_the_legacy_switch_cannot_enable_automatic_shipyard_quests() -> None:
+    for title in ("Produire des vaisseaux / des composants : 3", "Augmenter vos points de vaisseaux / de composants de 2 %"):
+        assert not doable(title, {"ships"}, "PILLARS")
+        key = kind_of(title).key
+        assert _decide(_board([_card(title)]), set()) is None
+        assert _decide(_board([_card(title)]), {"ships"}, accept=[key], reroll=[]) is None
+        assert _decide(_board([_card(title)]), set(), accept=[key], reroll=[key]).verb == "Actualiser"
 
 
 def test_claim_comes_first_then_accept_then_reroll():
@@ -139,6 +147,16 @@ def test_nothing_is_accepted_when_no_matching_feature_is_enabled(game_client, ga
     assert _dq(game) == []
 
 
+def test_saved_ship_quests_remain_manual_when_the_bot_runs(game_client, game) -> None:
+    bot = game_client.app.state.bot
+    bot.quest_settings.replace({"accept": ["produce_ships_components", "gain_ship_component_points"], "reroll": []})
+    game.set_daily([{"title": title, "status": "Disponible", "progress": 0, "goal": 3} for title in (
+        "Produire des vaisseaux / des composants : 3", "Augmenter vos points de vaisseaux / de composants de 2 %")])
+    assert not bot.quest_settings.accepts()
+    assert game_client.portal.call(bot.quest_pass.run_pass).startswith("rien à faire")
+    assert _dq(game) == []
+
+
 def test_the_old_quests_tab_without_a_daily_board_is_left_alone(game_client, game):
     bot = game_client.app.state.bot
     result = game_client.portal.call(bot.quest_pass.run_pass)
@@ -163,7 +181,7 @@ def test_defaults_reproduce_the_old_behaviour_accept_what_the_bot_fills_reroll_t
     from app.quest_catalog import NEVER_ACCEPTED
 
     assert set(base["accept"]) == {t.key for t in QUEST_TYPES if t.features} - NEVER_ACCEPTED
-    assert set(base["reroll"]) == {t.key for t in QUEST_TYPES if not t.features} | NEVER_ACCEPTED
+    assert set(base["reroll"]) == {t.key for t in QUEST_TYPES if not t.features} - NEVER_ACCEPTED
     assert not set(base["accept"]) & set(base["reroll"])
 
 
@@ -939,7 +957,8 @@ def test_exploration_gains_need_at_least_75_percent_of_the_daily_exploration_quo
     from app.quest_catalog import EXPLORATION_GAINS, NEVER_ACCEPTED
     from app.quest_fiches import gains_verdict
 
-    assert EXPLORATION_GAINS == {"gain_exploration_value_all", "gain_exploration_value_pillars", "gain_exploration_value_fleet"} and NEVER_ACCEPTED == set()
+    assert EXPLORATION_GAINS == {"gain_exploration_value_all", "gain_exploration_value_pillars", "gain_exploration_value_fleet"}
+    assert not EXPLORATION_GAINS.intersection(NEVER_ACCEPTED)
     assert gains_verdict(0, 20, 0.75)["verdict"] == "accept"  # début de journée : tout le quota
     assert gains_verdict(5, 20, 0.75)["verdict"] == "accept"  # 15/20 restantes = 75 % : juste assez
     assert gains_verdict(6, 20, 0.75)["verdict"] == "no" and "trop tard" in gains_verdict(6, 20, 0.75)["reason"]  # 14/20 = 70 %

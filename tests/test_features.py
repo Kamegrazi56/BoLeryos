@@ -446,7 +446,7 @@ def test_features_api_lists_the_test_feature_with_no_timer_and_bot_off(api):
     data = api.get("/api/features").json()
     assert data["bot_on"] is False
     assert [f["id"] for f in data["features"]] == [
-        "fleet_save", "attack_alerts", "constructions", "researches", "populations", "ships",
+        "fleet_save", "attack_alerts", "constructions", "researches", "populations",
         "devices", "explorations", "excavations", "hackings", "minings", "alliance_tokens", "quests",
         "pillars", "fleets", "ruins", "foundry", "combat_recycle", "test",
     ]

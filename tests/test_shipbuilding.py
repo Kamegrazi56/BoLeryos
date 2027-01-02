@@ -1,5 +1,9 @@
 """Le nouveau chantier sur le faux jeu, du relevé à la confirmation des lots."""
 
+import asyncio
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from time import time
 from unittest.mock import AsyncMock
@@ -9,11 +13,11 @@ from playwright.async_api import Error as BrowserError
 from pydantic import ValidationError
 
 from app import builder, quantity_pass
-from app.features import FEATURES
+from app.features import FEATURES, FeatureStore
 from app.fleet_calculator import SCAN
 from app.inventory import InventoryStore
 from app.planets import GameUiError
-from app.shipbuilding import Change, WorkshopStore, YardReport
+from app.shipbuilding import AssemblyChange, Change, WorkshopStore, YardReport
 from tests.test_fleet_calculator import MODULE
 from tests.test_shipyard import CONCORDE, EGIDE, STRATE, _made
 
@@ -31,7 +35,7 @@ REPORT = {"models": [MODEL, OTHER], "components": [
      "dock": {"anode": 2, "autre": 2} if name == CONCORDE else {}}
     for name, addr, pct in [(CONCORDE, "Z25 95 16", 0), (EGIDE, "M69 38 06", 5), (STRATE, "R59 75 43", 0)]
 ]}
-LINE = {"model": "anode", "planet": CONCORDE, "qty": 2, "mode": "ship", "repeat": False}
+LINE = {"model": "anode", "planet": CONCORDE, "qty": 2, "mode": "ship"}
 
 
 def fake_report(bot, monkeypatch, report=REPORT):
@@ -326,9 +330,15 @@ def add(client, **extra):
     return res.json()["queue"][-1]
 
 
-def run(client):
-    feature = next(f for f in FEATURES if f.id == "ships")
-    return client.portal.call(feature.run, client.app.state.bot)
+def launch_body(client) -> dict:
+    data = client.get(API).json()
+    return {"revision": data["revision"], "ids": [row["id"] for row in data["queue"]]}
+
+
+def run(client, expected: int = 200) -> str:
+    response = client.post(API + "/run", json=launch_body(client))
+    assert response.status_code == expected, response.text
+    return response.json()["result" if expected == 200 else "detail"]
 
 
 def test_failed_scan_identifies_the_step_without_leaking_data(yard, game, monkeypatch):
@@ -359,7 +369,7 @@ def test_fractional_dock_stops_the_pass_without_changing_the_queue(yard, game, m
     first, *others = REPORT["planets"]
     invalid = {**first, "dock": {"confidentiel": 1.2}}
     fake_report(yard.app.state.bot, monkeypatch, {**REPORT, "planets": [invalid, *others]})
-    result = run(yard)
+    result = run(yard, 502)
     assert "planets[0].dock, int_type" in result and "confidentiel" not in result
     assert yard.get(API).json() == before
     assert not game.actions()
@@ -385,11 +395,15 @@ def test_only_selected_mode_and_planet_are_used(yard, game):
     add(yard, mode="parts")
     add(yard, planet=EGIDE, qty=1)
     result = run(yard)
-    assert "3 lancement(s)" in result
+    assert "3 lancements confirmés" in result
     assert _made(game, "component") == [(CONCORDE, "Chasseur", 2), (CONCORDE, "Canon laser", 4)]
     assert _made(game, "ship") == [(EGIDE, "Anode", 1)]
-    assert yard.get(API).json()["queue"] == []
-    assert "rien à faire" in run(yard)
+    data = yard.get(API).json()
+    assert data["queue"] == []
+    row, = data["assemblies"]
+    assert (row["planet"], row["model"], row["qty"]) == (CONCORDE, "anode", 2)
+    assert not yard.get("/api/features").json()["bot_on"]
+    assert any(e["feature"] == "ships" and e["kind"] == "launch" for e in yard.app.state.bot.logs())
 
 
 def test_partial_direct_production_keeps_only_the_balance(yard, game):
@@ -397,34 +411,46 @@ def test_partial_direct_production_keeps_only_the_balance(yard, game):
     run(yard)
     assert _made(game, "ship") == [(STRATE, "Anode", 17)]
     assert yard.get(API).json()["queue"][0]["remaining"] == {"anode": 3}
-    yard.app.state.bot.shipper._cooldown.clear()
     game.set_stocks(2, Fer=7.3e6)
     yard.portal.call(yard.app.state.bot._page.reload)
     run(yard)
     assert _made(game, "ship")[-1] == (STRATE, "Anode", 3)
     assert yard.get(API).json()["queue"] == []
+    assert not yard.get(API).json()["assemblies"]
 
 
-def test_partial_parts_and_repeat_do_not_replay_the_first_component(yard, game):
+def test_partial_parts_do_not_replay_the_first_component(yard, game):
     game.set_stocks(0, Fer=1293)
-    add(yard, mode="parts", repeat=True)
+    add(yard, mode="parts")
     run(yard)
     assert _made(game, "component") == [(CONCORDE, "Chasseur", 2), (CONCORDE, "Canon laser", 1)]
     assert yard.get(API).json()["queue"][0]["remaining"] == {"weapon_laser": 3}
-    yard.app.state.bot.workshop.parts._cooldown.clear()
+    assert not yard.get(API).json()["assemblies"]
     game.set_stocks(0, Fer=5000)
     yard.portal.call(yard.app.state.bot._page.reload)
     run(yard)
     assert _made(game, "component")[-1:] == [(CONCORDE, "Canon laser", 3)]
     assert len(_made(game, "component")) == 3 and not _made(game, "ship")
-    assert yard.get(API).json()["queue"][0]["remaining"] == {}
+    data = yard.get(API).json()
+    assert not data["queue"] and data["assemblies"][0]["qty"] == 2
+
+
+def test_one_click_handles_two_orders_for_the_same_component(yard, game) -> None:
+    add(yard, mode="parts", model="autre", qty=3)
+    add(yard, mode="parts", model="autre", qty=5)
+    run(yard)
+    data = yard.get(API).json()
+    assert _made(game, "component") == [(CONCORDE, "Chasseur", 3), (CONCORDE, "Chasseur", 5)]
+    assert not data["queue"] and not _made(game, "ship")
+    row, = data["assemblies"]
+    assert (row["planet"], row["model"], row["qty"]) == (CONCORDE, "autre", 8)
 
 
 def test_pending_launch_is_held_even_if_cooldown_expires(yard, game, monkeypatch):
     game.reset(no_debit=True)
     monkeypatch.setattr(builder, "CONFIRM_SECONDS", 0.1)
     add(yard)
-    assert "vérifier" in run(yard)
+    assert "vérifier" in run(yard, 502)
     assert yard.get(API).json()["queue"][0]["pending"]
     yard.app.state.bot.shipper._cooldown.clear()
     run(yard)
@@ -466,12 +492,13 @@ def test_slow_small_component_needs_a_new_matching_job(yard, game, monkeypatch, 
 
     monkeypatch.setattr(quantity_pass, "click_launch", delayed)
     add(yard, mode="parts", model="autre")
-    run(yard)
-    queue = yard.get(API).json()["queue"]
+    run(yard, 200 if case == "nouvelle" else 502)
+    data = yard.get(API).json()
+    queue = data["queue"]
     if case == "nouvelle":
-        assert not queue
+        assert not queue and data["assemblies"][0]["qty"] == 2
     else:
-        assert queue[0]["pending"] == "2 × Chasseur"
+        assert queue[0]["pending"] == "2 × Chasseur" and not data["assemblies"]
     assert _made(game, "component") == [(CONCORDE, "Chasseur", 2)]
     assert not _made(game, "ship")
 
@@ -482,7 +509,7 @@ def test_invalid_or_stale_changes_and_foreign_origins_are_rejected(yard, game, m
     headers = {"Origin": "https://example.org"}
     assert yard.post(API + "/scan", headers=headers).status_code == 403
     assert yard.put(API, headers=headers, json=body).status_code == 403
-    for extra in ({"mode": "assembly"}, {"qty": 0}, {"qty": True}, {"qty": 1.2}, {"parts": {}}):
+    for extra in ({"mode": "assembly"}, {"qty": 0}, {"qty": True}, {"qty": 1.2}, {"parts": {}}, {"repeat": True}):
         assert yard.put(API, json={**body, "line": {**LINE, **extra}}).status_code == 422
     for extra in ({"model": "inconnu"}, {"planet": "inconnue"}, {"mode": "parts", "qty": 10**9}):
         assert yard.put(API, json={**body, "line": {**LINE, **extra}}).status_code == 409
@@ -491,7 +518,7 @@ def test_invalid_or_stale_changes_and_foreign_origins_are_rejected(yard, game, m
     bot = yard.app.state.bot
     bot._manual = True
     assert yard.post(API + "/scan").status_code == 409
-    assert "interrompu" in run(yard)
+    assert "contrôle manuel" in run(yard, 409)
     bot._manual = False
     fake_report(bot, monkeypatch, {**REPORT, "models": [{**MODEL, "parts": {"infra_chasseur": 1}}]})
     assert "à vérifier" in run(yard)
@@ -510,23 +537,23 @@ def test_save_progress_and_separate_accounts(tmp_path):
     assert WorkshopStore(str(tmp_path)).read("univers-a") == data
 
 
-def test_repeat_gives_the_next_order_a_turn_and_stops_when_empty(yard, game):
-    repeat = add(yard, qty=1, repeat=True)
-    once = add(yard, qty=3)
-    yard.put("/api/features/ships", json={"enabled": True, "min_minutes": 1, "max_minutes": 2}).raise_for_status()
-    run(yard)
+def test_launch_is_limited_to_the_visible_saved_orders_and_cannot_be_replayed(yard, game) -> None:
+    first = add(yard, qty=1)
+    stale = launch_body(yard)
+    other = add(yard, planet=EGIDE, qty=3)
+    url = API + "/run"
+    assert yard.post(url, json=stale).status_code == 409
+    body = {**launch_body(yard), "ids": [first["id"]]}
+    assert yard.post(url, json=body, headers={"Origin": "https://example.org"}).status_code == 403
+    for ids in [["intrus"], [first["id"], first["id"]]]:
+        assert yard.post(url, json={**body, "ids": ids}).status_code == 409
+    assert not game.actions()
+    assert yard.post(url, json=body).json()["queue"] == [other]
+    assert yard.post(url, json=body).status_code == 409
     assert _made(game, "ship") == [(CONCORDE, "Anode", 1)]
-    data = yard.get(API).json()
-    assert [row["id"] for row in data["queue"]] == [once["id"], repeat["id"]]
-    yard.app.state.bot.shipper._cooldown.clear()
     run(yard)
-    assert _made(game, "ship")[-1] == (CONCORDE, "Anode", 3)
-    data = yard.get(API).json()
-    assert data["queue"] == [repeat]
-    yard.put(API, json={"revision": data["revision"], "id": repeat["id"], "line": LINE}).raise_for_status()
-    yard.app.state.bot.shipper._cooldown.clear()
-    run(yard)
-    assert not yard.app.state.bot.scheduler.store.get("ships")["enabled"]
+    assert _made(game, "ship")[-1] == (EGIDE, "Anode", 3)
+    assert not yard.get(API).json()["queue"]
 
 
 def test_reloading_pending_click_and_rejecting_corrupt_progress(tmp_path):
@@ -552,5 +579,154 @@ def test_old_lists_are_not_executed_when_the_new_queue_is_empty(yard, game):
     for endpoint, item in [("ships", "Anode"), ("components", "chasseur")]:
         line = {"item": item, "mode": "fixed", "amount": 1, "planets": [CONCORDE]}
         yard.put("/api/" + endpoint, json={"queue": [line]}).raise_for_status()
-    assert "rien à faire" in run(yard)
+    assert yard.post(API + "/run", json=launch_body(yard)).status_code == 422
     assert not game.actions()
+
+
+def test_old_timer_and_repeat_are_ignored_and_only_confirmed_sets_are_recovered(tmp_path) -> None:
+    settings = {"enabled": True, "min_minutes": 5, "max_minutes": 10, "ignore_planning": True}
+    saved = {"features": {"ships": settings}, "order": ["ships", "devices"]}
+    (tmp_path / "features.json").write_text(json.dumps(saved))
+    features = FeatureStore(str(tmp_path), FEATURES, 1)
+    assert "ships" not in features.order and not features.any_ignores_planning()
+    assert features.order[0] == "devices"
+    store = WorkshopStore(str(tmp_path))
+    data = store.read("univers-a")
+    data.report = YardReport.model_validate(REPORT)
+    data.change(Change(revision=0, line={**LINE, "mode": "parts", "qty": 5}))
+    store.save("univers-a", data)
+    path, = tmp_path.glob("shipbuilding-*.json")
+    old = data.model_dump(exclude={"assemblies"})
+    old["queue"][0].update(repeat=True, remaining={"weapon_laser": 4})
+    path.write_text(json.dumps(old))
+    new = WorkshopStore(str(tmp_path))
+    data = new.read("univers-a")
+    assert "repeat" not in data.queue[0].model_dump()
+    row, = data.assemblies
+    assert row.qty == 3
+    data.change(AssemblyChange(revision=data.revision, id=row.id, qty=None))
+    new.save("univers-a", data)
+    again = WorkshopStore(str(tmp_path)).read("univers-a")
+    assert not again.assemblies
+    again.confirm(again.queue[0], "weapon_laser", 4)
+    assert not again.queue and again.assemblies[0].qty == 2
+
+
+def test_count_complete_sets_incrementally_even_after_manual_adjustments_and_restart(tmp_path) -> None:
+    store = WorkshopStore(str(tmp_path))
+    data = store.read("univers-a")
+    data.report = YardReport.model_validate(REPORT)
+    for planet in (CONCORDE, EGIDE, CONCORDE):
+        data.change(Change(revision=0, line={**LINE, "planet": planet, "mode": "parts", "qty": 5}))
+    first, second, third = data.queue
+    data.confirm(first, "weapon_laser", 7)
+    assert not data.assemblies
+    data.confirm(first, "infra_chasseur", 4)
+    row, = data.assemblies
+    assert row.qty == 3
+    data.change(AssemblyChange(revision=0, id=row.id, qty=1))
+    data.confirm(first, "infra_chasseur", 1)
+    assert row.qty == 1
+    data.confirm(first, "weapon_laser", 3)
+    assert row.qty == 3
+    for order in (second, third):
+        data.confirm(order, "infra_chasseur", 5)
+        data.confirm(order, "weapon_laser", 10)
+    assert not data.queue
+    assert [(r.planet, r.qty) for r in data.assemblies] == [(CONCORDE, 8), (EGIDE, 5)]
+    store.save("univers-a", data)
+    assert not store.read("univers-b").assemblies
+    assert WorkshopStore(str(tmp_path)).read("univers-a") == data
+
+
+def test_edit_and_remove_only_the_tracked_quantity(yard, game) -> None:
+    add(yard, mode="parts", model="autre")
+    run(yard)
+    queued = add(yard, planet=EGIDE)
+    before = yard.get(API).json()
+    row, = before["assemblies"]
+    url = API + "/assembly"
+    body = {"revision": before["revision"], "id": row["id"], "qty": 1}
+    assert yard.put(url, json=body, headers={"Origin": "https://example.org"}).status_code == 403
+    assert yard.put(url, json={**body, "id": queued["id"]}).status_code == 409
+    for qty in (0, -1, 1.5, True, 10**9 + 1):
+        assert yard.put(url, json={**body, "qty": qty}).status_code == 422
+    assert yard.put(url, json={"revision": before["revision"], "id": row["id"]}).status_code == 422
+    changed = yard.put(url, json=body).json()
+    assert changed["assemblies"] == [{**row, "qty": 1}]
+    assert yard.put(url, json={**body, "qty": None}).status_code == 409
+    removed = yard.put(url, json={**body, "revision": changed["revision"], "qty": None}).json()
+    assert not removed["assemblies"] and removed["queue"] == [queued]
+    assert _made(game, "component") == [(CONCORDE, "Chasseur", 2)] and not _made(game, "ship")
+
+
+def test_manual_control_keeps_the_queue_intact_and_prevents_any_click(yard, game, monkeypatch) -> None:
+    add(yard, mode="parts")
+    before = yard.get(API).json()
+    monkeypatch.setattr(yard.app.state.bot.target(), "_manual", True)
+    assert "contrôle manuel" in run(yard, 409)
+    assert yard.get(API).json() == before and not game.actions()
+
+
+def test_busy_and_read_only_bot_refuse_the_click_without_scheduling_a_retry(yard, game) -> None:
+    add(yard)
+    bot = yard.app.state.bot
+    yard.portal.call(bot.work.acquire)
+    try:
+        assert "en cours" in run(yard, 409)
+    finally:
+        yard.portal.call(bot.work.release)
+    yard.put("/api/preferences", json={"engine": "api"}).raise_for_status()
+    assert "moteur" in run(yard, 409)
+    assert not bot.workshop.running and not game.actions()
+
+
+def test_second_tab_cannot_edit_or_launch_during_a_click(yard, game, monkeypatch) -> None:
+    workshop = yard.app.state.bot.workshop
+    order = add(yard, mode="parts", model="autre")
+    body = launch_body(yard)
+    started, resume = threading.Event(), asyncio.Event()
+    read = workshop._read_report
+
+    async def hold_scan() -> YardReport:
+        started.set()
+        await asyncio.wait_for(resume.wait(), timeout=10)
+        return await read()
+
+    monkeypatch.setattr(workshop, "_read_report", hold_scan)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(yard.post, API + "/run", json=body)
+        try:
+            assert started.wait(timeout=5) and yard.get(API).json()["running"]
+            assert yard.post(API + "/run", json=body).status_code == 409
+            assert yard.post(API + "/scan").status_code == 409
+            change = {"revision": body["revision"], "id": order["id"]}
+            assert yard.put(API, json=change).status_code == 409
+            assert yard.put(API, json={"revision": body["revision"], "line": LINE}).status_code == 409
+        finally:
+            yard.portal.call(resume.set)
+        first.result().raise_for_status()
+    assert not workshop.running
+    assert _made(game, "component") == [(CONCORDE, "Chasseur", 2)]
+    assert not _made(game, "ship")
+    assert yard.get(API).json()["assemblies"][0]["qty"] == 2
+
+
+def test_changed_recipe_never_merges_with_a_previous_assembly(yard, game, monkeypatch) -> None:
+    workshop = yard.app.state.bot.workshop
+    add(yard, mode="parts")
+    scope = workshop.scope()
+    data = workshop.store.read(scope)
+    first, = data.queue
+    data.confirm(first, "infra_chasseur", 2)
+    data.confirm(first, "weapon_laser", 4)
+    workshop.store.save(scope, data)
+    new_model = {**MODEL, "parts": {"infra_chasseur": 1}}
+    fake_report(yard.app.state.bot, monkeypatch, {**REPORT, "models": [new_model]})
+    yard.post(API + "/scan").raise_for_status()
+    add(yard, mode="parts", qty=3)
+    run(yard)
+    before, after = yard.get(API).json()["assemblies"]
+    assert before["stale"] and before["qty"] == 2
+    assert not after["stale"] and after["qty"] == 3
+    assert _made(game, "component") == [(CONCORDE, "Chasseur", 3)]

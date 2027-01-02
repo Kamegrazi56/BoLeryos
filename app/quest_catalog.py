@@ -44,7 +44,7 @@ QUEST_TYPES: tuple[QuestType, ...] = (
     QuestType('gain_exploration_value_fleet', 'Obtenir des gains en exploration de flotte', 'Explorations', ('explorations',), 'FLEET'),
     QuestType('gain_exploration_value_pillars', 'Obtenir des gains en exploration des Piliers', 'Explorations', ('explorations',), 'PILLARS'),
     QuestType('gain_population_points', 'Augmenter vos points de population / d’armée', 'Points', ('populations',), None),
-    QuestType('gain_ship_component_points', 'Augmenter vos points de vaisseaux / de composants', 'Points', ('ships',), None),
+    QuestType('gain_ship_component_points', 'Augmenter vos points de vaisseaux / de composants', 'Points', (), None),
     QuestType('gain_technology_points', 'Augmenter vos points de technologies', 'Points', ('researches',), None),
     QuestType('loot_pve_value', 'Piller en PvE', 'Combat', (), None),
     QuestType('loot_pvp_value', 'Piller en PvP', 'Combat', (), None),
@@ -52,7 +52,7 @@ QUEST_TYPES: tuple[QuestType, ...] = (
     QuestType('perform_pvp_attacks', 'Mener des attaques PvP', 'Combat', (), None),
     QuestType('produce_defenses', 'Produire des défenses', 'Production', (), None),
     QuestType('produce_population_units', 'Produire de la population / des unités', 'Production', ('populations',), None),
-    QuestType('produce_ships_components', 'Produire des vaisseaux / des composants', 'Production', ('ships',), None),
+    QuestType('produce_ships_components', 'Produire des vaisseaux / des composants', 'Production', (), None),
     QuestType('produce_special_devices', 'Produire des appareils spécialisés', 'Production', (), None),
     QuestType('recycle_pve_value', 'Recycler en PvE', 'Combat', (), None),
     QuestType('recycle_pvp_value', 'Recycler en PvP', 'Combat', (), None),
@@ -161,7 +161,8 @@ PERCENT_KEYS = frozenset(t.key for t in QUEST_TYPES if t.key.startswith("gain_")
 # d'explorations (en début de journée : beaucoup d'explorations restent à lancer, donc beaucoup de chances d'atteindre le gain).
 EXPLORATION_GAINS = frozenset({"gain_exploration_value_all", "gain_exploration_value_pillars", "gain_exploration_value_fleet"})
 EXPLORATION_GAINS_MIN_QUOTA = 0.75
-NEVER_ACCEPTED: frozenset[str] = frozenset()  # plus aucun type interdit d'office (voir EXPLORATION_GAINS)
+# Les anciennes cases « Accepter » ne doivent pas engager le joueur sur un chantier devenu manuel.
+NEVER_ACCEPTED = frozenset({"gain_ship_component_points", "produce_ships_components"})
 
 
 def _norm(text: str) -> str:

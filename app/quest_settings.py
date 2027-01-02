@@ -1,7 +1,7 @@
 """Quêtes quotidiennes : types de quêtes que le bot accepte et types qu'il a le droit d'actualiser (`quests.json`, par instance).
 
 Par défaut (aucun choix enregistré), le bot se comporte comme avant l'onglet de réglages : il accepte les types qu'il sait remplir
-avec ses fonctionnalités et actualise les autres. Dès que le joueur enregistre ses cases, seul son choix compte.
+avec ses fonctionnalités et actualise les autres, sauf celles du chantier manuel.
 Un type absent des deux listes n'est ni accepté ni actualisé : la carte reste telle quelle.
 """
 
@@ -39,7 +39,8 @@ def default_priority() -> list[str]:
 
 def defaults() -> dict:
     handled = [t.key for t in QUEST_TYPES if t.features and t.key not in NEVER_ACCEPTED]
-    return {"accept": handled, "reroll": [t.key for t in QUEST_TYPES if not t.features or t.key in NEVER_ACCEPTED],
+    # Le passage au chantier manuel ne doit pas consommer de nouvelles actualisations.
+    return {"accept": handled, "reroll": [t.key for t in QUEST_TYPES if not t.features and t.key not in NEVER_ACCEPTED],
             "margin_percent": DEFAULT_MARGIN, "priority": default_priority(), "levels_off": {}, "order_mode": "xp"}
 
 
@@ -122,7 +123,7 @@ class QuestSettings:
         return json.loads(json.dumps(self._data))
 
     def accepts(self) -> set[str]:
-        return set(self._data["accept"])
+        return set(self._data["accept"]) - NEVER_ACCEPTED
 
     def rerolls(self) -> set[str]:
         return set(self._data["reroll"])

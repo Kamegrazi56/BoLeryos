@@ -3,11 +3,12 @@
 from copy import deepcopy
 from unittest.mock import AsyncMock
 
-from playwright.sync_api import expect
+from playwright.sync_api import Page, expect
 
 from app.shipbuilding import Change
 from tests.test_fleet_calculator import MODULE
 from tests.test_shipbuilding import CONCORDE, EGIDE, REPORT, fake_report
+from tests.test_shipyard import _made
 from tests.test_ui_pages import ui  # noqa: F401
 
 
@@ -213,15 +214,14 @@ def test_planet_switch_keeps_the_selection_and_targets_the_chosen_queue(ui, game
     page.get_by_role("button", name=EGIDE).click()
     expect(page.locator("#shp-queueTitle")).to_have_text("File de " + EGIDE)
     assert page.input_value("#shp-model") == "autre" and page.is_checked("#shp-parts")
-    assert page.input_value("#shp-qty") == "5" and page.input_value("#shp-cycle") == "once"
+    assert page.input_value("#shp-qty") == "5"
     assert numbers(page, "#shp-staffRows tr:first-child td:not(:last-child)") == [14, 0, 14, 2, 10]
     assert numbers(page, "#shp-resourceFoot td") == [530, 2659]
 
     page.fill("#shp-qty", "8")
-    page.select_option("#shp-cycle", "repeat")
     page.get_by_role("button", name=CONCORDE).click()
     assert page.input_value("#shp-model") == "autre" and page.is_checked("#shp-parts")
-    assert page.input_value("#shp-qty") == "8" and page.input_value("#shp-cycle") == "repeat"
+    assert page.input_value("#shp-qty") == "8"
     assert numbers(page, "#shp-staffRows tr:first-child td:not(:last-child)") == [14, 10, 4, 2, 16]
     assert numbers(page, "#shp-resourceFoot td") == [560, 4480]
     assert workshop.payload() == before
@@ -230,8 +230,8 @@ def test_planet_switch_keeps_the_selection_and_targets_the_chosen_queue(ui, game
     page.click("#shp-add")
     expect(page.locator("#shp-queue .qRow")).to_have_count(1)
     order, = workshop.payload()["queue"]
-    assert (order["planet"], order["model"], order["mode"], order["qty"], order["repeat"]) == (
-        EGIDE, "autre", "parts", 8, True)
+    assert (order["planet"], order["model"], order["mode"], order["qty"]) == (EGIDE, "autre", "parts", 8)
+    assert "repeat" not in order
     page.get_by_role("button", name=CONCORDE).click()
     expect(page.locator("#shp-queue .qRow")).to_have_count(0)
     assert workshop.payload()["queue"] == [order]
@@ -254,13 +254,12 @@ def test_switch_while_editing_carries_the_fields_without_moving_the_order(ui, ga
     page.select_option("#shp-model", "autre")
     page.fill("#shp-qty", "5")
     page.click("label:has(#shp-parts)")
-    page.select_option("#shp-cycle", "repeat")
     page.set_viewport_size({"width": 390, "height": 900})
     page.select_option("#shp-mobileWorld", EGIDE)
     expect(page.locator("#shp-cancel")).to_be_hidden()
     expect(page.locator("#shp-add")).to_have_text("Ajouter à la file")
     assert page.input_value("#shp-model") == "autre" and page.is_checked("#shp-parts")
-    assert page.input_value("#shp-qty") == "5" and page.input_value("#shp-cycle") == "repeat"
+    assert page.input_value("#shp-qty") == "5"
     assert workshop.payload()["queue"] == [original]
     page.click("#shp-add")
     expect(page.locator("#shp-queue .qRow")).to_have_count(1)
@@ -269,10 +268,7 @@ def test_switch_while_editing_carries_the_fields_without_moving_the_order(ui, ga
     assert not ui[1] and not game.actions()
 
 
-def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
-    first, *others = REPORT["planets"]
-    planet = {**first, "staff": {**first["staff"], "soldat": 10.875}}
-    page = open_panel(ui, monkeypatch, {**REPORT, "planets": [planet, *others]})
+def check_first_ship_preview(page: Page) -> None:
     page.fill("#shp-qty", "2")
     assert numbers(page, "#shp-resourceRows td") == [410152, 820304, 100311, 200622, 95959, 191918]
     assert numbers(page, "#shp-resourceFoot td") == [606422, 1212844]
@@ -285,20 +281,26 @@ def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
     page.click("#shp-minus")
     assert page.inner_text("#shp-verdict") == "Équipage suffisant"
     page.click("#shp-plus")
+
+
+def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
+    first, *others = REPORT["planets"]
+    planet = {**first, "staff": {**first["staff"], "soldat": 10.875}}
+    page = open_panel(ui, monkeypatch, {**REPORT, "planets": [planet, *others]})
+    check_first_ship_preview(page)
     page.click("#shp-add")
     expect(page.locator(".queueCrew")).to_contain_text("Il manque 2 pilotes")
     assert numbers(page, "#shp-outcome b") == [2, 2, 4]
     page.click("label:has(#shp-parts)")
     assert numbers(page, "#shp-partRows td:nth-child(2)") == [2, 4]
     assert numbers(page, "#shp-resourceFoot td") == [1594, 3188]
-    page.select_option("#shp-cycle", "repeat")
     page.click("#shp-add")
     expect(page.locator("#shp-queue .qRow")).to_have_count(2)
     assert numbers(page, "#shp-queue .priceLine b") == [822890, 201138, 192004, 1216032]
     assert "Il manque 2 pilotes" in page.inner_text(".queueCrew")
     page.get_by_role("button", name=EGIDE).click()
     assert page.inner_text("#shp-verdict") == "Équipage suffisant"
-    assert page.is_checked("#shp-parts") and page.input_value("#shp-cycle") == "repeat"
+    assert page.is_checked("#shp-parts")
     assert numbers(page, "#shp-resourceFoot td") == [1511, 3025]
     page.click("label:has(#shp-direct)")
     assert numbers(page, "#shp-resourceRows td:nth-child(2)") == [389644, 95295, 91161]
@@ -311,7 +313,7 @@ def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
     expect(page.locator(".queueCrew")).to_contain_text("Équipage suffisant")
     assert numbers(page, "#shp-outcome b") == [2, 1, 3]
     page.get_by_role("button", name=EGIDE).click()
-    assert page.input_value("#shp-qty") == "1" and page.input_value("#shp-cycle") == "once"
+    assert page.input_value("#shp-qty") == "1"
     assert numbers(page, "#shp-outcome b") == [0, 0, 1]
     page.reload()
     expect(page.locator("#shp-queue .qRow")).to_have_count(2)
@@ -319,7 +321,7 @@ def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
     expect(page.locator(".queueCrew")).to_contain_text("aucun équipage requis")
     workshop = ui[2].state.bot.workshop
     data = workshop.payload()
-    assert data["queue"][0]["repeat"] and data["queue"][0]["mode"] == "parts"
+    assert data["queue"][0]["mode"] == "parts"
     workshop.change(Change(revision=data["revision"], id=data["queue"][0]["id"]))
     expect(page.locator("#shp-queue .qRow")).to_have_count(0, timeout=8000)
     assert not ui[1]
@@ -429,3 +431,78 @@ def test_refresh_during_edit_keeps_the_saved_order_if_the_new_model_disappears(u
     expect(page.locator("#shp-qty")).to_have_value("1")
     expect(page.locator("#shp-queue .qty")).to_have_text("1")
     assert not ui[1]
+
+
+def test_click_runs_only_the_visible_queue_once_and_keeps_edits_out_of_the_game(ui, game, monkeypatch) -> None:
+    page = open_panel(ui, monkeypatch)
+    assert not page.locator("#shp-cycle, [data-feature=ships], [data-feature-head=ships], [data-dot=ships]").count()
+    button = page.locator("#shp-run")
+    expect(button).to_be_disabled()
+    page.select_option("#shp-model", "autre")
+    page.click("label:has(#shp-parts)")
+    for planet, qty in [(CONCORDE, "2"), (EGIDE, "3")]:
+        page.get_by_role("button", name=planet).click()
+        page.fill("#shp-qty", qty)
+        page.click("#shp-add")
+        expect(button).to_be_enabled()
+    assert not game.actions() and not page.locator(".assemblyRow").count()
+    posts = []
+    page.on("request", lambda r: posts.append(r.url) if r.url.endswith("/shipbuilding/run") else None)
+    with page.expect_response("**/shipbuilding/run", timeout=60000) as response:
+        button.evaluate("b => { b.click(); b.click(); }")
+        expect(button).to_be_disabled()
+        expect(button).to_contain_text("en cours")
+    assert response.value.ok and len(posts) == 1
+    expect(page.locator("#shp-assemblies .qty")).to_have_text("3")
+    expect(page.locator("#shp-runMsg")).to_contain_text("1 lancement confirmé")
+    assert _made(game, "component") == [(EGIDE, "Chasseur", 3)]
+    page.get_by_role("button", name=CONCORDE).click()
+    expect(page.locator("#shp-queue .qty")).to_have_text("2")
+    expect(page.locator(".assemblyRow")).to_have_count(0)
+    page.check("#shp-all")
+    expect(button).to_have_text("Lancer toutes les files")
+    with page.expect_response("**/shipbuilding/run", timeout=60000):
+        button.click()
+    expect(page.locator("#shp-assemblyCount")).to_have_text("5 vaisseaux")
+    expect(button).to_be_disabled()
+    assert len(posts) == 2 and _made(game, "component") == [(EGIDE, "Chasseur", 3), (CONCORDE, "Chasseur", 2)]
+    assert not _made(game, "ship") and not ui[1]
+
+
+def test_assembly_editor_survives_reload_and_only_changes_one_planet(ui, game, monkeypatch) -> None:
+    page = open_panel(ui, monkeypatch)
+    workshop = ui[2].state.bot.workshop
+    scope = workshop.scope()
+    data = workshop.store.read(scope)
+    for planet in (CONCORDE, EGIDE):
+        line = {"model": "autre", "planet": planet, "mode": "parts", "qty": 7}
+        data.change(Change(revision=data.revision, line=line))
+        data.confirm(data.queue[0], "infra_chasseur", 7)
+    workshop.store.save(scope, data)
+    page.reload()
+    rows = page.locator("#shp-assemblies")
+    expect(rows.locator(".qty")).to_have_text("7")
+    rows.locator(".pencil").click()
+    for width in (1400, 980, 740, 412, 320):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.locator("#shp-root").evaluate("el => el.scrollWidth <= el.clientWidth + 1"), width
+    rows.locator("input").fill("0")
+    rows.locator(".check").click()
+    assert rows.locator("input").evaluate("el => !el.validity.valid")
+    rows.locator("input").press("Escape")
+    expect(rows.locator(".qty")).to_have_text("7")
+    rows.locator(".pencil").click()
+    rows.locator("input").fill("4")
+    rows.locator(".check").click()
+    expect(rows.locator(".qty")).to_have_text("4")
+    page.reload()
+    expect(rows.locator(".qty")).to_have_text("4")
+    page.accept_dialogs = False
+    rows.locator(".trash").click()
+    expect(rows.locator(".qty")).to_have_text("4")
+    page.accept_dialogs = True
+    rows.locator(".trash").click()
+    expect(rows.locator(".qty")).to_have_count(0)
+    page.select_option("#shp-mobileWorld", EGIDE)
+    expect(rows.locator(".qty")).to_have_text("7")
+    assert not game.actions() and not ui[1]

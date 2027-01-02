@@ -42,9 +42,9 @@ def _queue(client):
 
 
 # ------------------------------------------------------------------------------ catalogue et API
-def test_the_feature_exists_after_shipbuilding_and_an_empty_list_does_nothing(game_client):
+def test_the_feature_exists_after_populations_and_an_empty_list_does_nothing(game_client):
     ids = [f.id for f in FEATURES]
-    assert ids.index("ships") < ids.index("devices") < ids.index("explorations")
+    assert ids.index("populations") < ids.index("devices") < ids.index("explorations")
     feature = next(f for f in FEATURES if f.id == "devices")
     assert "rien à faire" in asyncio.run(feature.run(_bot(game_client)))
 

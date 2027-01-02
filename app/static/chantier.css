@@ -23,6 +23,7 @@
 #shp-root .error, #shp-formMsg { color: var(--state-err); }
 #shp-formMsg { grid-column: 1/-1; }
 #shp-root .ok { color: var(--state-ok); }
+#shp-root .warn { color: var(--state-warn); }
 #shp-root #shp-start { margin-top: 16px; padding: 24px 12px; }
 #shp-root :is(.inline,.planets,#shp-worlds,.actions,.queueTop,.toggle) { display: flex; align-items: center; gap: 8px; }
 #shp-root .queueTop { justify-content: space-between; }
@@ -91,7 +92,6 @@
 #shp-root .choice:has(:checked) .yard-icon, #shp-root .choice:has(:checked) b { color: var(--accent); }
 #shp-root .choice input { appearance: none; flex: none; margin-left: auto; order: 2; width: 18px; height: 18px; border: 1.5px solid var(--text-muted); border-radius: 50%; }
 #shp-root .choice input:checked { border-color: var(--accent); background: radial-gradient(circle at center,var(--accent) 0 40%,transparent 45%); }
-#shp-root .settings { display: grid; grid-template-columns: minmax(0,.92fr) minmax(0,1.08fr); gap: 16px; }
 #shp-root .actions { grid-area: actions; align-self: end; }
 #shp-root #shp-cancel { padding: 4px 12px; }
 #shp-root #shp-preview { grid-area: preview; align-self: stretch; border: var(--separator); border-radius: 8px; background: var(--soft); display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
@@ -113,23 +113,37 @@
 #shp-root .toggle input:checked { background: var(--accent-subtle); border-color: var(--edge); }
 #shp-root .toggle input:checked::after { transform: translateX(14px); background: var(--accent); }
 #shp-root .queueGroup+.queueGroup { margin-top: 16px; }
-#shp-root .qHead, #shp-root .qRow { display: grid; grid-template-columns: minmax(160px,1.28fr) minmax(154px,1fr) minmax(64px,.4fr) minmax(116px,.82fr) 80px; gap: 12px; align-items: center; padding: 0 12px; }
+#shp-root .qHead, #shp-root .qRow { display: grid; grid-template-columns: minmax(160px,1.28fr) minmax(180px,1fr) minmax(108px,.5fr) 80px; gap: 12px; align-items: center; padding: 0 12px; }
 #shp-root .qHead { font-size: 12px; color: var(--text-secondary); font-weight: 600; background: var(--bg-elevated); min-height: 32px; border-radius: 6px; }
 #shp-root .qRow { min-height: 52px; border-bottom: 1px solid var(--border); font-size: 14px; }
 #shp-root .qRow:last-child { border-bottom: 0; }
 #shp-root .qRow.editing { background: var(--accent-faint); box-shadow: inset 2px 0 var(--accent); }
 #shp-root .qRow>b { font-weight: 600; }
-#shp-root .qRow .mode, #shp-root .planetTitle, #shp-root .cadence, #shp-root .rowActions { display: flex; align-items: center; gap: 8px; }
+#shp-root .qRow .mode, #shp-root .planetTitle, #shp-root .rowActions { display: flex; align-items: center; gap: 8px; }
 #shp-root .mode .yard-icon { color: var(--accent); }
 #shp-root .mode.compo .yard-icon { color: var(--text-secondary); }
 #shp-root .qRow .qty, #shp-root .qHead span:nth-child(3) { text-align: center; }
 #shp-root .qRow .qty { font: 550 14px var(--font-mono); overflow-wrap: anywhere; }
-#shp-root .cadence { color: var(--text-secondary); font-size: 13px; }
 #shp-root .rowActions { justify-content: flex-end; gap: 4px; }
 #shp-root .trash:hover:enabled { color: var(--state-err); background: var(--err-subtle); }
 #shp-root .planetTitle { font-size: 15px; font-weight: 650; margin-bottom: 8px; }
 #shp-root .planetTitle .orb { width: 20px; height: 20px; }
 #shp-root .empty { padding: 24px 12px; border: 1px dashed var(--border-strong); border-radius: 6px; color: var(--text-secondary); text-align: center; }
+#shp-root .launch { margin-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#shp-root #shp-run { min-width: 224px; flex: none; }
+#shp-root #shp-runHint, #shp-root .assemblyHint { color: var(--text-secondary); overflow-wrap: anywhere; }
+#shp-root :is(#shp-runMsg,#shp-assemblyMsg):not(:empty) { margin-top: 12px; overflow-wrap: anywhere; }
+#shp-root #shp-assemblies { margin-top: 16px; }
+#shp-root #shp-assemblyCount { color: var(--accent); font-weight: 600; }
+#shp-root #shp-assemblies .planetTitle { margin: 0; padding: 8px 12px; border-radius: 6px; background: var(--bg-elevated); }
+#shp-root .assemblyRow { display: grid; grid-template-columns: minmax(0,1fr) 144px 80px; align-items: center; padding: 6px 12px; gap: 12px; min-height: 52px; }
+#shp-root .assemblyRow + .assemblyRow { border-top: 1px solid var(--border); }
+#shp-root .assemblyRow b { font-weight: 600; overflow-wrap: anywhere; }
+#shp-root .assemblyRow small { display: block; color: var(--state-warn); }
+#shp-root .assemblyRow .qty, #shp-root .assemblyRow input { font: 600 16px var(--font-mono); text-align: right; min-width: 0; }
+#shp-root .assemblyRow .qty, #shp-root .assemblyRow .check { color: var(--accent); }
+#shp-root .assemblyRow .qty::before { content: "× "; color: var(--text-secondary); }
+#shp-root .assemblyRow input { padding: 6px 8px; width: 100%; }
 #shp-root .ship-art .cargo, #shp-root .ship-art .frigate, #shp-root .ship-art:is([data-shape="1"],[data-shape="2"],[data-shape="3"],[data-shape="4"]) .tower, #shp-root .ship-art:is([data-shape="2"],[data-shape="3"]) .armor { display: none; }
 #shp-root .ship-art[data-shape="2"] .cargo, #shp-root .ship-art:is([data-shape="1"],[data-shape="3"],[data-shape="4"]) .frigate { display: block; }
 #shp-root .ship-art[data-shape="3"] #shp-shipGroup { transform: translate(94px,-9px) scale(.6,1.04); }
@@ -142,15 +156,12 @@
   #shp-root .world { padding: 12px 8px; }
   #shp-root .qRow, #shp-root .qHead { gap: 8px; padding: 0 8px; }
   #shp-root .choice { gap: 8px; }
-  #shp-root .settings { gap: 12px; grid-template-columns: minmax(0,.83fr) minmax(0,1.17fr); }
 }
 
 @container chantier (max-width:810px) {
   #shp-root .world { font-size: 14px; gap: 4px; }
   #shp-root .planets { gap: 8px; }
-  #shp-root .qRow, #shp-root .qHead { grid-template-columns: minmax(142px,1.1fr) minmax(144px,1fr) 60px 110px 68px; }
   #shp-root .qRow { font-size: 13px; }
-  #shp-root .settings { grid-template-columns: 1fr; }
   #shp-root .choice { padding: 12px 8px; }
 }
 
@@ -162,17 +173,18 @@
   #shp-root .worldPicker { display: flex; flex: 1; }
   #shp-root #shp-worldIcon { position: absolute; top: 7px; left: 8px; pointer-events: none; }
   #shp-root #shp-mobileWorld { padding-left: 44px; }
-  #shp-root .settings { grid-template-columns: minmax(0,.84fr) minmax(0,1.16fr); }
   #shp-root .choice { padding: 12px; gap: 12px; }
   #shp-root .queueTop { flex-wrap: wrap; gap: 12px; }
   #shp-root .qHead { display: none; }
-  #shp-root .qRow { grid-template-columns: minmax(0,1fr) auto; grid-template-areas: 'model tools' 'mode qty' 'cadence cadence'; padding: 12px 0; gap: 4px 12px; }
+  #shp-root .qRow { grid-template-columns: minmax(0,1fr) auto; grid-template-areas: 'model tools' 'mode qty'; padding: 12px 0; gap: 4px 12px; }
   #shp-root .qRow>b { font-size: 16px; grid-area: model; }
   #shp-root .qRow .qty { text-align: right; grid-area: qty; }
   #shp-root .qRow .qty:before { content: "× "; }
   #shp-root .qRow .mode { grid-area: mode; font-size: 14px; }
   #shp-root .qRow .rowActions { grid-area: tools; }
-  #shp-root .qRow .cadence { grid-area: cadence; margin-left: 24px; }
+  #shp-root .launch { flex-direction: column; align-items: stretch; }
+  #shp-root #shp-run { min-width: 0; }
+  #shp-root .assemblyRow { grid-template-columns: minmax(0,1fr) 136px 84px; padding: 8px 0; gap: 4px 8px; }
   #shp-root .rowActions .plain { min-height: 40px; min-width: 40px; }
   #shp-root .rowActions .yard-icon { width: 18px; height: 18px; }
   #shp-root .toggle { min-height: 32px; }
@@ -183,14 +195,14 @@
 @container chantier (max-width:420px) {
   #shp-root .choice .yard-icon { width: 20px; height: 20px; }
   #shp-root .choice { gap: 8px; }
-  #shp-root .settings { gap: 8px; }
+  #shp-root .assemblyRow { grid-template-columns: minmax(0,1fr) 84px; }
+  #shp-root .assemblyRow b { grid-column: 1/-1; }
+  #shp-root .assemblyRow .qty { text-align: left; }
   #shp-root #shp-qtyLabel { font-size: 13px; }
-  #shp-root #shp-cycle { font-size: 14px; padding-left: 8px; padding-right: 24px; }
   #shp-root .picker .yard-icon { right: 8px; }
 }
 
 @container chantier (max-width:309px) {
-  #shp-root .settings { grid-template-columns: minmax(0,1fr); }
   #shp-root .queueTop h3 { font-size: 18px; }
   #shp-root .choice .yard-icon { display: none; }
 }
@@ -267,7 +279,6 @@
 #shp-root .priceLine b { font: 600 14px var(--font-mono); overflow-wrap: anywhere; }
 #shp-root .priceLine span:last-child { color: var(--accent); }
 #shp-root .queueCrew { gap: 8px; border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; color: var(--signal); font-weight: 600; flex-wrap: wrap; }
-#shp-root .queueCrew small { margin-left: auto; }
 #shp-root #shp-vQty { max-width: 58%; text-align: right; }
 #shp-root #shp-priceList, #shp-root #shp-crewList, #shp-root .short { table-layout: fixed; }
 #shp-root #shp-priceList th:first-child { width: 25%; }
@@ -292,7 +303,6 @@
   #shp-root .priceLine b { font-size: 13px; }
   #shp-root .choice { padding: 8px; }
   #shp-root .priceLine>span { flex: 0 1 18%; }
-  #shp-root .queueCrew small { margin-left: 0; }
   #shp-root .actions .mainButton { min-width: 180px; }
 }
 
@@ -353,9 +363,7 @@
   #shp-root .priceLine>strong { grid-column: 1/-1; }
   #shp-root .priceLine>span { text-align: left; }
   #shp-root .priceLine b { font-size: 13px; }
-  #shp-root .queueCrew small { margin: 0; }
   #shp-root .queueCrew { display: grid; grid-template-columns: 16px 1fr; font-size: 13px; }
-  #shp-root .queueCrew small { grid-column: 1/-1; }
 }
 
 @container chantier (max-width:332px) {

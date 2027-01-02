@@ -185,7 +185,7 @@
       ...levels.map((lv) => el("td", {}, levelBox(t, lv))),
       el("td", {}, box(t, "reroll", "Actualiser"))), t);
     const neverRow = (t) => el("tr", {}, el("td", {}, el("strong", { textContent: t.title })),
-      el("td", { className: "quest-none", textContent: t.never_accepted ? "dépend du hasard" : "pas de fonction du bot" }), el("td", {}, box(t, "reroll", "Actualiser")));
+      el("td", { className: "quest-none", textContent: t.never_accepted ? "lancement manuel du chantier" : "pas de fonction du bot" }), el("td", {}, box(t, "reroll", "Actualiser")));
     $("quests-list").replaceChildren(
       el("div", { className: "quest-block" },
         el("h3", { textContent: `Thèmes que le bot peut faire (${automated.length})` }),

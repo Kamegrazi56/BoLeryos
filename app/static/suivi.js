@@ -52,6 +52,8 @@ for (const id of ["log-details", "log-level", "log-feature"]) $(id).addEventList
 async function loadFeatures() {
   try {
     const { features } = await (await fetch("/api/features")).json();
+    // Les lancements manuels restent filtrables dans le journal après le retrait du minuteur.
+    features.push({id: "ships", label: "Construction vaisseaux"});
     const showTest = localStorage.getItem("boleryos.showTest") === "1";
     const select = $("log-feature");
     for (const f of features) {

@@ -1,6 +1,5 @@
 """Chantier spatial : lignes « élément + mode + quantité + planètes » (Assemblages et Composants), enregistrement et API."""
 
-import asyncio
 from dataclasses import replace
 
 import pytest
@@ -178,9 +177,10 @@ def test_api_refuses_bad_lists_in_french_and_checks_the_origin(api):
     assert api.post("/api/models/scan", headers={"Origin": "http://evil.example"}).status_code == 403
 
 
-def test_single_shipbuilding_timer_and_empty_file(api):
+def test_neither_shipbuilding_mode_can_be_enabled_in_the_loop(api):
     ids = [f.id for f in FEATURES]
-    assert "components" not in ids and ids.index("populations") < ids.index("ships") < ids.index("test")
-    feature = next(f for f in FEATURES if f.id == "ships")
-    assert feature.label == "Construction vaisseaux"
-    assert "rien à faire" in asyncio.run(feature.run(api.app.state.bot))
+    for mode in ("ships", "components"):
+        assert mode not in ids
+        timer = {"enabled": True, "min_minutes": 1, "max_minutes": 2}
+        assert api.put("/api/features/" + mode, json=timer).status_code == 404
+    assert not api.get("/api/shipbuilding").json()["queue"]

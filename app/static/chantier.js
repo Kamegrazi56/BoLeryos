@@ -14,6 +14,8 @@
   const currentDraft = () => editing?.line ?? selection;
   const selected = () => report.planets.find(p => p.name === current);
   const orders = name => state.queue.filter(row => row.planet === name);
+  const visible = rows => $("all").checked ? rows : rows.filter(row => row.planet === current);
+  const ready = row => !row.pending && !row.stale;
   const partial = row => Object.keys(row.remaining).length > 0;
   const sum = values => values.reduce((a, b) => a + b, 0n);
   const totals = lines => resources.map((_, j) => sum(lines.map(line => line[j])));
@@ -96,7 +98,6 @@
     $("unitPrice").textContent = parts ? "Pour 1 vaisseau" : "Par vaisseau";
     $("lotPrice").textContent = n ? "Lot de " + fmt(n) : "Lot";
     $("priceTitle").textContent = parts ? "Coût des pièces" : "Coût de construction";
-    $("source").textContent = draft.repeat ? "Par passage" : "Prix au scan";
     $("resourceRows").replaceChildren(...resources.map((r, j) =>
       rowOf(r, [one[j], batch?.[j]], [], ["iron", "crystal", "ether"][j])));
     $("resourceFoot").replaceChildren(rowOf("Total", [sum(one), batch && sum(batch)]));
@@ -242,8 +243,7 @@
     const alert = ships.length && warn;
     const staff = node("div", "queueCrew " + (alert ? "lack" : "enough"));
     const label = ships.length ? message : "Pièces seules, aucun équipage requis";
-    staff.append(icon(alert ? "triangle-alert" : "check"), node("span", "", label),
-      node("small", "", "Chaque demande compte une fois, même si elle se répète."));
+    staff.append(icon(alert ? "triangle-alert" : "check"), node("span", "", label));
     block.append(priceLine, staff);
     return block;
   }
@@ -257,6 +257,17 @@
     return "Reste à lancer · " + items.join(", ");
   }
 
+  function rowButton(row, code, label, action) {
+    const button = node("button", "plain " + code);
+    button.type = "button";
+    button.title = label;
+    button.setAttribute("aria-label", label + " · " + row.name + " sur " + row.planet);
+    button.disabled = saving || state.running;
+    button.append(icon(code));
+    button.onclick = () => action(row);
+    return button;
+  }
+
   function queueRow(row) {
     const parts = row.mode === "parts";
     const line = node("div", "qRow" + (row.id === editing?.id ? " editing" : ""));
@@ -266,20 +277,29 @@
     const type = node("span", "mode" + (parts ? " compo" : ""));
     type.append(icon(parts ? "boxes" : "rocket"), parts ? "Composants seuls" : "Construction directe");
     const qty = node("span", "qty", fmt(row.qty));
-    const frequency = node("span", "cadence", row.repeat ? "À chaque passage" : "Une seule fois");
     const tools = node("div", "rowActions");
-    for (const [code, label, action] of [["pencil", "Modifier", edit], ["trash", "Supprimer", remove]]) {
-      const button = node("button", "plain " + code);
-      button.type = "button";
-      button.title = label + " la demande";
-      button.setAttribute("aria-label", label + " " + row.name + " sur " + row.planet);
-      button.disabled = saving || state.running || (code === "pencil" && Boolean(note));
-      button.append(icon(code));
-      button.onclick = () => action(row);
-      tools.append(button);
-    }
-    line.append(title, type, qty, frequency, tools);
+    const pencil = rowButton(row, "pencil", "Modifier la demande", edit);
+    if (note) pencil.disabled = true;
+    tools.append(pencil, rowButton(row, "trash", "Supprimer la demande", remove));
+    line.append(title, type, qty, tools);
     return line;
+  }
+
+  function launchControl() {
+    const button = $("run");
+    const all = $("all").checked;
+    const rows = visible(state.queue);
+    const busy = saving || state.running;
+    button.disabled = busy || !!editing || !rows.some(ready);
+    button.replaceChildren(icon(busy ? "loader-circle" : "rocket"),
+      busy ? "Lancement en cours…" : all ? "Lancer toutes les files" : "Lancer la file");
+    const where = all ? "des planètes affichées" : "de " + current;
+    let hint = "Un seul passage avec les ressources " + where + ". Le solde attendra un nouveau clic.";
+    if (!rows.length) hint = "Ajouter une demande ne lance aucune production.";
+    else if (editing) hint = "Enregistrez ou annulez la modification avant de lancer la file.";
+    else if (!rows.some(ready)) hint = "Vérifiez les demandes en attente avant de continuer.";
+    else if (!rows.every(ready)) hint += " Les demandes à vérifier restent en attente.";
+    $("runHint").textContent = hint;
   }
 
   function renderQueues() {
@@ -295,7 +315,7 @@
       const group = node("div", "queueGroup");
       if (all) group.append(el("div", {className: "planetTitle"}, orb(name), name));
       const header = node("div", "qHead");
-      for (const text of ["Modèle", "Production", "Quantité", "Fréquence", ""]) header.append(node("span", "", text));
+      for (const text of ["Modèle", "Production", "Quantité", ""]) header.append(node("span", "", text));
       group.append(header, ...rows.map(queueRow), queueTotals(rows, name));
       target.append(group);
     }
@@ -303,6 +323,62 @@
     $("count").textContent = count;
     if (!count) target.append(node("p", "empty", all ? "Aucune demande sur vos planètes." :
       "Aucune demande sur " + current + ". Choisissez un modèle et ajoutez un lot."));
+    launchControl();
+    renderAssemblies();
+  }
+
+  function renderAssemblies() {
+    const target = $("assemblies");
+    const rows = visible(state.assemblies);
+    const total = sum(rows.map(row => BigInt(row.qty)));
+    $("assemblyCount").textContent = total ? fmt(total) + (total === 1n ? " vaisseau" : " vaisseaux") : "";
+    target.replaceChildren();
+    if (!rows.length) {
+      const where = $("all").checked ? "" : " sur " + current;
+      target.append(node("p", "empty", "Aucun vaisseau à assembler" + where + "."));
+      return;
+    }
+    for (const name of new Set(rows.map(row => row.planet))) {
+      const group = node("div", "queueGroup");
+      group.append(el("div", {className: "planetTitle"}, orb(name), name));
+      for (const row of rows.filter(row => row.planet === name)) group.append(assemblyRow(row));
+      target.append(group);
+    }
+  }
+
+  function assemblyRow(row) {
+    const line = node("div", "assemblyRow");
+    const title = node("b", "", row.name);
+    if (row.stale) title.append(node("small", "", "Modèle ou planète modifiés · " + row.coords));
+    const qty = node("span", "qty", fmt(row.qty));
+    const tools = node("div", "rowActions");
+    tools.append(rowButton(row, "pencil", "Modifier la quantité à assembler", () => editAssembly(line, row)),
+      rowButton(row, "trash", "Supprimer du suivi", removeAssembly));
+    line.append(title, qty, tools);
+    return line;
+  }
+
+  function editAssembly(line, row) {
+    $("assemblyMsg").textContent = "";
+    const input = el("input", {type: "number", min: "1", max: "1000000000", step: "1", value: row.qty,
+      required: true, inputMode: "numeric", ariaLabel: "Reste à assembler · " + row.name + " sur " + row.planet});
+    const cancel = () => {
+      const original = assemblyRow(row);
+      line.replaceWith(original);
+      original.querySelector(".pencil").focus();
+    };
+    const submit = () => {
+      if (input.reportValidity()) saveAssembly(row, input.valueAsNumber);
+    };
+    input.onkeydown = event => {
+      if (event.key === "Escape") cancel();
+      if (event.key === "Enter") submit();
+    };
+    line.querySelector(".qty").replaceWith(input);
+    line.querySelector(".rowActions").replaceChildren(
+      rowButton(row, "check", "Enregistrer la quantité", submit), rowButton(row, "cancel", "Annuler", cancel));
+    input.focus();
+    input.select();
   }
 
   function renderWorlds() {
@@ -387,21 +463,19 @@
   function showDraft() {
     if ($("form").hidden) return;
     if (!models.has(selection?.model)) {
-      selection = {model: report.models[0].id, mode: "ship", qty: 1, repeat: false};
+      selection = {model: report.models[0].id, mode: "ship", qty: 1};
     }
     const draft = currentDraft();
     $("model").value = draft.model;
     $(draft.mode === "parts" ? "parts" : "direct").checked = true;
     $("qty").valueAsNumber = draft.qty;
-    $("cycle").value = draft.repeat ? "repeat" : "once";
     $("cancel").hidden = !editing;
     preview();
   }
 
   function read() {
     lastAdded = null;
-    const line = {model: $("model").value, mode: $("parts").checked ? "parts" : "ship",
-      qty: $("qty").valueAsNumber, repeat: $("cycle").value === "repeat"};
+    const line = {model: $("model").value, mode: $("parts").checked ? "parts" : "ship", qty: $("qty").valueAsNumber};
     if (editing) editing.line = line;
     else selection = line;
     $("formMsg").hidden = true;
@@ -415,10 +489,11 @@
     editing = null;
     lastAdded = null;
     if (row) {
-      const {id, model, mode, qty, repeat} = row;
-      editing = {id, original: JSON.stringify(row), line: {model, mode, qty, repeat}};
+      const {id, model, mode, qty} = row;
+      editing = {id, original: JSON.stringify(row), line: {model, mode, qty}};
     }
     $("formMsg").hidden = true;
+    clearResults();
     renderWorlds();
     showDraft();
     renderQueues();
@@ -440,8 +515,8 @@
     $("start").textContent = report ? "Aucun modèle trouvé. Créez un modèle dans le jeu puis relancez le scan." :
       "Scannez les modèles pour consulter les coûts et les équipages de chaque planète.";
     $("form").hidden = !any;
-    $("list").hidden = !any && !state.queue.length;
-    $("planets").hidden = !any;
+    const empty = !report || (!any && !state.queue.length && !state.assemblies.length);
+    for (const section of ["list", "planets", "assembly"]) $(section).hidden = empty;
     $("scanState").textContent = "Aucun relevé du chantier.";
     if (!report) return;
     const when = new Date(report.scanned_at * 1000).toLocaleString("fr-FR", {dateStyle: "short", timeStyle: "short"});
@@ -456,16 +531,20 @@
       editing = null;
       tell("Le modèle ou la demande a changé. Modification annulée. Vérifiez la file.", true);
     }
-    if (state.queue.some(row => !report.planets.some(p => p.name === row.planet))) $("all").checked = true;
     $("model").replaceChildren(...report.models.map(m => new Option(m.name, m.id)));
     renderWorlds();
     showDraft();
     renderQueues();
   }
 
-  function tell(message, failed = false) {
-    $("msg").textContent = message;
-    $("msg").className = failed ? "error" : "ok";
+  function tell(message, failed = false, target = "msg") {
+    $(target).textContent = message;
+    $(target).className = failed ? "error" : "ok";
+  }
+
+  function clearResults() {
+    $("assemblyMsg").textContent = "";
+    $("runMsg").textContent = "";
   }
 
   async function request(url, options = {}) {
@@ -496,6 +575,7 @@
     $("scan").disabled = value;
     $("form").inert = value;
     $("list").inert = value;
+    $("assembly").inert = value;
     $("planets").inert = value;
   }
 
@@ -503,6 +583,7 @@
     version++;
     lock(true);
     tell("");
+    clearResults();
     $("scan").replaceChildren(icon("loader-circle"), "Scan en cours…");
     try {
       const data = await request(api + "/scan", {method: "POST"});
@@ -516,29 +597,56 @@
     }
   }
 
-  async function save(change, success) {
+  async function save(change, success, path = "") {
+    if (saving || state.running) return;
     version++;
     lock(true);
     $("formMsg").hidden = true;
+    clearResults();
     tell("");
+    const run = path === "/run";
+    const target = run ? "runMsg" : path ? "assemblyMsg" : "msg";
+    if (run) launchControl();
     try {
-      const data = await request(api, {method: "PUT", headers: {"Content-Type": "application/json"},
+      const data = await request(api + path, {method: run ? "POST" : "PUT", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({revision: state.revision, ...change})});
-      if (editing && change.id === editing.id) {
+      if (!path && editing && change.id === editing.id) {
         if (change.line) selection = editing.line;
         editing = null;
       }
-      lastAdded = change.line ? change.id ?? data.queue.at(-1)?.id : null;
+      if (path !== "/assembly") lastAdded = change.line ? change.id ?? data.queue.at(-1)?.id : null;
       lock(false);
       display(data);
-      tell(success);
+      tell(data.result || success, false, target);
+      if (run && data.queue.some(row => change.ids.includes(row.id))) $(target).className = "warn";
     } catch (error) {
-      tell(error.message, true);
-      $("formMsg").textContent = error.message;
-      $("formMsg").hidden = false;
+      const message = error instanceof TypeError || error instanceof SyntaxError ?
+        "Réponse indisponible. Vérifiez le chantier avant de réessayer." : error.message;
+      tell(message, true, target);
+      if (!path) {
+        $("formMsg").textContent = message;
+        $("formMsg").hidden = false;
+      }
       lock(false);
       await refresh();
+      if (run) launchControl();
     }
+  }
+
+  function launch() {
+    if ($("run").disabled || editing) return;
+    const ids = visible(state.queue).filter(ready).map(row => row.id);
+    if (ids.length) save({ids}, "", "/run");
+  }
+
+  function saveAssembly(row, qty) {
+    const message = qty === null ? "Ligne retirée du suivi." : "Quantité à assembler mise à jour sur " + row.planet + ".";
+    save({id: row.id, qty}, message, "/assembly");
+  }
+
+  function removeAssembly(row) {
+    if (confirm("Retirer « " + row.name + " » du suivi sur " + row.planet +
+        " ? La file et les pièces dans le jeu resteront intactes.")) saveAssembly(row, null);
   }
 
   function remove(row) {
@@ -560,7 +668,8 @@
   $("scan").onclick = scan;
   $("mobileWorld").onchange = () => choose($("mobileWorld").value);
   $("cancel").onclick = () => choose(current);
-  $("all").onchange = renderQueues;
+  $("all").onchange = () => { clearResults(); renderQueues(); };
+  $("run").onclick = launch;
   document.getElementById("tab-ships").addEventListener("outil-selectionne", refresh);
   refresh();
   setInterval(refresh, 5000);

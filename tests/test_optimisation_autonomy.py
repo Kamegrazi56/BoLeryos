@@ -202,12 +202,12 @@ def test_global_switch_and_individual_takeovers_survive_restart(make_client, tmp
         bot.populations.replace({"queue": [{"population": "mineur", "mode": "fixed", "amount": 36}]})
         before = [s.get() for s in (bot.constructions, bot.researches, bot.populations)]
         timer = {"min_minutes": 5, "max_minutes": 15, "enabled": True}
-        for fid in [*DOMAINS, "ships"]:
+        for fid in [*DOMAINS, "devices"]:
             client.put("/api/features/" + fid, json=timer).raise_for_status()
         body = {"enabled": True, "revision": 0}
         pilot = client.put(URL + "/settings", json=body).json()
         assert pilot["domains"] == DOMAINS and not any(pilot["features"].values())
-        assert bot.scheduler.store.get("ships")["enabled"]
+        assert bot.scheduler.store.get("devices")["enabled"]
         next_lab = bot.scheduler._runtime[LAB].next_at
         client.put("/api/features/" + BUILD, json={"enabled": True}).raise_for_status()
         assert bot.scheduler._runtime[LAB].next_at == next_lab

@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-import time
 
 from playwright.async_api import Error as BrowserError
 from playwright.async_api import TimeoutError as BrowserTimeout
 from pydantic import ValidationError
 
+from . import log_context
 from .api_engine import UNIT_IDS, _kind
 from .components import COMPONENT_LABELS
 from .economy_state import PART_IDS, integer, queue_lines
+from .engine import describe_unsupported
 from .fleet_calculator import SCAN
 from .planets import GameUiError, Interrupted
 from .quantity_pass import LaunchCheck
-from .shipbuilding import Change, Order, Orders, WorkshopStore, YardReport
+from .shipbuilding import AssemblyChange, Change, Launch, Order, Orders, WorkshopStore, YardReport
 from .shipyard import ComponentPass, ShipPass
 
 STAFF_MAX_AGE = 5 * 60
@@ -56,8 +57,6 @@ class Workshop:
         self.running = False
         self.ships: ShipPass = bot.shipper
         self.parts = ComponentPass(bot, bot.components)
-        # Les deux modes dépendent du même interrupteur, y compris en cas de débit incertain.
-        self.parts.feature_id = "ships"
 
     def scope(self) -> str:
         return self.bot.supervisor._scope()
@@ -65,11 +64,12 @@ class Workshop:
     def payload(self) -> dict:
         data = self.store.read(self.scope())
         payload = data.model_dump()
-        for row, order in zip(payload["queue"], data.queue):
-            row["stale"] = not data.report or not order.matches(data.report)
+        for key, lots in (("queue", data.queue), ("assemblies", data.assemblies)):
+            for row, lot in zip(payload[key], lots):
+                row["stale"] = not data.report or not lot.matches(data.report)
         return {**payload, "persistent": self.store.persistent, "running": self.running}
 
-    def change(self, change: Change) -> None:
+    def change(self, change: Change | AssemblyChange) -> None:
         if self.running:
             raise ValueError("Le chantier est occupé. Réessayez après le passage.")
         scope = self.scope()
@@ -137,67 +137,72 @@ class Workshop:
             ], source)
         return data
 
-    async def run_pass(self) -> str:
+    async def run_once(self, launch: Launch) -> str:
+        """Traiter uniquement les lignes affichées au clic, dans l'ordre enregistré."""
+        if self.running:
+            raise ValueError("Un lancement est déjà en cours.")
+        if not self.bot.engine.supports("ships"):
+            raise ValueError(describe_unsupported(self.bot.engine, "Construction vaisseaux"))
+        scope = self.scope()
+        data = self.store.read(scope)
+        data.check_revision(launch.revision)
+        ids = set(launch.ids)
+        if len(ids) != len(launch.ids) or not ids.issubset(row.id for row in data.queue):
+            raise ValueError("Vérifiez les demandes à lancer. La sélection est invalide.")
         self.running = True
         try:
-            scope = self.scope()
-            if not self.store.read(scope).queue:
-                return "aucune demande, rien à faire"
-            data = await self.scan(scope, "passage")
-            return await self._process(scope, data)
-        except (GameUiError, Interrupted, ValueError, OSError) as exc:
-            self.bot.log(f"Construction vaisseaux · arrêt du passage ({exc}).", "warn", event=True, kind="failure")
-            return f"passage interrompu ({exc})"
+            with log_context.for_feature("ships"):
+                data = await self.scan(scope, "lancement")
+                result = await self._process(scope, data, ids)
+                self.bot.log(f"Construction vaisseaux · {result}", event=True)
+                return result
+        except BrowserError:
+            raise GameUiError("Le navigateur a interrompu le lancement. Vérifiez le chantier.") from None
         finally:
             self.running = False
 
-    async def _process(self, scope: str, data: Orders) -> str:
+    async def _process(self, scope: str, data: Orders, ids: set[str]) -> str:
         report = data.report
         if not report:
             raise GameUiError("aucun relevé du chantier")
         launched = 0
         paused = 0
-        for order in list(data.queue):
+        for order in [row for row in data.queue if row.id in ids]:
             if order.pending or not order.matches(report):
                 reason = "lancement à vérifier" if order.pending else "modèle ou planète modifiés"
                 self.bot.log(f"{order.name} sur {order.planet} en attente · {reason}.", "warn", event=True)
                 paused += 1
                 continue
             launched += await self._order(scope, data, order, report)
-        if not data.queue:
-            self.bot.scheduler.update("ships", {"enabled": False})
-            return f"{launched} lancement(s), file terminée, fonctionnalité désactivée"
-        return f"{launched} lancement(s), {len(data.queue)} demande(s) en file dont {paused} à vérifier"
+        remaining = sum(row.id in ids for row in data.queue)
+        result = "1 lancement confirmé." if launched == 1 else f"{launched} lancements confirmés."
+        if not launched:
+            result = "Aucun lancement confirmé."
+        if not remaining:
+            return f"{result} Toutes les demandes sélectionnées ont été lancées."
+        rest = "1 demande reste" if remaining == 1 else f"{remaining} demandes restent"
+        check = f", dont {paused} à vérifier" if paused else ""
+        return f"{result} {rest} en file{check}. Consultez le journal avant de réessayer."
 
     async def _order(self, scope: str, data: Orders, order: Order, report: YardReport) -> int:
         worker = self.parts if order.mode == "parts" else self.ships
         planet = order.planet
         labels = {c.id: COMPONENT_LABELS.get(PART_IDS.get(c.id), c.name) for c in report.components}
-        remaining = dict(order.remaining or order.needs())
         launched = 0
         await worker._open_yard()
         await worker._select_planet(planet)
         await worker._settle(planet, worker._cards_signature)
-        for key, amount in list(remaining.items()):
+        # Le solde enregistré protège chaque ligne contre un second achat. Le délai
+        # des boucles automatiques bloquerait deux lots distincts avec la même pièce.
+        for key, amount in (order.remaining or order.needs()).items():
             label = labels[key] if order.mode == "parts" else order.name
-            if worker._cooldown.get((planet, label), 0) > time.monotonic():
-                continue
             line = {"item": label, "mode": "fixed", "amount": amount}
             check = await self._launch_check(scope, data, order, key, label)
             if not await worker._line(planet, line, check):
                 continue
             if not worker._verified:
                 raise GameUiError(f"lancement à vérifier pour {order.pending} sur {planet}, lot suspendu")
-            remaining[key] -= worker._last_qty
-            if not remaining[key]:
-                del remaining[key]
-            order.pending = ""
-            order.remaining = remaining
-            if not remaining:
-                data.queue.remove(order)
-                if order.repeat:
-                    # Les autres lots qui utilisent la même pièce doivent aussi pouvoir passer.
-                    data.queue.append(order)
+            data.confirm(order, key, worker._last_qty)
             self.store.save(scope, data)
             launched += 1
         await worker._remember(planet, worker._cards_signature)

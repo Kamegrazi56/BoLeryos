@@ -63,10 +63,6 @@ async def _run_populations(bot) -> str:
     return await bot.recruiter.run_pass()
 
 
-async def _run_ships(bot) -> str:
-    return await bot.workshop.run_pass()
-
-
 async def _run_devices(bot) -> str:
     return await bot.device_producer.run_pass()
 
@@ -134,7 +130,6 @@ FEATURES: tuple[Feature, ...] = (
     Feature("researches", "Recherches du Laboratoire", "Lance les recherches de la liste (onglet Recherches), dans l'ordre de priorité, jusqu'au niveau voulu : clique sur « Rechercher » sur la planète chargée des recherches et dépense ses ressources. Une seule recherche à la fois. Le bot lit l'heure de fin donnée par le jeu et repasse à ce moment-là ; le minuteur sert de contrôle quand aucune recherche n'est en cours.", _run_researches,
             timer_label="Contrôler toutes les", next_due=lambda bot: bot.researcher.next_due(), needs_loop=lambda bot: bot.researcher.needs_loop()),
     Feature("populations", "Recrutement de population", "Recrute les populations de la liste (onglet Population) : quantité fixe ou MAX à chaque passage, ou effectif à atteindre, population par population et planète par planète. Clique sur « Recruter » et dépense les ressources de la planète.", _run_populations),
-    Feature("ships", "Construction vaisseaux", "Construit les modèles choisis ou uniquement leurs composants sur chaque planète. Les lots dépensent les ressources du chantier. Le bilan d’équipage est indicatif.", _run_ships),
     Feature("devices", "Appareils spécialisés", "Produit les appareils spécialisés de la liste (onglet Appareils spé) : quantité à produire (à chaque passage ou une seule fois) ou quantité minimum à garder sur la planète, sur toutes les planètes, une seule ou plusieurs. Clique sur « Lancer » (page Appareils spécialisés) et dépense les ressources de la planète.", _run_devices),
     Feature("explorations", "Explorations", "Envoie des explorations (onglet Exploration) vers la brèche la plus proche de chaque planète choisie : Piliers ou Flotte, modèle du jeu ou quantités, copies et durée au choix. Relève brèches et modèles une fois par jour, respecte les quotas quotidien et d'explorations actives, et saute une planète à qui il manque quelque chose. Le bot lit l'heure de retour de chaque exploration en cours (retards compris) et repasse au plus proche retour ; le minuteur sert de contrôle quand il ne peut pas s'y fier.", _run_explorations,
             timer_label="Contrôler toutes les", next_due=lambda bot: bot.explorer.next_due(), needs_loop=lambda bot: bot.explorer.needs_loop()),
@@ -147,7 +142,7 @@ FEATURES: tuple[Feature, ...] = (
             self_timed=True, next_due=lambda bot: bot.miner.next_due()),
     Feature("alliance_tokens", "Dons de jetons d'alliance", "Donne vos jetons d'alliance (onglet Alliance : tous, 1 ou 2 à chaque passage) à la technologie marquée « priorité de dons de l'alliance ». Ne donne rien si aucune technologie n'est prioritaire ; ne change jamais la priorité. Un jeton revient environ toutes les 2 h (6 au plus).", _run_alliance_tokens,
             timer_label="Donner des jetons toutes les"),
-    Feature("quests", "Quêtes quotidiennes", "Gère les quêtes quotidiennes (Missions › Quêtes), sans réglage : récupère les quêtes réussies, accepte celles que vos fonctionnalités activées font avancer (Fouilles, Forages, Explorations, Constructions, Recherches, Population, Vaisseaux et composants, dons d'alliance) et actualise les autres tant qu'il reste des actualisations du jour. Respecte les limites du jeu : 5 acceptations, 3 actualisations, 2 cartes occupées. N'attaque, ne pille et n'échange jamais pour remplir une quête.", _run_quests,
+    Feature("quests", "Quêtes quotidiennes", "Gère les quêtes quotidiennes (Missions › Quêtes), sans réglage : récupère les quêtes réussies, accepte celles que vos fonctionnalités activées font avancer (Fouilles, Forages, Explorations, Constructions, Recherches, Population, dons d'alliance) et actualise les autres tant qu'il reste des actualisations du jour. Respecte les limites du jeu : 5 acceptations, 3 actualisations, 2 cartes occupées. N'attaque, ne pille et n'échange jamais pour remplir une quête.", _run_quests,
             timer_label="Contrôler les quêtes toutes les", next_due=lambda bot: bot.quest_pass.next_due(), needs_loop=lambda bot: bot.quest_pass.needs_loop()),
     Feature("pillars", "Piliers programmés", "Ouvre ou ferme les Piliers des planètes aux dates et heures programmées (onglet Piliers) : le bot clique 1 h avant l'heure voulue (le changement prend 1 h dans le jeu) et confirme. Un changement qu'il n'a pas pu faire avec plus d'1 h de retard (bot sur OFF…) est abandonné. Ne touche jamais au champ de force.", _run_pillars,
             self_timed=True, next_due=lambda bot: bot.pillar.next_due()),
