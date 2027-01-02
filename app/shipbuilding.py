@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from pathlib import Path
 from typing import Annotated, Literal
@@ -18,13 +19,29 @@ from .quantities import MAX_AMOUNT, MAX_LINES
 from .quest_seen import write_json
 
 Positive = Annotated[int, Field(strict=True, gt=0, le=MAX_AMOUNT)]
+SHIP_IMAGE = re.compile(
+    r"(?:(?:https://(?:www\.)?aleryos\.com)?/|\./)?"
+    r"(ships/(?:[\w-]+/)*[\w.-]+\.(?:webp|png|jpe?g|avif|gif))",
+    re.ASCII | re.IGNORECASE,
+)
 
 
 class YardModel(Component):
     hull: Label
     role: str = ""
+    imageUrl: str | None = None
     crew: dict[Label, Amount] | None = None
     parts: dict[Label, Positive] = Field(min_length=1)
+
+    @field_validator("imageUrl", mode="before")
+    @classmethod
+    def public_image(cls, value: object) -> str | None:
+        """Seul le catalogue public du jeu peut fournir une image, y compris après relecture du disque."""
+        if not isinstance(value, str) or len(value) > 2048:
+            return None
+        path = value.strip().partition("?")[0].partition("#")[0]
+        match = SHIP_IMAGE.fullmatch(path)
+        return "https://aleryos.com/" + match[1] if match else None
 
 
 class YardPlanet(BaseModel):

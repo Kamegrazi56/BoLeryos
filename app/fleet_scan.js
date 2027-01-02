@@ -65,9 +65,12 @@ async (mode = "calculator") => {
       }
       const {cost, baseTime} = model.stats;
       if (workshop) {
+        // Une fiche répétée peut omettre l'image. Une différence visuelle ne change pas la recette.
+        const image = typeof model.imageUrl === "string" ? model.imageUrl.trim().split(/[?#]/, 1)[0] : "";
         const design = {
           id: model.id, name: model.name, cost: prices(cost), parts: Object.fromEntries(counts),
           crew: crew(model.stats.crewReq), hull: parts.infra, role: model.role ?? "",
+          imageUrl: (p === planet && image) || previous?.imageUrl || image || null,
         };
         if (previous && (previous.name !== design.name || previous.hull !== design.hull ||
             !sameCounts(previous.parts, design.parts) || !sameCounts(previous.crew, design.crew) ||

@@ -95,15 +95,16 @@
 #shp-root .actions { grid-area: actions; align-self: end; }
 #shp-root #shp-cancel { padding: 4px 12px; }
 #shp-root #shp-preview { grid-area: preview; align-self: stretch; border: var(--separator); border-radius: 8px; background: var(--soft); display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
-#shp-root .blueprint { position: relative; flex: 1; min-height: 144px; border-bottom: 1px solid var(--border-strong); background: radial-gradient(ellipse at 55% 60%,var(--accent-subtle),transparent 76%),var(--bg-base); }
+#shp-root .blueprint { position: relative; flex: 1; min-height: clamp(180px, 55cqw, 230px); border-bottom: 1px solid var(--border-strong); background: radial-gradient(ellipse at 55% 60%,var(--accent-subtle),transparent 76%),var(--bg-base); }
 #shp-root .ship-art { position: absolute; inset: 0; }
 #shp-root .ship-art svg { width: 100%; height: 100%; color: var(--accent); }
+#shp-root .ship-art img { width: 100%; height: 100%; padding-top: 36px; object-fit: contain; }
+#shp-root .ship-art img:not([hidden]) + svg { display: none; }
 #shp-root .blueprint>span { position: absolute; top: 12px; left: 16px; color: var(--text-secondary); font-size: 13px; font-weight: 600; }
 #shp-root .blueprint #shp-vQty { left: auto; right: 16px; font: 600 14px var(--font-mono); color: var(--accent); }
 #shp-root #shp-preview .solid, #shp-root #shp-preview .diagrams { transition: opacity .2s; }
 #shp-root #shp-preview.direct .diagrams { opacity: 0; }
 #shp-root #shp-preview.direct .solid { opacity: 1; }
-#shp-root .direct .blueprint { min-height: 144px; }
 #shp-root .queue { margin-top: 20px; border-top: 1px solid var(--border-strong); padding-top: 20px; }
 #shp-root .queueTop { margin-bottom: 12px; }
 #shp-root .toggle { font-size: 13px; color: var(--text-secondary); cursor: pointer; }

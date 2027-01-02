@@ -85,6 +85,92 @@ def test_scan_button_reads_eight_planets_from_the_game(ui, game, monkeypatch):
     assert not ui[1] and not game.actions()
 
 
+def test_ship_images_follow_the_selected_model_and_planet(ui, monkeypatch):
+    page, errors, _ = ui
+    requests = []
+
+    def serve(route):
+        requests.append((route.request.url, route.request.headers.get("referer")))
+        width = 300 if route.request.url.endswith("anode.webp") else 160
+        route.fulfill(content_type="image/svg+xml", body=f'<svg xmlns="http://www.w3.org/2000/svg" '
+                      f'width="{width}" height="120"><path fill="cyan" d="M0 5 L150 60 L0 115 L30 60Z"/></svg>')
+
+    page.route("https://aleryos.com/**", serve)
+    raw = deepcopy(REPORT)
+    a, b = raw["models"]
+    a["imageUrl"], b["imageUrl"] = "/ships/test/anode.webp", "/ships/test/autre.webp"
+    b["role"] = a["role"]
+    open_panel(ui, monkeypatch, raw)
+    image = page.locator("#shp-visual img")
+    expect(image).to_be_visible(timeout=2500)
+    expect(page.locator("#shp-visual svg")).to_be_hidden()
+    assert image.evaluate("el => el.naturalWidth") == 300
+    page.click("label:has(#shp-parts)")
+    page.fill("#shp-qty", "2")
+    assert requests == [("https://aleryos.com/ships/test/anode.webp", None)]
+    page.select_option("#shp-model", "autre")
+    expect(image).to_have_attribute("src", "https://aleryos.com/ships/test/autre.webp")
+    expect(image).to_be_visible()
+    assert image.evaluate("el => el.naturalWidth") == 160
+    page.set_viewport_size({"width": 320, "height": 900})
+    page.select_option("#shp-mobileWorld", EGIDE)
+    expect(image).to_have_attribute("src", "https://aleryos.com/ships/test/anode.webp")
+    expect(image).to_be_visible()
+    assert page.locator("#shp-root").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    page.select_option("#shp-mobileWorld", CONCORDE)
+    expect(image).to_have_attribute("src", "https://aleryos.com/ships/test/autre.webp")
+    assert not errors
+
+
+def test_ship_image_falls_back_and_recovers_on_a_new_scan(ui, monkeypatch):
+    page, errors, _ = ui
+    raw = deepcopy(REPORT)
+    raw["models"][0]["imageUrl"] = "/ships/test/absente.png"
+    url = "https://aleryos.com/ships/test/absente.png"
+    page.route(url, lambda route: route.fulfill(status=404))
+    with page.expect_response(url, timeout=4000):
+        open_panel(ui, monkeypatch, raw)
+    image, shape = page.locator("#shp-visual img"), page.locator("#shp-visual svg")
+    expect(image).to_be_hidden()
+    expect(shape).to_be_visible()
+    assert page.is_enabled("#shp-add")
+    page.unroute(url)
+    page.route(url, lambda route: route.fulfill(content_type="image/svg+xml",
+               body='<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"/>'))
+    page.click("#shp-scan")
+    expect(image).to_be_visible()
+    expect(shape).to_be_hidden()
+    page.set_viewport_size({"width": 390, "height": 900})
+    height = page.locator("#shp-visual").bounding_box()["height"]
+    page.select_option("#shp-model", "autre")
+    expect(shape).to_be_visible()
+    expect(image).to_have_count(0)
+    assert page.locator("#shp-visual").bounding_box()["height"] == height
+    assert not errors
+
+
+def test_ship_image_from_a_previous_selection_cannot_replace_the_new_one(ui, monkeypatch):
+    page, errors, _ = ui
+    raw = deepcopy(REPORT)
+    for model in raw["models"]:
+        model["imageUrl"] = "/ships/test/" + model["id"] + ".png"
+    pending = []
+    page.route("https://aleryos.com/ships/test/anode.png", lambda route: pending.append(route))
+    page.route("https://aleryos.com/ships/test/autre.png", lambda route: route.fulfill(
+        content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="72" height="48"/>'))
+    open_panel(ui, monkeypatch, raw)
+    expect(page.locator("#shp-visual svg")).to_be_visible()
+    page.select_option("#shp-model", "autre")
+    displayed = page.locator("#shp-visual img")
+    expect(displayed).to_be_visible()
+    pending[0].fulfill(content_type="image/svg+xml",
+                       body='<svg xmlns="http://www.w3.org/2000/svg" width="160" height="48"/>')
+    expect(displayed).to_have_attribute("src", "https://aleryos.com/ships/test/autre.png")
+    assert displayed.evaluate("el => el.naturalWidth") == 72
+    expect(page.locator("#shp-visual svg")).to_be_hidden()
+    assert not errors
+
+
 def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
     first, *others = REPORT["planets"]
     planet = {**first, "staff": {**first["staff"], "soldat": 10.875}}

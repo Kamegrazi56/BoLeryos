@@ -94,6 +94,51 @@ def test_scan_reads_game_formulas_and_dock_for_every_planet(game_client, game, y
     assert game_client.get(API).json() == data
 
 
+def test_scan_keeps_the_model_image_without_changing_the_order(game_client, game, yard_page):
+    def scan_with(images):
+        game_client.portal.call(yard_page.evaluate, """images => {
+          window.fleetState.planets.forEach((p,i) => { p.shipModels[0].imageUrl = images[i]; });
+        }""", images)
+        result = game_client.post(API + "/scan")
+        assert result.status_code == 200
+        return result.json()["report"]["models"][0]["imageUrl"]
+
+    assert scan_with([None, "/ships/default/ship-1.webp", ""]) == "https://aleryos.com/ships/default/ship-1.webp"
+    order = add(game_client)
+    chosen = "https://aleryos.com/ships/escadre/anode.webp"
+    assert scan_with([chosen, "/ships/default/ship-1.webp", None]) == chosen
+    data = game_client.get(API).json()
+    assert data["report"]["models"][0]["imageUrl"] == chosen
+    assert data["queue"] == [order] and not order["stale"]
+    assert scan_with([{}, None, ""]) is None
+    assert not game.actions()
+
+
+def test_workshop_images_are_optional_and_persist_without_private_parameters(tmp_path):
+    store = WorkshopStore(str(tmp_path))
+    data = store.read("univers-a")
+    raw = deepcopy(REPORT)
+    raw["models"][0]["imageUrl"] = "ships/default/ship-2.webp?test=confidentiel#essai"
+    data.report = YardReport.model_validate(raw)
+    store.save("univers-a", data)
+    saved = WorkshopStore(str(tmp_path)).read("univers-a")
+    assert saved.report.models[0].imageUrl == "https://aleryos.com/ships/default/ship-2.webp"
+    assert saved.report.models[1].imageUrl is None
+    assert "confidentiel" not in next(tmp_path.glob("shipbuilding-*.json")).read_text()
+
+
+@pytest.mark.parametrize("value", [
+    None, 12, "javascript:alert(1)", "//ailleurs.invalid/ships/a.webp", "http://localhost/ships/a.webp",
+    "https://aleryos.com.ailleurs.invalid/ships/a.png", "https://utilisateur@aleryos.com/ships/a.jpg",
+    "/ships/../api/a.png", "/ships/%2e%2e/a.webp", "data:image/svg+xml,test", "/ships/a.html",
+])
+def test_unusable_workshop_images_do_not_break_the_scan(value):
+    raw = deepcopy(REPORT)
+    raw["models"][0]["imageUrl"] = value
+    report = YardReport.model_validate(raw, context={"scan": True})
+    assert report.models[0].imageUrl is None
+
+
 def test_scan_counts_only_whole_personnel_and_keeps_unknowns(game_client, game, yard_page):
     game_client.portal.call(yard_page.evaluate, """() => {
       const [first, second, third] = window.fleetState.planets;

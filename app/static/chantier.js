@@ -333,6 +333,25 @@
     return model.hull.startsWith("infra_croiseur") ? 1 : 0;
   }
 
+  function showShip(model) {
+    const art = $("visual");
+    art.dataset.shape = shape(model);
+    const previous = art.querySelector("img");
+    if (previous && previous.src === model.imageUrl) return;
+    previous?.remove();
+    if (!model.imageUrl) return;
+
+    // Chaque chargement ne peut révéler que sa propre image, même après un changement rapide de modèle.
+    const image = new Image();
+    image.alt = "";
+    image.hidden = true;
+    image.referrerPolicy = "no-referrer";
+    image.onload = () => { image.hidden = false; };
+    image.onerror = () => { image.hidden = true; };
+    art.prepend(image);
+    image.src = model.imageUrl;
+  }
+
   function preview() {
     if ($("form").hidden) return;
     const draft = editing?.line ?? drafts.get(current);
@@ -350,7 +369,7 @@
     }
     $("preview").classList.toggle("direct", !parts);
     $("className").textContent = pieces.get(model.hull).name;
-    $("visual").dataset.shape = shape(model);
+    showShip(model);
     $("vQty").textContent = "× " + number(n);
     $("qty").setAttribute("aria-invalid", String(!n));
     $("minus").disabled = !n || n === 1;
@@ -411,6 +430,8 @@
 
   function display(data) {
     state = data;
+    // Un nouveau scan permet de retenter une image indisponible sans la redemander à chaque saisie.
+    if (report?.scanned_at !== data.report?.scanned_at) $("visual").querySelector("img[hidden]")?.remove();
     report = data.report;
     const any = report?.models.length;
     $("start").hidden = !!any;
