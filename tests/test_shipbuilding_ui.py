@@ -113,7 +113,7 @@ def test_scan_displays_seven_imgbb_images_and_one_catalogue_image(ui, game, monk
     assert not errors and not game.actions()
 
 
-def test_ship_images_follow_the_selected_model_and_planet(ui, monkeypatch):
+def test_ship_image_follows_the_model_across_planets(ui, monkeypatch):
     page, errors, _ = ui
     requests = []
 
@@ -142,11 +142,15 @@ def test_ship_images_follow_the_selected_model_and_planet(ui, monkeypatch):
     assert image.evaluate("el => el.naturalWidth") == 160
     page.set_viewport_size({"width": 320, "height": 900})
     page.select_option("#shp-mobileWorld", EGIDE)
-    expect(image).to_have_attribute("src", "https://aleryos.com/ships/test/anode.webp")
+    expect(image).to_have_attribute("src", "https://aleryos.com/ships/test/autre.webp")
     expect(image).to_be_visible()
     assert page.locator("#shp-root").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    page.select_option("#shp-model", "anode")
+    page.click("label:has(#shp-direct)")
     page.select_option("#shp-mobileWorld", CONCORDE)
-    expect(image).to_have_attribute("src", "https://aleryos.com/ships/test/autre.webp")
+    assert page.input_value("#shp-model") == "anode" and page.is_checked("#shp-direct")
+    expect(image).to_have_attribute("src", "https://aleryos.com/ships/test/anode.webp")
+    expect(image).to_be_visible()
     assert not errors
 
 
@@ -199,6 +203,72 @@ def test_ship_image_from_a_previous_selection_cannot_replace_the_new_one(ui, mon
     assert not errors
 
 
+def test_planet_switch_keeps_the_selection_and_targets_the_chosen_queue(ui, game, monkeypatch) -> None:
+    page = open_panel(ui, monkeypatch)
+    workshop = ui[2].state.bot.workshop
+    before = workshop.payload()
+    page.select_option("#shp-model", "autre")
+    page.click("label:has(#shp-parts)")
+    page.fill("#shp-qty", "5")
+    page.get_by_role("button", name=EGIDE).click()
+    expect(page.locator("#shp-queueTitle")).to_have_text("File de " + EGIDE)
+    assert page.input_value("#shp-model") == "autre" and page.is_checked("#shp-parts")
+    assert page.input_value("#shp-qty") == "5" and page.input_value("#shp-cycle") == "once"
+    assert numbers(page, "#shp-staffRows tr:first-child td:not(:last-child)") == [14, 0, 14, 2, 10]
+    assert numbers(page, "#shp-resourceFoot td") == [530, 2659]
+
+    page.fill("#shp-qty", "8")
+    page.select_option("#shp-cycle", "repeat")
+    page.get_by_role("button", name=CONCORDE).click()
+    assert page.input_value("#shp-model") == "autre" and page.is_checked("#shp-parts")
+    assert page.input_value("#shp-qty") == "8" and page.input_value("#shp-cycle") == "repeat"
+    assert numbers(page, "#shp-staffRows tr:first-child td:not(:last-child)") == [14, 10, 4, 2, 16]
+    assert numbers(page, "#shp-resourceFoot td") == [560, 4480]
+    assert workshop.payload() == before
+
+    page.get_by_role("button", name=EGIDE).click()
+    page.click("#shp-add")
+    expect(page.locator("#shp-queue .qRow")).to_have_count(1)
+    order, = workshop.payload()["queue"]
+    assert (order["planet"], order["model"], order["mode"], order["qty"], order["repeat"]) == (
+        EGIDE, "autre", "parts", 8, True)
+    page.get_by_role("button", name=CONCORDE).click()
+    expect(page.locator("#shp-queue .qRow")).to_have_count(0)
+    assert workshop.payload()["queue"] == [order]
+    assert not ui[1] and not game.actions()
+
+
+def test_switch_while_editing_carries_the_fields_without_moving_the_order(ui, game, monkeypatch) -> None:
+    page = open_panel(ui, monkeypatch)
+    workshop = ui[2].state.bot.workshop
+    page.click("#shp-add")
+    expect(page.locator("#shp-queue .qRow")).to_have_count(1)
+    original, = workshop.payload()["queue"]
+    page.fill("#shp-qty", "7")
+    page.click("#shp-queue .pencil")
+    page.fill("#shp-qty", "3")
+    page.click("#shp-cancel")
+    expect(page.locator("#shp-qty")).to_have_value("7")
+
+    page.click("#shp-queue .pencil")
+    page.select_option("#shp-model", "autre")
+    page.fill("#shp-qty", "5")
+    page.click("label:has(#shp-parts)")
+    page.select_option("#shp-cycle", "repeat")
+    page.set_viewport_size({"width": 390, "height": 900})
+    page.select_option("#shp-mobileWorld", EGIDE)
+    expect(page.locator("#shp-cancel")).to_be_hidden()
+    expect(page.locator("#shp-add")).to_have_text("Ajouter à la file")
+    assert page.input_value("#shp-model") == "autre" and page.is_checked("#shp-parts")
+    assert page.input_value("#shp-qty") == "5" and page.input_value("#shp-cycle") == "repeat"
+    assert workshop.payload()["queue"] == [original]
+    page.click("#shp-add")
+    expect(page.locator("#shp-queue .qRow")).to_have_count(1)
+    first, second = workshop.payload()["queue"]
+    assert first == original and second["planet"] == EGIDE and second["id"] != original["id"]
+    assert not ui[1] and not game.actions()
+
+
 def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
     first, *others = REPORT["planets"]
     planet = {**first, "staff": {**first["staff"], "soldat": 10.875}}
@@ -228,6 +298,9 @@ def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
     assert "Il manque 2 pilotes" in page.inner_text(".queueCrew")
     page.get_by_role("button", name=EGIDE).click()
     assert page.inner_text("#shp-verdict") == "Équipage suffisant"
+    assert page.is_checked("#shp-parts") and page.input_value("#shp-cycle") == "repeat"
+    assert numbers(page, "#shp-resourceFoot td") == [1511, 3025]
+    page.click("label:has(#shp-direct)")
     assert numbers(page, "#shp-resourceRows td:nth-child(2)") == [389644, 95295, 91161]
     assert not page.locator("#shp-queue .qRow").count()
     page.check("#shp-all")
@@ -237,6 +310,9 @@ def test_shipbuilding_cost_crew_and_planets(ui, monkeypatch):
     page.click("#shp-add")
     expect(page.locator(".queueCrew")).to_contain_text("Équipage suffisant")
     assert numbers(page, "#shp-outcome b") == [2, 1, 3]
+    page.get_by_role("button", name=EGIDE).click()
+    assert page.input_value("#shp-qty") == "1" and page.input_value("#shp-cycle") == "once"
+    assert numbers(page, "#shp-outcome b") == [0, 0, 1]
     page.reload()
     expect(page.locator("#shp-queue .qRow")).to_have_count(2)
     page.locator("#shp-queue .trash").first.click()
@@ -268,9 +344,15 @@ def test_shipbuilding_mobile_and_unknown_staff(ui, monkeypatch):
         page.set_viewport_size({"width": width, "height": 900})
         assert page.locator("#shp-root").evaluate("el => el.scrollWidth <= el.clientWidth + 1"), width
     page.select_option("#shp-mobileWorld", EGIDE)
-    assert page.is_checked("#shp-direct")
-    page.select_option("#shp-mobileWorld", CONCORDE)
     assert page.is_checked("#shp-parts") and page.input_value("#shp-qty") == "2"
+    page.fill("#shp-qty", "8")
+    page.select_option("#shp-mobileWorld", CONCORDE)
+    assert page.is_checked("#shp-parts") and page.input_value("#shp-qty") == "8"
+    expect(page.locator("#shp-queue .qty")).to_have_text("2")
+    for value, planet in [("0", EGIDE), ("", CONCORDE)]:
+        page.fill("#shp-qty", value)
+        page.select_option("#shp-mobileWorld", planet)
+        assert page.input_value("#shp-qty") == value and page.is_disabled("#shp-add")
     assert not ui[1]
 
 

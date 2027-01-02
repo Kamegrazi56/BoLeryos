@@ -9,9 +9,9 @@
     ["pilote", "Pilotes"], ["technicien", "Techniciens"], ["informaticien", "Informaticiens"],
     ["soldat", "Soldats"], ["scientifique", "Scientifiques"], ["ingenieur", "Ingénieurs"], ["mineur", "Mineurs"],
   ]);
-  const drafts = new Map();
-  let state, report, models, pieces, current, editing, lastAdded;
+  let state, report, models, pieces, current, selection, editing, lastAdded;
   let saving = false, reading = false, version = 0;
+  const currentDraft = () => editing?.line ?? selection;
   const selected = () => report.planets.find(p => p.name === current);
   const orders = name => state.queue.filter(row => row.planet === name);
   const partial = row => Object.keys(row.remaining).length > 0;
@@ -354,7 +354,7 @@
 
   function preview() {
     if ($("form").hidden) return;
-    const draft = editing?.line ?? drafts.get(current);
+    const draft = currentDraft();
     const model = models.get(draft.model);
     let n = Number.isSafeInteger(draft.qty) && draft.qty >= 1 && draft.qty <= 1e9 ? draft.qty : null;
     const parts = draft.mode === "parts";
@@ -386,13 +386,13 @@
 
   function showDraft() {
     if ($("form").hidden) return;
-    if (!models.has(drafts.get(current)?.model)) {
-      drafts.set(current, {model: report.models[0].id, planet: current, mode: "ship", qty: 1, repeat: false});
+    if (!models.has(selection?.model)) {
+      selection = {model: report.models[0].id, mode: "ship", qty: 1, repeat: false};
     }
-    const draft = editing?.line ?? drafts.get(current);
+    const draft = currentDraft();
     $("model").value = draft.model;
     $(draft.mode === "parts" ? "parts" : "direct").checked = true;
-    $("qty").value = draft.qty || "";
+    $("qty").valueAsNumber = draft.qty;
     $("cycle").value = draft.repeat ? "repeat" : "once";
     $("cancel").hidden = !editing;
     preview();
@@ -401,20 +401,22 @@
   function read() {
     lastAdded = null;
     const line = {model: $("model").value, mode: $("parts").checked ? "parts" : "ship",
-      planet: current, qty: Number($("qty").value), repeat: $("cycle").value === "repeat"};
+      qty: $("qty").valueAsNumber, repeat: $("cycle").value === "repeat"};
     if (editing) editing.line = line;
-    else drafts.set(current, line);
+    else selection = line;
     $("formMsg").hidden = true;
     preview();
   }
 
   function choose(name, row = null) {
+    // Sur une autre planète, la saisie devient un nouveau lot sans modifier la demande d'origine.
+    if (editing && !row && name !== current) selection = editing.line;
     current = name;
     editing = null;
     lastAdded = null;
     if (row) {
-      const {id, planet, model, mode, qty, repeat} = row;
-      editing = {id, original: JSON.stringify(row), line: {planet, model, mode, qty, repeat}};
+      const {id, model, mode, qty, repeat} = row;
+      editing = {id, original: JSON.stringify(row), line: {model, mode, qty, repeat}};
     }
     $("formMsg").hidden = true;
     renderWorlds();
@@ -522,8 +524,10 @@
     try {
       const data = await request(api, {method: "PUT", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({revision: state.revision, ...change})});
-      if (change.id === editing?.id) editing = null;
-      if (change.line) drafts.set(current, change.line);
+      if (editing && change.id === editing.id) {
+        if (change.line) selection = editing.line;
+        editing = null;
+      }
       lastAdded = change.line ? change.id ?? data.queue.at(-1)?.id : null;
       lock(false);
       display(data);
@@ -547,7 +551,7 @@
   $("form").onsubmit = event => {
     event.preventDefault();
     if ($("add").disabled || saving) return;
-    const line = editing?.line ?? drafts.get(current);
+    const line = {...currentDraft(), planet: current};
     save({id: editing?.id, line}, "Demande " + (editing ? "modifiée" : "ajoutée") + " sur " + current + ".");
   };
   $("plus").onclick = () => { $("qty").value = Number($("qty").value) + 1; read(); };
