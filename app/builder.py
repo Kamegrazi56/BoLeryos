@@ -529,13 +529,15 @@ class ConstructionPass:
     def next_due(self) -> float | None:
         """Heure (epoch) du prochain événement utile : la plus proche fin de file ou arrivée de transport. None : rien de connu."""
         now = time.time()
-        times = [t for st in self._states.values() for t in (st["end"], st["wait"]) if t is not None and t > now]
-        return min(times) if times else None
+        pilot = optimisation_pass.automatic(self.bot, "constructions")
+        states = (st for name, st in self._states.items() if not pilot or self.bot.optimisation.active("constructions", name))
+        return min((t for st in states for t in (st["end"], st["wait"]) if t is not None and t > now), default=None)
 
     def needs_loop(self) -> bool:
         """Vrai si une planète attend des ressources sans transport en route : le minuteur du joueur sert alors de contrôle."""
         if optimisation_pass.automatic(self.bot, "constructions"):
-            return any(not self._occupied(p["name"]) for p in self.bot.supervisor.scanned_planets)
+            return any(not self._occupied(p["name"]) for p in self.bot.supervisor.scanned_planets
+                       if self.bot.optimisation.active("constructions", p["name"]))
         return any(st["loop"] for st in self._states.values())
 
     async def _learn_end(self, planet: str, sentence: str, estimate: float) -> None:

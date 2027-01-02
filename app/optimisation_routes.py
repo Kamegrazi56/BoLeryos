@@ -9,7 +9,8 @@ from fastapi.responses import JSONResponse
 from playwright.async_api import Error as PlaywrightError
 from pydantic import Field
 
-from .optimisation_control import CATALOG, Domain, Options, Order, Revision, Selection
+from .numbers import norm
+from .optimisation_control import CATALOG, Domain, Options, Order, PlanetDomain, PlanetName, Revision, Selection
 from .optimisation_read import refresh
 from .optimisation_snapshot import snapshot
 from .planets import GameUiError, Interrupted
@@ -28,12 +29,16 @@ class DomainSwitch(Revision):
     enabled: bool
 
 
+class PlanetSwitch(DomainSwitch):
+    planet: PlanetName
+
+
 class AddOrder(Revision):
     order: Order
 
 
 class RemoveOrder(Revision):
-    planet: str = Field(min_length=1, max_length=60)
+    planet: PlanetName
 
 
 def _check_revision(bot, revision: int) -> None:
@@ -67,8 +72,8 @@ def _save(bot, changes: dict, wake: list[str]) -> dict:
 
 
 def _check_order(bot, order: Order) -> None:
-    if not bot.optimisation.active(order.domain):
-        raise HTTPException(409, "Activez d’abord le pilotage de ce domaine.")
+    if not bot.optimisation.active(order.domain, order.planet):
+        raise HTTPException(409, "Activez d’abord le pilotage de cette fonction sur cette planète.")
     inventory = bot.inventory.get()
     current = order.current(inventory)
     if (inventory["error"] or not is_fresh(inventory["read_at"], 3600)
@@ -158,9 +163,7 @@ def _install_actions(app: FastAPI, bot: BotSession, check_origin: Callable[[Requ
             return {"requested": domains}
 
 
-def install_optimisation(app: FastAPI, bot: BotSession, check_origin: Callable[[Request], None]) -> None:
-    _install_actions(app, bot, check_origin)
-
+def _install_switches(app: FastAPI, bot: BotSession, check_origin: Callable[[Request], None]) -> None:
     @app.put("/api/optimisation/settings")
     async def settings(body: Switch, request: Request):
         check_origin(request)
@@ -178,6 +181,26 @@ def install_optimisation(app: FastAPI, bot: BotSession, check_origin: Callable[[
         if control.active(domain) == body.enabled and domain not in control.policy.suspended:
             return control.describe(bot)
         return _save(bot, control.selection_for(domain, body.enabled), [])
+
+    @app.put("/api/optimisation/planets/{domain}")
+    async def switch_planet(domain: PlanetDomain, body: PlanetSwitch, request: Request) -> dict:
+        check_origin(request)
+        _check_revision(bot, body.revision)
+        control = bot.optimisation
+        if control.error or domain in control.policy.suspended:
+            raise HTTPException(409, "Vérifiez le pilotage de cette fonction avant de la réactiver.")
+        names = [p["name"] for p in bot.supervisor.scanned_planets]
+        if body.planet not in names or len(set(map(norm, names))) != len(names):
+            raise HTTPException(409, "Planète absente ou ambiguë. Relisez le jeu avant de réessayer.")
+        if control.active(domain, body.planet) == body.enabled:
+            return control.describe(bot)
+        changes = control.select_planet(domain, body.planet, body.enabled, names)
+        return _save(bot, changes, [domain] if body.enabled else [])
+
+
+def install_optimisation(app: FastAPI, bot: BotSession, check_origin: Callable[[Request], None]) -> None:
+    _install_actions(app, bot, check_origin)
+    _install_switches(app, bot, check_origin)
 
     @app.patch("/api/optimisation/settings")
     async def options(body: Options, request: Request):

@@ -80,7 +80,6 @@ class OptimisationFleet(TransportPass):
         self.departures = 0
         reports = self.bot.optimisation.deliveries
         self.bot.optimisation.deliveries = {k: v for k, v in reports.items() if self.arrival(k)}
-        self.active = {fid for fid in ("researches", "populations") if self.bot.optimisation.active(fid)}
         self.limit = self.bot.optimisation.policy.max_trips
 
     def _check_policy(self) -> None:
@@ -135,11 +134,14 @@ class OptimisationFleet(TransportPass):
 
     def _candidate(self, row: dict, target: str, missing: Counter) -> Offer | None:
         donor = row["name"]
-        if (donor == target or not row["trusted"] or donor in self._gave or donor in self.bookings
-                or donor in self.bot.optimisation.priorities() or self.trips.returning(target, donor)):
+        control = self.bot.optimisation
+        if (donor == target or not control.active("constructions", donor) or not row["trusted"]
+                or donor in self._gave or donor in self.bookings
+                or donor in control.priorities() or self.trips.returning(target, donor)):
             return None
         remaining = self.trips.remaining(target, donor, self.limit)
-        kept = reserve(row, self.data["research"], self.active)
+        active = {fid for fid in ("researches", "populations") if control.active(fid, donor)}
+        kept = reserve(row, self.data["research"], active)
         stocks = Counter({GAME[k]: math.floor(v) for k, v in row["stock"].items()})
         if remaining and (stocks - kept) & missing:
             return Offer(stocks, kept, 0, trips=remaining)
@@ -203,6 +205,8 @@ class OptimisationFleet(TransportPass):
         if not self._travel or time.time() + self._travel + max(HUMAN_EXTRA_SECONDS) >= self.deadline:
             return "Le gain de temps sur la production locale n’est plus assuré."
         self._check_policy()
+        if not all(self.bot.optimisation.active("constructions", name) for name in (donor, target)):
+            raise Interrupted("pilotage des constructions arrêté sur le trajet")
         self._reserve_flight(donor, target, objective)
         return ""
 

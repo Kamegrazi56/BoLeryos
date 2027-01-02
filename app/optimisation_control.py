@@ -6,7 +6,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -15,7 +15,9 @@ from .optimisation_read import Readings
 from .optimisation_rules import BUILD_COST, LABELS, SCIENCE_COST, UNIT_COST
 from .populations import MAX_AMOUNT
 
-Domain = Literal["constructions", "researches", "populations"]
+PlanetDomain = Literal["constructions", "populations"]
+Domain = Literal[PlanetDomain, "researches"]
+PlanetName = Annotated[str, Field(min_length=1, max_length=60)]
 CATALOG = {"constructions": BUILD_COST, "researches": SCIENCE_COST, "populations": UNIT_COST}
 PRIORITIES = ("constructions", "populations", "researches")
 
@@ -48,7 +50,7 @@ class Selection(Options):
 class Order(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     domain: Domain
-    planet: str = Field(min_length=1, max_length=60)
+    planet: PlanetName
     item: str
     target: int = Field(ge=1, le=MAX_AMOUNT)
 
@@ -71,6 +73,8 @@ class Order(BaseModel):
 class Policy(Selection):
     orders: list[Order] = Field(default_factory=list, max_length=100)
     suspended: list[Domain] = Field(default_factory=list, max_length=3)
+    # Sans sélection explicite, conserver le pilotage de toutes les planètes des anciennes instances.
+    planet_selection: dict[PlanetDomain, Annotated[list[PlanetName], Field(min_length=1)]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def unambiguous(self) -> Policy:
@@ -132,6 +136,17 @@ class OptimisationControl:
         suspended = [fid for fid in self.policy.suspended if fid != domain and fid in selected]
         return {"domains": selected, "enabled": bool(selected), "suspended": suspended}
 
+    def select_planet(self, domain: PlanetDomain, planet: str, enabled: bool, names: list[str]) -> dict:
+        """Un premier clic depuis les conseils ne doit autoriser que la planète choisie."""
+        scopes = self.policy.planet_selection.copy()
+        selected = scopes.get(domain, names) if self.active(domain) else []
+        selected = [*selected, planet] if enabled else [name for name in selected if name != planet]
+        if selected:
+            scopes[domain] = selected
+        else:
+            scopes.pop(domain, None)
+        return {**self.selection_for(domain, bool(selected)), "planet_selection": scopes}
+
     def release(self, store: FeatureStore, domain: str, patch: dict) -> None:
         """Une demande explicite de la liste séparée lui rend seulement son domaine."""
         entry = store.get(domain) | patch
@@ -142,8 +157,11 @@ class OptimisationControl:
     def manages(self, domain: str) -> bool:
         return self.policy.enabled and domain in self.policy.domains
 
-    def active(self, domain: str) -> bool:
-        return self.manages(domain) and not self.error and domain not in self.policy.suspended
+    def active(self, domain: str, planet: str | None = None) -> bool:
+        if not self.manages(domain) or self.error or domain in self.policy.suspended:
+            return False
+        selected = self.policy.planet_selection.get(domain)
+        return planet is None or selected is None or planet in selected
 
     def schedule(self, order: list[str]) -> list[str]:
         """Trier les seuls créneaux pilotés sans déplacer les autres fonctionnalités."""
@@ -159,7 +177,7 @@ class OptimisationControl:
             self.error = True
 
     def priorities(self) -> dict[str, Order]:
-        return {o.planet: o for o in self.policy.orders if self.active(o.domain)}
+        return {o.planet: o for o in self.policy.orders if self.active(o.domain, o.planet)}
 
     def save(self, **changes) -> None:
         data = self.policy.model_dump() | changes

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import floor
 
 from .optimisation_points import duration, forecast, funding_hours, points
@@ -50,6 +50,14 @@ class Activity:
     managed: frozenset[str] | None = None
     priority_lab: str = ""
     research_planet: str = ""
+    planet_selection: dict[str, list[str]] = field(default_factory=dict)
+
+    def reserves(self, domain: str, planet: str) -> bool:
+        """En mode conseils seuls, simuler les trois dépenses comme avant."""
+        if self.managed is None:
+            return True
+        selected = self.planet_selection.get(domain)
+        return domain in self.managed and (selected is None or planet in selected)
 
 
 def _pressure(planets: list[Planet], tech: dict) -> dict[str, float]:
@@ -435,7 +443,7 @@ def _after_building(p: Planet) -> Planet:
     return future
 
 
-def _construction_plans(planets: list[Planet], tech: dict, reserve: bool, site: str) -> tuple[dict, dict, dict]:
+def _construction_plans(planets: list[Planet], tech: dict, activity: Activity, site: str) -> tuple[dict, dict, dict]:
     best = max(planets, key=lambda p: p.buildings.get(LAB, -1), default=None)
     projects, rows, budgets = {}, {}, {}
     for p in planets:
@@ -454,7 +462,7 @@ def _construction_plans(planets: list[Planet], tech: dict, reserve: bool, site: 
             rows[p.name] = _hold(p)
         else:
             rows[p.name] = project.show(p.stock) | forecast(p, tech, p.stock, project).display()
-            if reserve:
+            if activity.reserves("constructions", p.name):
                 budgets[p.name] = subtract(p.stock, project.cost)
     return projects, rows, budgets
 
@@ -478,20 +486,20 @@ def _study(planets: list[Planet], tech: dict, activity: Activity, budgets: dict)
 
 
 def advise(planets: list[Planet], tech: dict, activity: Activity) -> dict:
-    reserve = activity.managed is None or "constructions" in activity.managed
     site = activity.research_planet or activity.priority_lab
-    projects, buildings, budgets = _construction_plans(planets, tech, reserve, site)
+    projects, buildings, budgets = _construction_plans(planets, tech, activity, site)
     rows = []
     for p in planets:
+        reserve = activity.reserves("constructions", p.name)
         project = projects.get(p.name)
         if not p.training and _exclusive(p) and (p.priority.domain != "populations" or not p.troops):
             recruitment = _hold(p)
         elif not p.training and (not p.buildings or (not p.priority and reserve and not project and not (p.pending or p.building_end))):
             recruitment = wait("Relever l’inventaire avant d’engager les ressources de cette planète.")
         else:
-            lab = p.name == (site or activity.lab) and (activity.managed is None or "researches" in activity.managed)
+            lab = p.name == (site or activity.lab) and activity.reserves("researches", p.name)
             recruitment = army(p, tech, budgets[p.name], lab, project)
-        if activity.managed is None or "populations" in activity.managed:
+        if activity.reserves("populations", p.name):
             budgets[p.name] = subtract(budgets[p.name], recruitment.get("cost", {}))
         rows.append({"name": p.name, "stock": p.stock, "building": buildings[p.name], "army": recruitment})
     return {"research": _study(planets, tech, activity, budgets), "planets": rows}

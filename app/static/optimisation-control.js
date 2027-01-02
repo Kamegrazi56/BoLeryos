@@ -1,3 +1,10 @@
+// Les deux formulaires de priorité proposent les mêmes planètes que le pilote.
+function optimisationActive(control, fid, planet) {
+  const selected = control.planet_selection[fid];
+  return control.enabled && !control.error && control.domains.includes(fid) && !control.suspended.includes(fid)
+    && (planet === undefined || !selected || selected.includes(planet));
+}
+
 // Les formulaires changent le pilotage de cette instance. Seul l’ordonnanceur peut dépenser.
 window.createOptimisationControls = (get, refresh, cancel) => {
   const { el } = window.ui;
@@ -22,8 +29,21 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     if (pairs.some(([value]) => value === previous)) select.value = previous;
   }
 
-  function active(fid) {
-    return state.enabled && !state.error && state.domains.includes(fid) && !state.suspended.includes(fid);
+  const active = fid => optimisationActive(state, fid);
+
+  function syncSwitch(input) {
+    input.checked = optimisationActive(state, input.name, input.value);
+    input.disabled = state.error || state.suspended.includes(input.name);
+    input.title = input.disabled ? "Vérifiez le pilotage de cette fonction en haut de la page." : input.ariaLabel;
+  }
+
+  function planetSwitch(fid, planet) {
+    const label = fid === "constructions" ? "Construction" : "Population";
+    const input = el("input", { type: "checkbox", name: fid, value: planet, autocomplete: "off",
+      ariaLabel: label + " automatique sur " + planet });
+    syncSwitch(input);
+    input.addEventListener("change", () => save("planets/" + fid, { planet, enabled: input.checked }, "", "PUT"));
+    return el("label", { className: "toggle op-auto" }, input, el("span", { textContent: label }));
   }
 
   function modeLabels() {
@@ -38,7 +58,7 @@ window.createOptimisationControls = (get, refresh, cancel) => {
       : !state.bot_on ? "Bot arrêté" : state.paused || "Planning général";
     get("mode-help").textContent = suspended
       ? "Vérifiez chaque fonction suspendue avant de la réactiver avec son interrupteur."
-      : "Choisissez les fonctions à automatiser. Leurs listes séparées restent en pause.";
+      : "Choisissez les planètes sous « Priorités par planète ». Activer une fonction met sa liste séparée en pause.";
     for (const fid of domains) {
       const on = active(fid);
       const note = get(fid);
@@ -46,6 +66,10 @@ window.createOptimisationControls = (get, refresh, cancel) => {
       get("enabled-" + fid).disabled = state.error;
       note.textContent = on ? "Activée" : state.features[fid] ? "Fonction séparée"
         : state.enabled && state.suspended.includes(fid) ? "Suspendue" : "Désactivée";
+      if (on && state.planet_selection[fid]) {
+        const n = rows.filter(row => optimisationActive(state, fid, row.name)).length;
+        note.textContent = n + (n > 1 ? " planètes sur " : " planète sur ") + rows.length;
+      }
       note.classList.toggle("op-live", on);
     }
     get("priority").hidden = !managed.length || !rows.length;
@@ -63,6 +87,8 @@ window.createOptimisationControls = (get, refresh, cancel) => {
 
   function populateItems() {
     const fid = get("domain").value;
+    const sites = rows.filter(row => optimisationActive(state, fid, row.name));
+    choices(get("world"), sites.map(row => [row.name, row.name]));
     const fixed = fid === "researches" && state.research_planet;
     get("world").disabled = !!fixed;
     if (fixed) get("world").value = fixed;
@@ -84,7 +110,7 @@ window.createOptimisationControls = (get, refresh, cancel) => {
 
   function showOrders() {
     const orders = state.orders.map(order => {
-      const enabled = active(order.domain);
+      const enabled = optimisationActive(state, order.domain, order.planet);
       const caption = state.catalog[order.domain][order.item];
       const target = order.domain === "populations" ? " · effectif " : " · niv. ";
       const title = caption + target + order.target.toLocaleString("fr-FR");
@@ -109,12 +135,10 @@ window.createOptimisationControls = (get, refresh, cancel) => {
       else if (!get("feedback").classList.contains("op-warning")) feedback("");
       resetOptions();
     }
-    const planets = rows.map(row => [row.name, row.name]);
-    choices(get("world"), planets);
     const site = state.research_planet || "";
     const missing = site && !rows.some(row => row.name === site);
     const select = get("lab-planet");
-    const sites = [["", "Choix automatique"], ...planets];
+    const sites = [["", "Choix automatique"], ...rows.map(row => [row.name, row.name])];
     if (missing) sites.push([site, site + " (introuvable)"]);
     choices(select, sites);
     select.value = site;
@@ -133,8 +157,8 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     cancel();
     saving = true;
     const panel = get("pilot");
-    const domainSwitch = panel.querySelector("#op-domains input:focus, #op-lab-planet:focus");
-    panel.inert = true;
+    const focused = document.querySelector("#op-domains input:focus, #op-lab-planet:focus, #op-planets input:focus");
+    panel.inert = get("planets").inert = true;
     feedback("Enregistrement…");
     try {
       const response = await fetch("/api/optimisation/" + path, {
@@ -148,7 +172,7 @@ window.createOptimisationControls = (get, refresh, cancel) => {
       }
       state = result;
       if (path === "settings" && !("research_planet" in values)) resetOptions();
-      if (path === "settings" || path.startsWith("domains/")) {
+      if (path === "settings" || path.startsWith("domains/") || path.startsWith("planets/")) {
         document.dispatchEvent(new Event("optimisation-modifiee"));
       }
       get("priority").open = false;
@@ -157,9 +181,14 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     } catch {
       feedback("Enregistrement non confirmé. Vérifiez les réglages.", true);
     } finally {
-      saving = panel.inert = false;
+      saving = panel.inert = get("planets").inert = false;
       update({ control: state, planets: rows, technologies });
-      if (domainSwitch && document.activeElement === document.body) domainSwitch.focus({ preventScroll: true });
+      // En cas de refus, la lecture suivante peut être identique et ne pas redessiner les lignes.
+      get("planets").querySelectorAll(".op-auto input").forEach(syncSwitch);
+      if (focused && document.activeElement === document.body) focused.focus({ preventScroll: true });
+      if (path.startsWith("planets/") && get("feedback").classList.contains("op-warning")) {
+        get("feedback").scrollIntoView({ block: "nearest" });
+      }
       await refresh();
     }
   }
@@ -206,12 +235,12 @@ window.createOptimisationControls = (get, refresh, cancel) => {
     const domain = get("domain").value;
     const item = get("item").value;
     const row = rows.find(p => p.name === planet);
-    if (!row || !item || !active(domain)) return;
+    if (!row || !item || !optimisationActive(state, domain, planet)) return;
     const levels = domain === "researches" ? technologies : row.levels;
     const target = domain === "populations" ? get("count").valueAsNumber : levels[item] + 1;
     save("orders", { order: { planet, domain, item, target } }, "Priorité enregistrée.");
   });
-  return { update, busy: () => saving };
+  return { update, planetSwitch, busy: () => saving };
 };
 
 // Un raccourci depuis Constructions vers le même ordre unique, sans toucher à la liste.
@@ -246,11 +275,12 @@ window.createOptimisationControls = (get, refresh, cancel) => {
       plan = await response.json();
       if (instance !== window.Instance.current() || !box.open) return;
       const pilot = plan.control;
-      if (!pilot.enabled || !pilot.domains.includes("constructions") || pilot.suspended.includes("constructions")) {
-        message.textContent = "Activez le pilotage des constructions dans Optimisation.";
+      const sites = plan.planets.filter(p => optimisationActive(pilot, "constructions", p.name));
+      if (!sites.length) {
+        message.textContent = "Activez le pilotage des constructions sur une planète dans Optimisation.";
         return;
       }
-      world.replaceChildren(...plan.planets.map(p => new Option(p.name, p.name)));
+      world.replaceChildren(...sites.map(p => new Option(p.name, p.name)));
       populate();
       form.hidden = false;
     } catch {

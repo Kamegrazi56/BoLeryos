@@ -29,7 +29,7 @@
 #op-domains a { font-weight: 600; text-decoration: none; }
 #op-domains a:hover { text-decoration: underline; }
 #op-domains .toggle { min-height: 36px; gap: var(--sp-2); }
-#op-domains span.op-live { color: var(--state-ok); }
+#op-domains span.op-live { color: var(--state-ok); text-wrap: balance; }
 .op-site-choice {
   display: grid; align-items: center; grid-template-columns: auto minmax(10em, 17em) 1fr;
   gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-3);
@@ -103,9 +103,12 @@
   column-gap: var(--sp-6); padding: var(--sp-4) 0;
   border-bottom: 1px solid var(--border-strong);
 }
-.op-headings, .op-kind { font-size: var(--fs-label); font-weight: 600; color: var(--text-secondary); }
-.op-headings { padding-block: var(--sp-2); }
-.op-kind { display: none; }
+.op-name h4 { line-height: 36px; }
+.op-auto {
+  min-height: 36px; gap: var(--sp-2); margin-bottom: var(--sp-1);
+  color: var(--text-secondary); font-weight: 600;
+}
+.op-auto input:checked + span { color: var(--state-ok); }
 .op-title { justify-content: flex-start; line-height: 1.35; gap: var(--sp-1) var(--sp-2); }
 .op-progress {
   margin-bottom: var(--sp-1); font-size: var(--fs-label); color: var(--text-secondary);
@@ -131,10 +134,10 @@
   .op-buttons { width: 100%; display: grid; grid-template-columns: 2fr 3fr; }
   .op-buttons button { min-height: 44px; padding-inline: var(--sp-1); overflow-wrap: normal; }
   .op-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-4); }
-  .op-headings { display: none; }
+  .op-auto { min-height: 44px; }
   .op-name { grid-column: 1 / -1; display: flex; gap: var(--sp-4); justify-content: space-between; }
+  .op-name h4 { line-height: 1.4; }
   .op-name details { margin: 0; }
-  .op-kind { display: block; margin-bottom: var(--sp-1); }
   .op-lab { padding: var(--sp-4); }
   .op-lab .op-state { margin: 0; }
 }

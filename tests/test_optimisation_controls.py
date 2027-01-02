@@ -9,6 +9,89 @@ from tests.test_optimisation_pilot import BUILD, EAST, NORTH, SOUTH
 from tests.test_ui_pages import ui  # noqa: F401
 
 
+def test_two_switches_per_planet_filter_focus_and_priority_forms(ui, game) -> None:
+    page, errors, app = ui
+    bot = app.state.bot
+    record(bot, colony(NORTH), colony(EAST), colony(SOUTH))
+    bot.builder._note(NORTH, end=time.time() + 3600)
+    page.goto(page.base + "/reglages#optimisation")
+    page.wait_for_selector("#op-planets .op-progress time")
+    assert page.locator("#op-planets input").count() == 6
+    assert not page.locator("#op-planets input:checked").count()
+    build = page.get_by_role("checkbox", name="Construction automatique sur " + NORTH)
+    recruit = page.get_by_role("checkbox", name="Population automatique sur " + SOUTH)
+    page.select_option("#op-filter", NORTH)
+    build.press("Space")
+    page.wait_for_selector("#op-constructions:text('1 planète sur 3')")
+    assert build.is_checked() and build.evaluate("e => e === document.activeElement")
+    assert page.input_value("#op-filter") == NORTH
+    assert page.locator("#op-planets input").count() == 2
+    page.select_option("#op-filter", "")
+    recruit.check()
+    page.wait_for_selector("#op-populations:text('1 planète sur 3')")
+    assert bot.optimisation.policy.planet_selection == {BUILD: [NORTH], "populations": [SOUTH]}
+    page.reload()
+    page.wait_for_selector("#op-planets input:checked")
+    assert build.is_checked() and recruit.is_checked()
+    assert page.locator("#op-planets input:checked").count() == 2
+    assert not page.is_checked("#op-enabled-researches")
+    for width in (1320, 960, 375, 320):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.locator("#panel-optimisation").evaluate("p => p.scrollWidth <= p.clientWidth + 1")
+    page.click("#op-priority summary")
+    assert page.locator("#op-world option").all_text_contents() == [NORTH]
+    page.select_option("#op-domain", "populations")
+    assert page.locator("#op-world option").all_text_contents() == [SOUTH]
+    page.click("#tab-constructions")
+    page.click("#cons-once summary")
+    page.wait_for_selector("#cons-world")
+    assert page.locator("#cons-world option").all_text_contents() == [NORTH]
+    assert not game.actions() and not errors
+
+
+def test_row_switch_recovers_from_refusal_and_respects_suspension(ui, game) -> None:
+    page, errors, app = ui
+    bot = app.state.bot
+    record(bot, colony(NORTH), colony(EAST))
+    bot.optimisation.save(enabled=True, domains=[BUILD, "populations"], suspended=["populations"])
+    page.goto(page.base + "/reglages#optimisation")
+    page.wait_for_selector("#op-planets input:checked")
+    assert page.locator('#op-planets input[name="populations"]:disabled').count() == 2
+    path = "**/optimisation/planets/constructions"
+    page.route(path, lambda route: route.fulfill(status=503, json={"detail": "Enregistrement impossible."}), times=1)
+    build = page.get_by_role("checkbox", name="Construction automatique sur " + EAST)
+    build.click()
+    page.wait_for_selector("#op-feedback:text('Enregistrement impossible')")
+    assert build.is_checked() and bot.optimisation.active(BUILD, EAST)
+    build.uncheck()
+    page.wait_for_selector("#op-constructions:text('1 planète sur 2')")
+    assert not build.is_checked() and bot.optimisation.active(BUILD, NORTH)
+    assert bot.optimisation.policy.suspended == ["populations"]
+    assert not game.actions() and not errors
+
+
+def test_force_uses_saved_planets_even_when_filtered_out(ui, game) -> None:
+    page, errors, app = ui
+    bot = app.state.bot
+    record(bot, colony(NORTH), colony(EAST), colony(SOUTH))
+    page.goto(page.base + "/reglages#optimisation")
+    page.get_by_role("checkbox", name="Construction automatique sur " + NORTH).check()
+    page.wait_for_selector("#op-constructions:text('1 planète sur 3')")
+    page.get_by_role("checkbox", name="Population automatique sur " + SOUTH).check()
+    page.wait_for_selector("#op-populations:text('1 planète sur 3')")
+    for domain in (BUILD, "populations"):
+        bot.scheduler._runtime[domain].next_at = bot.scheduler._clock() + 1800
+    page.select_option("#op-filter", EAST)
+    page.click("#power")
+    page.wait_for_selector("#op-run:enabled")
+    page.click("#op-run")
+    assert NORTH in page.dialogs[-1] and SOUTH in page.dialogs[-1] and EAST not in page.dialogs[-1]
+    page.wait_for_selector("#op-action:text('Passage demandé')", timeout=45000)
+    page.wait_for_selector("#op-run:enabled", timeout=45000)
+    assert [(a["planet"], a["kind"]) for a in game.actions()] == [(NORTH, "building"), (SOUTH, "production")]
+    assert not errors
+
+
 def test_two_live_timers_next_actions_and_persistent_lab(ui, game) -> None:
     page, errors, app = ui
     bot, p = app.state.bot, colony(NORTH)

@@ -52,8 +52,8 @@ def suspend(bot: BotSession, domain: str) -> None:
         bot.scheduler.update(domain, {"enabled": False})
 
 
-def _check(bot: BotSession, domain: str, revision: int) -> None:
-    if (not bot.scheduler.on or not bot.optimisation.active(domain)
+def _check(bot: BotSession, domain: str, revision: int, planet: str | None = None) -> None:
+    if (not bot.scheduler.on or not bot.optimisation.active(domain, planet)
             or bot.optimisation.policy.revision != revision):
         raise _Paused("pilotage arrêté ou priorités modifiées")
     if reason := bot.feature_pause(domain):
@@ -69,7 +69,7 @@ def _reserved(bot: BotSession, domain: str, row: dict) -> dict:
         if fid == domain:
             break
         choice = row[key]
-        if bot.optimisation.active(fid):
+        if bot.optimisation.active(fid, row["name"]):
             for resource, amount in choice.get("cost", {}).items():
                 total[resource] += amount
     return total
@@ -101,7 +101,7 @@ class Payment:
     async def verify(self, runner, qty: int = 1, unit: dict | None = None) -> None:
         """Relire la bonne carte et le solde juste avant de donner l'ordre au jeu."""
         bot, name = runner.bot, self.row["name"]
-        _check(bot, self.domain, self.revision)
+        _check(bot, self.domain, self.revision, name)
         if await runner._left_planet(name):
             raise Deferred("planète active différente")
         key = self.choice["id"]
@@ -136,7 +136,7 @@ class Payment:
                 raise Deferred("prix ou ressources disponibles à vérifier")
         if not is_fresh(self.read_at, 300) or await runner._left_planet(name):
             raise Deferred("nouveau relevé nécessaire")
-        _check(bot, self.domain, self.revision)
+        _check(bot, self.domain, self.revision, name)
         self.total = card.costs
 
 
@@ -235,9 +235,9 @@ def _remember_queue(bot: BotSession, domain: str, plan: dict) -> None:
         ends = [plan["research"].get("until")]
     else:
         key = "building" if domain == "constructions" else "army"
-        ends = [row[key].get("until") for row in plan["planets"]]
+        ends = [row[key].get("until") for row in plan["planets"] if bot.optimisation.active(domain, row["name"])]
         if domain == "populations":
-            ends.extend(batch[2] for batch in bot.recruiter.batches.values())
+            ends.extend(batch[2] for name, batch in bot.recruiter.batches.items() if bot.optimisation.active(domain, name))
     now = time.time()
     bot.optimisation.next_queue[domain] = min((t for t in ends if t and t > now), default=0.)
 
@@ -283,7 +283,7 @@ async def _supply(bot: BotSession, data: dict, revision: int, launched: list[str
     priorities = bot.optimisation.priorities()
     for row in sorted(data["planets"], key=lambda r: r["name"] not in priorities):
         choice = row["building"]
-        if (row["trusted"] and choice["status"] == "À financer"
+        if (bot.optimisation.active("constructions", row["name"]) and row["trusted"] and choice["status"] == "À financer"
                 and choice.get("id") in CATALOG["constructions"]):
             _check(bot, "constructions", revision)
             await fleet.supply_project(row)
@@ -305,6 +305,8 @@ async def run(bot: BotSession, domain: str) -> str:
         revision = bot.optimisation.policy.revision
         for row, choice in _choices(plan, domain):
             _check(bot, domain, revision)
+            if not bot.optimisation.active(domain, row["name"]):
+                continue
             payment = Payment(domain, revision, row, choice, plan["research"], plan["inventory_at"])
             revision = await _execute(bot, payment, launched)
         if domain == "constructions":

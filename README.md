@@ -219,10 +219,13 @@ Chaque planète a son propre budget. **Construction en cours** et **Formation en
 
 ### Confier des dépenses au bot
 
-Dans **Optimisation**, **Constructions**, **Recherches** et **Population** ont chacune leur interrupteur. Chaque clic enregistre le choix pour l’instance affichée. Pour automatiser uniquement les chantiers, activer directement **Constructions** et laisser les deux autres interrupteurs éteints.
+Dans **Optimisation › Priorités par planète**, chaque ligne a deux interrupteurs indépendants, **Construction** et **Population** (GRAZI-528). Pour construire sur une planète et recruter sur une autre, activer directement les deux interrupteurs voulus sur leurs lignes. Les **Recherches** restent communes au compte. Le filtre d’affichage ne change aucune autorisation.
 
+- Si une fonction est éteinte, l’activer depuis une ligne la confie uniquement à cette planète. Les autres planètes peuvent être ajoutées une par une. En haut, le compteur indique combien de planètes sont concernées.
+- Couper un interrupteur sur une ligne met en pause la priorité correspondante et libère son budget pour les autres fonctions. Cela ne retire ni les conseils ni les travaux déjà lancés. Couper la dernière planète éteint la fonction.
+- Les interrupteurs du haut mettent en pause ou reprennent une fonction en conservant sa sélection. Sans sélection particulière, ils concernent toutes les planètes, comme avant. Après un choix individuel, une planète nouvelle ou renommée doit être activée sous son nom actuel.
 - Activer une fonction dans Optimisation éteint son interrupteur séparé et conserve sa liste et son minuteur. Les deux autres fonctions gardent leur état, y compris les suspensions.
-- Désactiver une fonction dans Optimisation met ses priorités ponctuelles en pause. Sa liste séparée reste éteinte. Les conseils restent visibles. Seules les fonctions pilotées sont proposées pour un nouvel ordre ponctuel.
+- Désactiver une fonction dans Optimisation met ses priorités ponctuelles en pause. Sa liste séparée reste éteinte. Les conseils restent visibles. Pour un nouvel ordre ponctuel, choisir d’abord le domaine, puis l’une des planètes où il est activé.
 - Pour reprendre une liste, activer la fonction concernée sur sa page ou dans **Fonctionnalités**. Elle seule quitte Optimisation. Si aucun minuteur n’avait été défini, elle reprend alors l’intervalle de contrôle d’Optimisation.
 - **Activer les trois** et **Reprendre les trois** confient les trois fonctions à Optimisation en une fois. Le bouton général indique combien sont pilotées. Le couper arrête le pilotage des trois sans toucher aux fonctions séparées. Pour suspendre toute dépense, arrêter le bot.
 
@@ -230,8 +233,8 @@ Optimisation suit uniquement le **planning général** du bot, même si une fonc
 
 Le bot relit le jeu à chaque passage, même page fermée. Lorsque plusieurs fonctions pilotées sont dues ensemble, elles passent dans cet ordre. Les fonctions séparées gardent leurs créneaux.
 
-1. **Construction** sur chaque planète où le chantier est libre. Son coût passe en premier.
-2. **Population** sur chaque planète où la formation est libre. Pendant un chantier, le bot peut utiliser **tout le stock disponible**, même si le prochain bâtiment est déjà prévu. Cela réduit les ressources à quai mais peut retarder la construction suivante. Une formation en cours laisse le chantier libre de démarrer.
+1. **Construction** sur chaque planète sélectionnée où le chantier est libre. Son coût passe en premier.
+2. **Population** sur chaque planète sélectionnée où la formation est libre. Pendant un chantier ou si la construction y est désactivée, le bot peut utiliser **tout le stock disponible**, même si le prochain bâtiment est déjà prévu. Cela réduit les ressources à quai mais peut retarder la construction suivante. Une formation en cours laisse le chantier libre de démarrer.
 3. **Recherche** civile sur le solde de la planète concernée. Dans **Planète de recherche**, choisir un nom pour imposer ce laboratoire. Si la planète disparaît ou ne remplit plus les conditions, le bot attend sans changer de planète. **Choix automatique** conserve le choix du laboratoire par le bot. La sélection est propre à l’instance et n’active pas les recherches.
 
 Une fin de file connue peut avancer le prochain contrôle. Une action en cours ou la suite affichée ne réserve rien pour un deuxième lancement.
@@ -244,6 +247,7 @@ Le bot vérifie la planète, la file, la carte, les ressources et le niveau ou l
 
 ### Transport spatial des ressources
 
+- Seules les planètes dont **Construction** est activée dans Optimisation peuvent envoyer ou recevoir un nouveau ravitaillement pour ces chantiers. Une flotte déjà partie poursuit son trajet.
 - **À financer** signale un manque local. Si le transport d’Optimisation est activé, le pilote vérifie le prix sur la carte du bâtiment et la capacité des hangars. Il compare le délai de production sur place au trajet lu dans le jeu, avec une marge de temps. La vitesse de production reste estimée.
 - Le pilote cherche les surplus après réserves et les vaisseaux disponibles dont le nom contient « Transporteur ». Il utilise exclusivement la flotte spatiale, sans passer par les Piliers. Il vérifie les soutes, les places de mission et le plafond de voyages par donneuse et par niveau (deux par défaut). Le nombre de départs autorisés doit permettre de couvrir tout le manque. La liste de donneuses et les choix de vaisseaux de Constructions restent indépendants.
 - La page indique les cargaisons prévues, les départs confirmés et l’arrivée estimée, ou la raison de l’attente. Un départ incertain réserve aussi un voyage. Pendant le trajet, le bot attend avant de redemander les mêmes ressources. Il relit les stocks à réception et vérifie le prix avant de construire ou de compléter le ravitaillement.

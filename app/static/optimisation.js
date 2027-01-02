@@ -96,9 +96,6 @@
   function decision(advice, type, id) {
     const node = el("div", { className: "op-choice" });
     if ("next" in advice) return ongoing(node, advice, type);
-    if (type !== "research") {
-      node.append(text("span", type === "army" ? "Population" : "Construction", "op-kind"));
-    }
     const head = el("div", { className: "op-title" });
     if (advice.id) {
       head.append(text("strong", caption(advice, type)));
@@ -122,6 +119,9 @@
       name.append(el("details", { id: "op-stocks-" + index }, text("summary", "Stocks"), amounts(row.stock)));
     }
     const building = decision(row.building, "building", "op-building-" + index);
+    const army = decision(row.army, "army", "op-army-" + index);
+    building.prepend(controls.planetSwitch("constructions", row.name));
+    army.prepend(controls.planetSwitch("populations", row.name));
     if (row.delivery) {
       building.append(text("p", row.delivery.message));
       const { shipments, planned } = row.delivery;
@@ -134,7 +134,7 @@
         building.append(text("p", status + flight.donor + " · " + cargo + " · arrivée prévue à " + time + " (Paris)"));
       }
     }
-    return el("article", { className: "op-grid" }, name, building, decision(row.army, "army", "op-army-" + index));
+    return el("article", { className: "op-grid" }, name, building, army);
   }
 
   function render() {
@@ -142,6 +142,7 @@
     const previous = filter.value;
     const open = [...panel.querySelectorAll("details[id][open]")].map(d => d.id);
     const focus = document.activeElement.closest("#op-content details")?.id;
+    const toggle = document.activeElement.closest(".op-auto input");
     filter.replaceChildren(new Option("Toutes les planètes (" + rows.length + ")", ""),
       ...rows.map(p => new Option(p.name, p.name)));
     filter.value = rows.some(p => p.name === previous) ? previous : "";
@@ -155,6 +156,10 @@
       if (details) details.open = true;
     }
     if (focus) document.getElementById(focus)?.querySelector("summary")?.focus({ preventScroll: true });
+    if (toggle) {
+      const inputs = get("planets").querySelectorAll(".op-auto input");
+      [...inputs].find(input => input.name === toggle.name && input.value === toggle.value)?.focus({ preventScroll: true });
+    }
   }
 
   async function request(url, options = {}) {
@@ -219,9 +224,11 @@
 
   const labels = { constructions: "Constructions", populations: "Population", researches: "Recherches" };
   function confirmRun(control) {
-    const domains = Object.keys(labels).filter(id => control.domains.includes(id) && !control.suspended.includes(id))
-      .map(id => labels[id]);
-    return window.confirm("Forcer un passage pour " + domains.join(", ") + " ? Le bot pourra dépenser des ressources.");
+    const domains = Object.keys(labels).filter(id => optimisationActive(control, id)).map(id => {
+      const selected = control.planet_selection[id];
+      return selected ? labels[id] + " sur " + selected.join(", ") : labels[id];
+    });
+    return window.confirm("Forcer un passage pour " + domains.join(" et ") + " ? Le bot pourra dépenser des ressources.");
   }
 
   async function readGame(force = false) {

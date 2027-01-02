@@ -47,7 +47,7 @@ def _activity(bot: BotSession, tech: dict, now: float, inventory: dict) -> Activ
         mining_limit=tech.get("forage-orbital", 0) // 2, quota_full=bot.explorer.quota_blocked(),
         slots_full=full, lab=research["planet"], science_end=science_end, research_goals=goals,
         managed=active if control.policy.enabled else None, priority_lab=priority_lab,
-        research_planet=control.policy.research_planet,
+        research_planet=control.policy.research_planet, planet_selection=control.policy.planet_selection,
     )
 
 

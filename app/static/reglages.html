@@ -178,8 +178,8 @@
           <summary>Donner un ordre ponctuel</summary>
           <p>Un ordre passe en priorité sur sa planète. Si le chantier est occupé, un ordre pour le prochain bâtiment laisse les ressources disponibles pour les autres actions.</p>
           <form id="op-order" autocomplete="off">
-            <label>Planète<select id="op-world" required></select></label>
             <label>Domaine<select id="op-domain" required></select></label>
+            <label>Planète<select id="op-world" required></select></label>
             <label>Priorité<select id="op-item" required></select></label>
             <label id="op-count-label" hidden>Effectif visé<input type="number" id="op-count" min="1" max="1000000000" step="1"></label>
             <button type="submit" class="secondary" id="op-add">Donner la priorité</button>
@@ -193,6 +193,7 @@
           <summary>Comment sont faits les choix ?</summary>
           <p>« Relire le jeu » actualise les stocks, les niveaux, les effectifs, les files et les prix des bâtiments, des recherches civiles et des troupes. Cette lecture ne dépense rien. La relecture toutes les 5 minutes est facultative et s’arrête en quittant ce panneau.</p>
           <p>« Forcer un passage » avance le prochain passage des fonctions pilotées. Le bot respecte le planning général, les suspensions et les priorités. Il peut engager des ressources. Le journal indique les ordres effectivement lancés.</p>
+          <p>Chaque planète a deux interrupteurs indépendants. Couper la construction exclut aussi cette planète du ravitaillement des chantiers. Les ordres déjà lancés se poursuivent. Les interrupteurs du haut conservent la sélection quand vous mettez une fonction en pause.</p>
           <p>La page recalcule les conseils toutes les 5 secondes. Un prix absent, incomplet, vieux de plus de 24 h ou relevé à un autre niveau est remplacé par un coût estimé.</p>
           <p>Si un conseil indique « À confirmer », vérifiez les ressources en stock dans Empire › Inventaire. Un effectif à zéro permet de proposer un premier recrutement. Un effectif inconnu demande une nouvelle lecture.</p>
           <p>Sur sept jours, le bot estime les points des actions réalisables et le gain potentiel si la production supplémentaire et le temps gagné sont réinvestis. Les coûts, les durées connues, les paliers proches, l’énergie et le stockage orientent le choix.</p>
@@ -212,9 +213,6 @@
         <div class="op-controls">
           <h3 id="op-planets-title">Priorités par planète</h3>
           <select id="op-filter" aria-label="Afficher une planète"></select>
-        </div>
-        <div class="op-grid op-headings" aria-hidden="true">
-          <span>Planète</span><span>Construction</span><span>Population</span>
         </div>
         <div id="op-planets" aria-labelledby="op-planets-title"></div>
       </div>
