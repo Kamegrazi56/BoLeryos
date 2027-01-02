@@ -325,7 +325,8 @@ def test_faster_routes_protect_other_projects_and_require_enough_slots():
 
 def _pilot_game(c, game):
     bot = c.app.state.bot
-    game.set_exp(units={"1": {"FLEET": {"Transporteur II": 3}}})
+    game.set_exp(units={"1": {"FLEET": {"Transporteur II": 3}}},
+                 fleet_models={"Transporteur II": {"kind": "Civil", "capacity": 100_000_000}})
     game.set_stocks(2, Fer=70_000_000, Cristal=40_000_000)
     c.post("/api/planets/scan").raise_for_status()
     c.post("/api/constructions/inventory/refresh").raise_for_status()

@@ -35,8 +35,9 @@ SHIP_ROWS_JS = """() => {
     let box = input.parentElement;
     while (box && !/(Disponibles|Stock)\\s*:/i.test(text(box))) box = box.parentElement;
     if (!box) continue;
-    const found = /(?:Disponibles|Stock)\\s*:\\s*([^A-Za-zÀ-ÿ]*)/i.exec(text(box));
-    rows.push({ name: input.getAttribute('aria-label').slice('Quantité '.length), available: found ? found[1].trim() : '' });
+    const found = /(Disponibles|Stock)\\s*:\\s*([^A-Za-zÀ-ÿ]*)/i.exec(text(box));
+    rows.push({ name: input.getAttribute('aria-label').slice('Quantité '.length),
+                available: found ? found[2].trim() : '', fleet: found?.[1].toLowerCase() === 'disponibles' });
   }
   return rows;
 }"""

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -20,6 +19,17 @@ from .transporter import HUMAN_EXTRA_SECONDS, TRAVEL_TIME_JS, TransportPass, par
 from .transports import RESOURCES as GAME_KEYS
 
 GAME = dict(zip(RESOURCES, GAME_KEYS))
+
+
+def _unique_by_name(rows: list[dict]) -> dict[str, dict]:
+    """Le formulaire de vol ne donne que le nom du modèle. Un homonyme est ambigu."""
+    names = [norm(row.get("name") or "") for row in rows]
+    counts = Counter(names)
+    return {name: row for name, row in zip(names, rows) if name and counts[name] == 1}
+
+
+def civil_models(models: list[dict]) -> set[str]:
+    return {name for name, model in _unique_by_name(models).items() if norm(model.get("kind", "")) == "civil"}
 
 
 def resources(values: dict) -> Counter:
@@ -76,6 +86,7 @@ class OptimisationFleet(TransportPass):
         self.revision = revision
         self._offers.clear()
         self._gave.clear()
+        self._civil_models: set[str] | None = None
         self.counter_errors = self.bot.transporter.counter_errors
         self.departures = 0
         reports = self.bot.optimisation.deliveries
@@ -93,9 +104,20 @@ class OptimisationFleet(TransportPass):
         except OSError:
             self.bot.optimisation.error = True
 
-    async def _ship_hold(self, name: str) -> int:
-        # Le relevé sauvegardé par Constructions peut dater ou concerner une autre planète.
-        return await self._measure(name) or 0
+    async def _fleet_holds(self, chosen: list[str] | None = None) -> tuple[dict[str, int], dict[str, int]]:
+        """Relire les effectifs et classer les soutes libres à la mesure du trajet puis au départ."""
+        rows = _unique_by_name(await self.page.evaluate(SHIP_ROWS_JS))
+        civil = self._civil_models or set()
+        available = parse_available([row for name, row in rows.items() if row["fleet"] and name in civil])
+        holds = {}
+        for ship, count in available.items():
+            if not count or (chosen is not None and ship not in chosen):
+                continue
+            # La capacité brute inclut l'équipage et le relevé de Constructions peut dater.
+            _, free = await self._measure_ship(ship)
+            if free and free > 0:
+                holds[ship] = free
+        return available, dict(sorted(holds.items(), key=lambda item: item[1], reverse=True))
 
     def _display(self, row: dict, message: str, shipments: list[dict] | None = None,
                  planned: list[dict] | None = None) -> None:
@@ -160,16 +182,10 @@ class OptimisationFleet(TransportPass):
         useful = offer.available(False) & missing
         if not useful:
             return None
-        available = parse_available(await self.page.evaluate(SHIP_ROWS_JS))
-        holds = {}
-        for ship, count in available.items():
-            if count and re.search(r"\btransporteurs?\b", ship, re.I):
-                hold = await self._measure(ship)
-                if hold:
-                    holds[ship] = hold
+        available, holds = await self._fleet_holds()
         if not holds:
             return None
-        ships = sorted(holds, key=holds.get, reverse=True)
+        ships = list(holds)
         offer.capacity = sum(holds[s] * available[s] for s in ships)
         # Le jeu n'affiche le temps de trajet qu'avec une cargaison valide.
         await self._set_quantity(ships[0], 1)
@@ -184,6 +200,12 @@ class OptimisationFleet(TransportPass):
             offer = self._candidate(row, target, missing)
             if not offer:
                 continue
+            if self._civil_models is None:
+                # La catégorie est commune aux planètes, contrairement aux effectifs du chantier.
+                self._civil_models = civil_models(await self.bot.engine.scan_models())
+                self._check_policy()
+            if not self._civil_models:
+                raise GameUiError("Aucun modèle civil identifié au chantier spatial.")
             donor = row["name"]
             try:
                 route = await self._measure_route(donor, target, offer, missing)
@@ -245,7 +267,7 @@ class OptimisationFleet(TransportPass):
                 return
             routes = await self._routes(target, missing)
             if not routes:
-                self._display(row, "Aucun surplus transportable avec un trajet connu.")
+                self._display(row, "Aucun surplus transportable avec un vaisseau civil disponible et un trajet connu.")
                 return
             room, why = await self._room(target)
             delay = self.deadline - time.time()

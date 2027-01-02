@@ -255,12 +255,8 @@ class TransportPass(ExplorationPass):
         await self._open_transport("FLEET")
         await self._select_planet(name)
         await self._settle(name)
-        available = parse_available(await self.page.evaluate(SHIP_ROWS_JS))
-        capacity = 0
-        for ship in ships:
-            if available.get(ship):
-                hold = self.bot.transport_ships.hold_of(ship) or await self._measure(ship)
-                capacity += available[ship] * (hold or 0)
+        available, holds = await self._fleet_holds(ships)
+        capacity = sum(available[ship] * hold for ship, hold in holds.items())
         if not capacity:
             seen = {k: available.get(k, 0) for k in ships}
             self._excluded[name] = (f"soute illisible ({quantities(seen)})" if any(seen.values())
@@ -497,19 +493,20 @@ class TransportPass(ExplorationPass):
         shown = " ; ".join(state["buttons"] + state["facts"]) or "rien de lisible"
         return f"lancement impossible avec la composition choisie ; la page affiche : {shown}"
 
-    async def _ship_hold(self, name: str) -> int:
-        return self.bot.transport_ships.hold_of(name) or await self._measure(name) or 0
+    async def _fleet_holds(self, chosen: list[str]) -> tuple[dict[str, int], dict[str, int]]:
+        """Effectifs à quai et soutes unitaires dans l'ordre choisi pour Constructions."""
+        available = parse_available(await self.page.evaluate(SHIP_ROWS_JS))
+        holds = {}
+        for name in chosen:
+            if available.get(name, 0) > 0:
+                holds[name] = self.bot.transport_ships.hold_of(name) or await self._measure(name) or 0
+        return available, holds
 
     async def _compose_ships(self, donor: str, chosen: list[str], wanted: dict[str, int], go) -> tuple[dict[str, int], str]:
         """Voie Flotte : le nombre de vaisseaux est calculé pour porter la cargaison (soute lue sur le jeu), dans la limite de
         ceux qui sont disponibles sur la planète à cet instant ; si la soute ne suffit pas, la cargaison est réduite d'autant."""
-        page = self.page
-        available = parse_available(await page.evaluate(SHIP_ROWS_JS))
-        hold: dict[str, int] = {}
-        for name in chosen:
-            if available.get(name, 0) > 0:
-                hold[name] = await self._ship_hold(name)
-        counts, room = pick_ships(chosen, available, hold, sum(wanted.values()))
+        available, hold = await self._fleet_holds(chosen)
+        counts, room = pick_ships(list(hold), available, hold, sum(wanted.values()))
         if not counts:
             if hold:
                 return {}, f"soute inutilisable pour {quantities(wanted)} (capacités {quantities(hold)})"

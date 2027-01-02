@@ -337,7 +337,9 @@ function prodMain(p, s) {
   }
   if (ui.ship !== 'Assemblages') return '<h2>Chantier spatial</h2><div>' + tabs + '</div><p>Aucun vaisseau endommagé à réparer</p>';
   const cost = (c) => Object.entries(c).map(([k, v]) => `<span aria-label="${k.toUpperCase()} : ${kfmt(v)}">${kfmt(v)}<img alt=""></span>`).join('');
-  const ships = items('ship').map((i) => `<article><div><button type="button"><span class="truncate">${i.name}</span><span>En service : ${i.owned}<svg width="8" height="8"></svg></span><span>${i.tab}</span></button></div>`
+  const models = state.exp.fleet_models ? Object.entries(state.exp.fleet_models).map(([name, model]) =>
+    ({name, tab: model.kind, owned: p.units.FLEET[name] || 0, costs: {}})) : items('ship');
+  const ships = models.map((i) => `<article><div><button type="button"><span class="truncate">${i.name}</span><span>En service : ${i.owned}<svg width="8" height="8"></svg></span><span>${i.tab}</span></button></div>`
     + `<div><span>Actif</span></div><section><div><button type="button" class="mode" aria-pressed="${state.ship_mode === 'construction'}" data-mode="construction">Construction</button>`
     + `<button type="button" class="mode" aria-pressed="${state.ship_mode === 'assemblages'}" data-mode="assemblages">Assemblages</button></div>`
     + (state.ship_mode === 'construction' ? `<div>${cost(i.costs)}</div>` : '<div><b>Composants insuffisants</b></div>')
@@ -525,7 +527,8 @@ function trForm(p) {
   const units = p.units[METHOD()], f = ui.form, fleet = METHOD() === 'FLEET';
   const valid = /^[A-Z]\\d{2} \\d{2} \\d{2}$/.test(f.target);
   // Capacité vraie = celle des unités saisies ; affichée : idem, sauf piliers « capacité fixe » (tout le stock, comme le vrai jeu le 05/12)
-  const cap = Object.entries(f.units).reduce((s, [n, q]) => s + (+q || 0) * (CAPACITY[n] || 0), 0);
+  const capacity = (n) => (fleet ? state.exp.fleet_models?.[n]?.capacity : undefined) ?? CAPACITY[n] ?? 0;
+  const cap = Object.entries(f.units).reduce((s, [n, q]) => s + (+q || 0) * capacity(n), 0);
   const shown = !fleet && state.pillar_static_cap ? Object.entries(units).reduce((s, [n, c]) => s + c * (CAPACITY[n] || 0), 0) : cap;
   const crew = Object.values(f.units).reduce((s, q) => s + (+q || 0), 0);  // vrai jeu (28/11) : 480 m³ de soute pris par vaisseau
   const total = RES3.reduce((s, r) => s + (+f.cargo[r] || 0), 0);
@@ -1497,7 +1500,7 @@ def create_mock_game() -> FastAPI:
         body = await request.json()
         g = app.state.game
         exp = g["exp"]
-        for key in ("daily", "daily_max", "active", "active_max", "no_effect", "models", "seconds", "hide_missions", "cap", "weights", "away_cards"):
+        for key in ("daily", "daily_max", "active", "active_max", "no_effect", "models", "seconds", "hide_missions", "cap", "weights", "away_cards", "fleet_models"):
             if key in body:
                 exp[key] = body[key]
         if "shift_missions" in body:  # explorations en retard : leur fin affichée recule
